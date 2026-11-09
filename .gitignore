@@ -68,3 +68,4 @@ backups/
 
 # native rust module (собирается cargo)
 src/cashcontrol/builtin/vnc/vncpix.pyd
+src/cashcontrol/core/native/cashcore.pyd

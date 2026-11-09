@@ -1,0 +1,12 @@
+[package]
+name = "cashcore"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "cashcore"
+crate-type = ["cdylib"]
+
+[dependencies]
+cc-core = { path = "../core" }
+pyo3 = { version = "0.24", features = ["extension-module"] }
