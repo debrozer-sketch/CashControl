@@ -1,0 +1,99 @@
+//! Тесты сессии-актёра: spawn + канал событий + команды.
+
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use super::session::{Cmd, SessionHandle, spawn};
+use super::{Depth, VncEvent};
+
+/// Мок x11vnc: рукопожатие 3.8 (32 bpp, 4x2), затем один raw-кадр,
+/// затем ждёт и исполняет команды (гасит байты), по Close закрывается.
+async fn run_mock(listener: TcpListener) {
+    let (mut sock, _) = listener.accept().await.unwrap();
+    sock.write_all(b"RFB 003.008\n").await.unwrap();
+    let mut buf = [0u8; 12];
+    sock.read_exact(&mut buf).await.unwrap();
+    sock.write_all(&[1, 1]).await.unwrap();
+    let mut choice = [0u8; 1];
+    sock.read_exact(&mut choice).await.unwrap();
+    sock.write_all(&[0, 0, 0, 0]).await.unwrap();
+    let mut init = [0u8; 1];
+    sock.read_exact(&mut init).await.unwrap();
+    sock.write_all(&[0, 4, 0, 2]).await.unwrap();
+    let fmt = Depth::Bpp32.wire();
+    sock.write_all(&fmt).await.unwrap();
+    sock.write_all(&4u32.to_be_bytes()).await.unwrap();
+    sock.write_all(b"mock").await.unwrap();
+
+    // Первое обновление: raw 4x2 (32 байта BGRX).
+    let mut encodings = [0u8; 10]; // SetEncodings
+    sock.read_exact(&mut encodings).await.unwrap();
+    let mut req = [0u8; 10]; // FramebufferUpdateRequest (non-incremental)
+    sock.read_exact(&mut req).await.unwrap();
+    let mut update = vec![0u8];
+    update.extend_from_slice(&[0, 0, 1]); // padding + 1 rect
+    update.extend_from_slice(&[0, 0, 0, 0, 0, 4, 0, 2]);
+    update.extend_from_slice(&0i32.to_be_bytes()); // Raw
+    update.extend_from_slice(&[0xAAu8; 32]);
+    sock.write_all(&update).await.unwrap();
+
+    // Далее читаем входящие байты, пока соединение не закроют.
+    loop {
+        let mut any = [0u8; 64];
+        match sock.read(&mut any).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn handshake_test_init() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn spawn_connects_and_delivers_frame_then_close() {
+    let rt = handshake_test_init();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(run_mock(listener));
+
+        let mut handle = spawn("127.0.0.1", port, Depth::Bpp32).await.unwrap();
+
+        let connected = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(connected, VncEvent::Connected { width: 4, height: 2 }));
+
+        let first = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        match &first {
+            VncEvent::Frame { patches } => {
+                assert_eq!(patches.len(), 1);
+                assert_eq!(patches[0].width, 4);
+                assert_eq!(patches[0].height, 2);
+                assert_eq!(patches[0].rgba.len(), 4 * 4 * 2);
+            }
+            other => panic!("ожидался Frame, получено {other:?}"),
+        }
+
+        handle.command(Cmd::Close).await.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(closed, VncEvent::Closed));
+    });
+}

@@ -13,8 +13,13 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+mod session;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;
+
+pub use session::{Cmd, SessionHandle, spawn};
 
 /// Максимальный размер кадра: 64M пикселей ≈ 244 MiB RGBA (3.x).
 pub const MAX_FRAMEBUFFER_PIXELS: u64 = 64_000_000;
@@ -97,6 +102,8 @@ pub struct RectPatch {
 /// События клиента для цикла рендера.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VncEvent {
+    /// Рукопожатие завершено: размеры рабочего стола.
+    Connected { width: u16, height: u16 },
     /// Обновились прямоугольники: патчи применены в кадровый буфер.
     Frame { patches: Vec<RectPatch> },
     /// Сервер сменил размер рабочего стола (буфер перезаполнен нулями).
