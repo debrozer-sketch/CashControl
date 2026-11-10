@@ -135,6 +135,36 @@
   `\include`. Оркестратор InfoCollector остаётся в Python:
   TomlCollector исполняет shell-команды из данных пользователя — ядро
   не исполнитель недоверенных команд.
+- **Срез 3б (PTY):** канал PTY — актёр в `cc-ssh` (`pty.rs`):
+  `PtySession` = unbounded inbox PtyCmd {Write/Resize/Close}, читатель
+  в `select!` по {cmd_rx, channel.wait(), token}; `Arc<Mutex<Channel>>`
+  запрещён (blocking_lock против await читателя = дедлок). Канал PTY —
+  вне channel_limit 4 (отдельный once-слот, повторный open →
+  PtyError::AlreadyOpen); abort/disconnect гасят слот. Eof не завершает
+  сессию — закрытие только по Close (exit code приходит раньше). Хосты
+  TinyCore: `stty size` для resize-тестов (COLUMNS в busybox ash не
+  работает). Декодер (utf-8 с межчанковым хвостом + fallback cp1251)
+  в ядре `pty_decoder.rs`; Python-адаптер только poll (QTimer 16 мс)
+  и порционный фид (pyte медленный). Мост: open_pty — block_on в
+  allow_threads (один RTT), write/resize/close — sync send, poll —
+  try_recv. Терминальный child (`builtin/terminal`) переведён на ядро:
+  connect через asyncio.to_thread, врата TOFU доставляют решение
+  run_coroutine_threadsafe на qasync-цикл child'а. Уроки:
+  - `confirm_host_key(parent=None)` молча возвращает False
+    (`_resolve_parent` short-circuit) — TOFU-обработчику child'а
+    передавать окно терминала родителем, иначе первое подключение
+    отбивается без диалога.
+  - Ядро не различает «ключ изменился» и «врата отклонили первое
+    подключение» (одна ошибка host_key_mismatch): причина берётся из
+    состояния Python-врат (`_hostkey_changed`).
+  - `session.disconnect()` на QObject-подклассе без аргументов —
+    статический QObject.disconnect → TypeError; сигналы рвать
+    поимённо.
+  - Тест фейковchild'а: модуль импортируется как `core.connection`
+    (runtime-root в sys.path), подменять надо тот же объект модуля,
+    а не `cashcontrol.builtin.terminal.core.connection`; врата,
+    блокирующиеся на `future.result()`, в тесте звать через
+    `asyncio.to_thread` (прод-семантика worker-потока ядра).
 
 ### Стилистические и синтаксические запреты
 При построении текста категорически ЗАПРЕЩЕНЫ:
