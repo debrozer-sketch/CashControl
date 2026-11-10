@@ -165,6 +165,31 @@
     а не `cashcontrol.builtin.terminal.core.connection`; врата,
     блокирующиеся на `future.result()`, в тесте звать через
     `asyncio.to_thread` (прод-семантика worker-потока ядра).
+- **Срез 3в (SFTP):** передачи файлов переведены на ядро
+  (`cc-ssh` `sftp.rs`): RawSftpSession поверх канала, once-слот,
+  want_reply на подсистеме. Дуал-транспорт: kernel-SFTP пробуется
+  первым (`_try_kernel_sftp`, `build_remote_backend` с
+  `kernel_session`), dropbear/занятые каналы → asyncssh dial. Уроки:
+  - russh перед ответом на subsystem-запрос доставляет служебный
+    `WindowAdjusted`: матч по `channel.wait()` обязан пропускать
+    не-`Success`/`Failure` посылки в цикле, иначе OpenSSH-хосты
+    отбиваются как NoSubsystem.
+  - Аргументы расширений openssh (`posix-rename@openssh.com`) —
+    SSH-strings (u32-длина + байты), не NULL-терминированные строки;
+    кривой пакет сервер молча игнорирует (таймаут вместо ошибки).
+  - `read` за концом файла приходит как `Status(Eof)` — штатный конец
+    потока, маппить в пустой вектор, не в ошибку.
+  - Теги ошибок ядра → фасада сверяются в одном месте
+    (`sftp_error` в мосте): Display SftpError отдаёт короткие имена
+    (`not_found`), фасад ждёт префиксованные (`sftp_not_found`);
+    рассинхрон проявляется только на error-путях, моки его не ловят.
+  - `scripts/build_dist.py` проверяет свежесть `cashcore.pyd` только
+    по `native/core` и `native/bridge` — правки в `native/ssh` не
+    пересобирают мост; после правок ядра cargo build --release
+    -p cashcore + копирование dll → pyd руками.
+  - Живая приёмка (`native/ssh/tests/sftp_live.rs`, opt-in через
+    CC4_SSH_HOST/CC4_SSH_PASS, пароли newline-списком, только /tmp)
+    поймала все три протокольных бага, которые моки пропустили.
 
 ### Стилистические и синтаксические запреты
 При построении текста категорически ЗАПРЕЩЕНЫ:
