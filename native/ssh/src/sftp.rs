@@ -169,13 +169,13 @@ impl SftpOps for RawOps {
     }
 
     async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError> {
-        // posix-rename@openssh.com: аргументы — две NULL-терминированные
-        // строки (utf-8), паритет wire-формата расширения openssh.
-        let mut data = Vec::with_capacity(old.len() + new.len() + 2);
+        // posix-rename@openssh.com: аргументы — два SSH-string
+        // (u32-длина + utf-8 байты), паритет wire-формата openssh.
+        let mut data = Vec::with_capacity(old.len() + new.len() + 8);
+        data.extend_from_slice(&(old.len() as u32).to_be_bytes());
         data.extend_from_slice(old.as_bytes());
-        data.push(0);
+        data.extend_from_slice(&(new.len() as u32).to_be_bytes());
         data.extend_from_slice(new.as_bytes());
-        data.push(0);
         match self.raw.extended("posix-rename@openssh.com", data).await {
             Ok(_) => Ok(()),
             Err(err) => {
@@ -210,11 +210,14 @@ impl SftpOps for RawOps {
     }
 
     async fn read(&self, handle: String, offset: u64, len: u32) -> Result<Vec<u8>, SftpError> {
-        self.raw
-            .read(handle, offset, len)
-            .await
-            .map(|d| d.data)
-            .map_err(SftpError::from_raw)
+        use russh_sftp::client::error::Error as Raw;
+        match self.raw.read(handle, offset, len).await {
+            Ok(d) => Ok(d.data),
+            // Read за концом файла: сервер отвечает Status(EOF) — это
+            // штатный конец потока, а не ошибка.
+            Err(Raw::Status(status)) if status.status_code == StatusCode::Eof => Ok(vec![]),
+            Err(err) => Err(SftpError::from_raw(err)),
+        }
     }
 
     async fn write(&self, handle: String, offset: u64, data: Vec<u8>) -> Result<(), SftpError> {
@@ -549,7 +552,10 @@ impl KernelSftp {
         }
 
         // atomic: posix-rename, при отказе расширения — remove+rename.
-        let rename_result = self.ops.posix_rename(temp.clone(), remote.to_string()).await;
+        let rename_result = self
+            .ops
+            .posix_rename(temp.clone(), remote.to_string())
+            .await;
         let rename_result = match rename_result {
             Ok(()) => Ok(()),
             Err(SftpError::Protocol(_)) => {

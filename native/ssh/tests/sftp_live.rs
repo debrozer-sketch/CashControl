@@ -11,6 +11,11 @@ fn env_session() -> Option<SshSession> {
         return None;
     };
     let pass = std::env::var("CC4_SSH_PASS").unwrap_or_default();
+    let passwords: Vec<String> = pass
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
     let (events, _rx) = EventBus::new(64);
     let gate: Arc<dyn HostKeyGate> = Arc::new(AutoTrustGate);
     let kh = std::env::temp_dir().join("cc4_sftp_live_known_hosts");
@@ -18,7 +23,7 @@ fn env_session() -> Option<SshSession> {
         host,
         22,
         "tc",
-        vec![pass],
+        passwords,
         kh,
         gate,
         events,

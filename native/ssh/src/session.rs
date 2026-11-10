@@ -734,11 +734,16 @@ impl SshSession {
             .request_subsystem(true, "sftp")
             .await
             .map_err(|_| SftpError::NoSubsystem)?;
-        // Ответ на subsystem: Success или Failure (dropbear).
-        match channel.wait().await {
-            Some(ChannelMsg::Success) => {}
-            Some(ChannelMsg::Failure) => return Err(SftpError::NoSubsystem),
-            _ => return Err(SftpError::NoSubsystem),
+        // Ответ на subsystem: Success или Failure (dropbear). russh по
+        // пути доставляет служебные WindowAdjusted — пропускаем до
+        // содержательного ответа.
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => break,
+                Some(ChannelMsg::Failure) => return Err(SftpError::NoSubsystem),
+                Some(ChannelMsg::WindowAdjusted { .. }) => continue,
+                _ => return Err(SftpError::NoSubsystem),
+            }
         }
         let raw = RawSftpSession::new(channel.into_stream());
         // init — первый RPC; таймаут паритет SFTP_SUBSYSTEM_TIMEOUT.
