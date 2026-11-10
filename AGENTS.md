@@ -85,6 +85,14 @@
 - **Готовые Rust-VNC проекты (IronVNC, rv, vnc-rs) не используются:**
   решение пользователя. Если трафик VNC через туннель станет узким
   местом — портировать декодеры ZRLE/Tight из них в RfbReader.
+- **Кусок 2 (DPAPI):** крейт `cc-crypto` (windows-sys, фичи
+  Win32_Security_Cryptography/Win32_System_Memory/Win32_Foundation),
+  мост `cashcore.dpapi_protect/dpapi_unprotect` (дефолт энтропии в
+  мосту), фасад `core/security/dpapi.py` — делегация с ленивым
+  импортом (стаб в тестах — подмена `sys.modules`). Fernet/keystore/
+  keyring остаются в Python. Блобы ctypes(_3)↔Rust взаимно читаемы
+  (кросс-тесты через субпроцесс venv _3, base64 через stdout).
+  `pyfunction`-функции моста объявлять `pub(crate)`.
 - **Прототип:** история в `prototype/cashcontrol4-prototype.bundle`
   (`git clone <bundle> <tmp>` для чтения). Код оттуда переносится с
   аудитом, дефекты прототипа не переносятся.
