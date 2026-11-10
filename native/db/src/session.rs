@@ -123,7 +123,6 @@ pub struct DbSession {
     port: u16,
     login: String,
     database: String,
-    passwords: Vec<Zeroizing<String>>,
     client: Mutex<Option<Arc<Client>>>,
     connect_timeout: Duration,
     query_timeout: Duration,
@@ -137,7 +136,6 @@ impl DbSession {
         port: u16,
         login: impl Into<String>,
         database: impl Into<String>,
-        passwords: Vec<String>,
         connect_timeout: Duration,
         query_timeout: Duration,
     ) -> Self {
@@ -146,7 +144,6 @@ impl DbSession {
             port,
             login: login.into(),
             database: database.into(),
-            passwords: passwords.into_iter().map(Zeroizing::new).collect(),
             client: Mutex::new(None),
             connect_timeout,
             query_timeout,
@@ -173,14 +170,15 @@ impl DbSession {
 
     /// Подключение с перебором паролей. 28P01 — следующая попытка,
     /// любой другой код — немедленный отказ (паритет db.py/workers.py).
-    pub async fn connect(&self) -> Result<String, DbError> {
+    /// Пароли принимает аргументом (фасад тянет их из PasswordManager).
+    pub async fn connect(&self, passwords: &[String]) -> Result<String, DbError> {
         if self.is_connected() {
             return Ok(self.successful_password().unwrap_or_default());
         }
 
         let mut attempts = 0;
         let mut last_error = String::new();
-        for password in &self.passwords {
+        for password in passwords {
             attempts += 1;
             let mut config = tokio_postgres::Config::new();
             config.host(&self.host);
@@ -325,7 +323,7 @@ mod integration {
         let Some(session) = env_session(passwords.clone(), Duration::from_secs(10)) else {
             return;
         };
-        let password = session.connect().await.expect("connect");
+        let password = session.connect(&passwords).await.expect("connect");
         assert_eq!(password, expected);
         assert!(session.is_connected());
         assert_eq!(session.successful_password().as_deref(), Some(expected.as_str()));
@@ -359,7 +357,7 @@ mod integration {
         let Some(session) = env_session(passwords, Duration::from_secs(10)) else {
             return;
         };
-        session.connect().await.expect("перебор паролей");
+        session.connect(&passwords).await.expect("перебор паролей");
         assert!(session.is_connected());
         session.disconnect().await;
     }
@@ -370,7 +368,7 @@ mod integration {
         let Some(session) = env_session(passwords, Duration::from_millis(800)) else {
             return;
         };
-        session.connect().await.expect("connect");
+        session.connect(&passwords).await.expect("connect");
         // pg_sleep 5с против дедлайна 0.8с: cancel_token гасит запрос,
         // соединение остаётся живым (ключевое отличие от дропа future).
         let err = session.query("SELECT pg_sleep(5)").await.unwrap_err();

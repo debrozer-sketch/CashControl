@@ -7,4 +7,4 @@
 
 pub mod session;
 
-pub use session::{cell_value, DbError, DbSession, QueryResult};
+pub use session::{cell_value, CellValue, DbError, DbSession, QueryResult};
