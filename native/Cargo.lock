@@ -19,6 +19,7 @@ name = "cashcore"
 version = "0.1.0"
 dependencies = [
  "cc-core",
+ "cc-crypto",
  "pyo3",
  "tokio",
 ]
