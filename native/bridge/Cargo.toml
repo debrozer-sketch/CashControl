@@ -10,3 +10,4 @@ crate-type = ["cdylib"]
 [dependencies]
 cc-core = { path = "../core" }
 pyo3 = { version = "0.24", features = ["extension-module"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

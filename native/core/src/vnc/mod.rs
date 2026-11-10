@@ -1,4 +1,4 @@
-﻿//! RFB-клиент VNC (vnc_preview.py 3.x, воссоздание на Rust).
+//! RFB-клиент VNC (vnc_preview.py 3.x, воссоздание на Rust).
 //!
 //! Протокол: только RFB 3.x, аутентификация None, кодирования
 //! Raw + CopyRect + DesktopSize (как в 3.x — остальное не анонсируется,

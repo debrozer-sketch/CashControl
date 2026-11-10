@@ -29,6 +29,12 @@ impl SessionHandle {
         self.events.recv().await
     }
 
+    /// Неблокирующее вычитывание: Some — событие, None — очередь пуста
+    /// либо сессия завершена. Для поллинга из внешнего цикла (мост/GUI).
+    pub fn try_next_event(&mut self) -> Option<Result<VncEvent, VncError>> {
+        self.events.try_recv().ok()
+    }
+
     pub async fn command(&self, cmd: Cmd) -> Result<(), VncError> {
         self.cmds
             .send(cmd)
@@ -132,3 +138,4 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
         cmds: cmd_tx,
     })
 }
+
