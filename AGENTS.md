@@ -120,6 +120,21 @@
   barcode/scales идут через SSH-XML. Установленную venv-сессию не
   ронять: тесты живой БД берут пароли из `CC4_DB_PASS_FILE`
   (stdout питона замусорен строкой логгера — брать последние строки).
+- **Кусок 5 (info):** крейт `cc-info` — чистые функции над SSH-слоем,
+  std only (Rust regex не умеет lookbehind: guard read-only — ручной
+  посимвольный сканер с паритетом бэктрекинга Python; порядок
+  альтернатив `f`→`file`, суффиксы `\i`: `r`→`nclude`→пусто,
+  регистронезависимо). Probe-батч os+cpu: один shell-скрипт
+  (8 exec → 2), парсинг KEY=VALUE по первому `=`, пустое → None,
+  финальный echo гарантирует exit 0. psql read-half
+  (guard/build_read/interpret/clean_error) в ядре; write-half,
+  read_value, used_tcp_fallback, key_not_found_error — в Python
+  (потребители internal/ не тронуты); текст отказа на плохой ключ с
+  {key!r} формирует Python-обёртка (repr-паритет), ядро валидирует
+  повторно. Фикс дефекта исходника: `(?:r|nnclude)` не ловил
+  `\include`. Оркестратор InfoCollector остаётся в Python:
+  TomlCollector исполняет shell-команды из данных пользователя — ядро
+  не исполнитель недоверенных команд.
 
 ### Стилистические и синтаксические запреты
 При построении текста категорически ЗАПРЕЩЕНЫ:
