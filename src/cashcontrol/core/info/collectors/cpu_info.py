@@ -1,10 +1,15 @@
-"""CPU info collector — collects CPU information."""
+"""CPU info collector — collects CPU information.
+
+Slice 5: same kernel probe script as os_info (one execute), cpu fields
+parsed via the bridge.
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from cashcontrol.core.info.collectors._logging import log_collect_error
+from cashcontrol.core.native import cashcore
 from cashcontrol.infrastructure.audit_logger import get_logger
 
 if TYPE_CHECKING:
@@ -20,15 +25,16 @@ class CPUInfoCollector:
         info = {"cpu_model": None, "cpu_cores": None}
 
         try:
-            result = await session.ssh.execute(
-                "grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2 | xargs"
-            )
-            if result.success:
-                info["cpu_model"] = result.stdout.strip()
+            result = await session.ssh.execute(cashcore.info_build_probe())
+            if not result.success:
+                log_collect_error(
+                    session, "CPU info collect", RuntimeError(result.stderr)
+                )
+                return info
 
-            result = await session.ssh.execute("nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo")
-            if result.success and result.stdout.strip():
-                info["cpu_cores"] = result.stdout.strip()
+            fields = cashcore.info_parse_probe(result.stdout)
+            info["cpu_model"] = fields["cpu_model"]
+            info["cpu_cores"] = fields["cpu_cores"]
 
         except Exception as e:
             log_collect_error(session, "CPU info collect", e)
