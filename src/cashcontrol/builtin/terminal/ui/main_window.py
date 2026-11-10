@@ -343,8 +343,20 @@ class MainWindow(QMainWindow):
         if session is not None:
             session.abort()
             # разорвать взаимные Qt-связи сессии и виджета, иначе объекты
-            # переживают друг друга через сигналы (утечка в отдельном процессе)
-            session.disconnect()
+            # переживают друг друга через сигналы (утечка в отдельном процессе).
+            # session.disconnect() без аргументов — статический
+            # QObject.disconnect(): TypeError. Рвём сигналы поимённо.
+            for sig in (
+                session.statusChanged,
+                session.connected,
+                session.disconnected,
+                session.connectionFailed,
+                session.outputReceived,
+            ):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
             session.deleteLater()
         self.tabs.removeTab(index)
         widget.disconnect()
