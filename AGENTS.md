@@ -51,6 +51,44 @@
   `property_key='serverIP'`.
 - **Живые кассы не трогать без отдельной команды. При сомнениях — чтение.**
 
+### CashControl4: гибридное ядро (Rust + pyo3)
+- **Структура:** `native/core` (cc-core, UI-агностик: без pyo3 и Qt),
+  `native/bridge` (cashcore, pyo3 0.24), фасады в
+  `src/cashcontrol/core/native/`. Собранный `cashcore.pyd` в гит не
+  входит.
+- **Сборка (PowerShell, из `native/`):** toolchain GNU:
+  `cargo +stable-x86_64-pc-windows-gnu`. Обязателен PATH self-contained:
+  `$env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:PATH"`
+  (там лежит скопированный `as.exe` — без него dlltool падает на
+  windows-sys). Для bridge: `PYO3_PYTHON = <репо>\.venv\Scripts\python.exe`.
+  Артефакт: `target\release\cashcore.dll` → копировать в
+  `src\cashcontrol\core\native\cashcore.pyd`.
+- **Контроль качества:** pytest только из venv (`pytest tests`), ruff-гейт
+  — `ruff check src tests` (скрипты в корне исторически мимо гейта).
+  `pip install -e ".[dev]"` не ставит dev-extra — pytest ставится явно.
+- **Модель моста — polling:** ядро пушит события в mpsc-канал (cap 64),
+  мост вычитывает неблокирующе `poll()` → dict. Колбэков нет.
+- **Урок куска VNC (критично для будущих кусков):**
+  - `tokio::select!` вокруг `read_exact`-цепочек запрещён: отмена посреди
+    чтения теряет недочитанные байты и рвёт кадрирование. Чтение —
+    атомарно в выделенном таске (reader/writer через
+    `TcpStream::into_split`; drop OwnedWriteHalf даёт FIN, generic
+    `io::split` — нет).
+  - Глобальный tokio-runtime в мосте — `block_on` всегда под
+    `py.allow_threads`, иначе GIL-голодание.
+  - Приоритет команд в writer'е: `biased` select, команды перед кадрами.
+  - ServerCutText: тип 3 (libvncserver) и 6 (поздние спеки), заголовок
+    после типа — 7 байт, не 8.
+  - SetPixelFormat анонсируется при старте всегда; смена глубины —
+    только на границе кадра (outstanding-запрос декодируется в старом
+    формате).
+- **Готовые Rust-VNC проекты (IronVNC, rv, vnc-rs) не используются:**
+  решение пользователя. Если трафик VNC через туннель станет узким
+  местом — портировать декодеры ZRLE/Tight из них в RfbReader.
+- **Прототип:** история в `prototype/cashcontrol4-prototype.bundle`
+  (`git clone <bundle> <tmp>` для чтения). Код оттуда переносится с
+  аудитом, дефекты прототипа не переносятся.
+
 ### Стилистические и синтаксические запреты
 При построении текста категорически ЗАПРЕЩЕНЫ:
 - **Слова-паразиты и модальный мусор:** 
