@@ -129,6 +129,34 @@ def test_hostkey_gate_rejects_changed_key(conn_module, monkeypatch):
     accepted, forget = bridge.hostkey_handler("changed", "AAAAOLD", "ssh-ed25519", 256, "FP")
 
     assert (accepted, forget) == (False, False)
+    assert conn._hostkey_changed is True
+
+
+def test_mismatch_error_message_distinguishes_changed_and_rejected(
+    conn_module, monkeypatch
+):
+    from _pty_fakes import FakeSshBridge, install
+
+    # врата не видели changed -> отказ врата = отмена первого подключения
+    bridge = FakeSshBridge(connect_error="host_key_mismatch: rejected")
+    install(monkeypatch, bridge)
+    conn = _connection(conn_module)
+
+    with pytest.raises(ConnectionError, match="не принят"):
+        asyncio.run(conn.connect())
+
+    # врата видели changed -> сообщение про смену ключа
+    class GateThenFailBridge(FakeSshBridge):
+        def connect(self, passwords):
+            # ядро зовёт врата в ходе handshake, затем поднимает mismatch
+            self.hostkey_handler("changed", "AAAAOLD", "ssh-ed25519", 256, "FP")
+            raise RuntimeError("host_key_mismatch: rejected")
+
+    install(monkeypatch, GateThenFailBridge())
+    conn2 = _connection(conn_module)
+
+    with pytest.raises(ConnectionError, match="изменился"):
+        asyncio.run(conn2.connect())
 
 
 def test_hostkey_gate_without_dialog_auto_trusts(conn_module, monkeypatch):

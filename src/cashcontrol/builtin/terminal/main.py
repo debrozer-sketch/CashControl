@@ -146,17 +146,20 @@ def main() -> int:
     # который никогда не запускается -> "зависшее подключение" без единого лога.
     asyncio.set_event_loop(asyncio_loop)
     with asyncio_loop:
+        window = MainWindow()
+
         # TOFU-диалог в child: тот же виджет подтверждения, что и в
-        # основном приложении, без родителя (окно терминала — top-level).
+        # основном приложении. Родитель обязателен: confirm_host_key с
+        # parent=None возвращает False, не показывая диалог (врата ядра
+        # отклонили бы первое подключение молча).
         from cashcontrol.core import hostkey_confirm
         from cashcontrol.gui.feedback import confirm_host_key
 
         async def _confirm(info) -> bool:
-            return await confirm_host_key(info)
+            return await confirm_host_key(info, parent=window)
 
         hostkey_confirm.set_handler(_confirm)
 
-        window = MainWindow()
         window.show()
         if args.host:
             from data.profiles import HostProfile

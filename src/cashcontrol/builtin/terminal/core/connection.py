@@ -78,6 +78,8 @@ class SSHConnection:
 
         # заполняется после успешного коннекта
         self.successful_password: Optional[str] = None
+        # врата отвергли decision="changed" (для текста ошибки host_key_mismatch)
+        self._hostkey_changed = False
 
     # ---- properties ----
 
@@ -109,10 +111,16 @@ class SSHConnection:
         except RuntimeError as exc:
             text = str(exc)
             if text.startswith("host_key_mismatch:"):
+                # ядро не различает «ключ изменился» и «врата отклонили
+                # первое подключение»: причина берётся из нашего врата
+                if self._hostkey_changed:
+                    raise ConnectionError(
+                        f"Ключ хоста {self.host} изменился — подключение "
+                        "отклонено. Удалите строку хоста в data/known_hosts, "
+                        "если смена ключа ожидаема."
+                    ) from exc
                 raise ConnectionError(
-                    f"Ключ хоста {self.host} изменился — подключение отклонено. "
-                    "Удалите строку хоста в data/known_hosts, если смена "
-                    "ключа ожидаема."
+                    f"Подключение к {self.host} отменено: ключ хоста не принят."
                 ) from exc
             if text.startswith("connect_timeout:"):
                 raise TimeoutError(f"Таймаут подключения к {self.host}") from exc
@@ -160,6 +168,7 @@ class SSHConnection:
             algorithm=algorithm, bits=bits, fingerprint=fingerprint,
         )
         if decision == "changed":
+            self._hostkey_changed = True
             _LOG.warning(
                 "TOFU: ключ хоста %s изменился (%s %s, был %s) — отклонено",
                 self.host, algorithm, fingerprint, expected,
