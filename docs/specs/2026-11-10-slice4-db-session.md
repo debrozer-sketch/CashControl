@@ -28,8 +28,10 @@
   единый enum вместо двух размазанных по драйверам;
 - конверсия строк результата в Python-типы: NULL→None, int, float,
   bool, text/json/jsonb→str, bytea→bytes, timestamp/timestamptz→
-  ISO-строка, numeric→строка; неизвестный тип → строка-заглушка, запрос
-  целиком не валится (сборщикам нужны только key/value-строки);
+  ISO-строка (with-chrono-0_4), json/jsonb — через with-serde_json-1
+  (String на jsonb не принимает!); numeric/неизвестный тип →
+  строка-заглушка (сборщикам нужны только key/value-строки), запрос
+  целиком не валится; simple_query-фолбэк — кандидат среза 4б;
 - successful_password для PasswordManager.cache_success.
 
 **Остаётся в Python:**
@@ -50,6 +52,9 @@ db.py, viewer-асимметрия остаётся в его скоупе), vie
 
 ## Риски
 
+- **statement_timeout серверный не ставим** (паритет db.py; клиентский
+  timeout+cancel закрывает); мёртвый TCP-сокет обнаруживается первым
+  запросом, не proactively (keepalive у tokio-postgres не экспонирован);
 - **Ячейки-типы**: NUMERIC/hstore/массивы в hw_property не встречаются
   (только text/int/jsonb-as-text) — конверсия с фолбэком закрывает
   остаток; живой прогон двух секций покажет.
