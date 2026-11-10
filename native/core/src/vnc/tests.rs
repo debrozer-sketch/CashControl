@@ -131,7 +131,7 @@ async fn server_requiring_vnc_password_is_reported() {
 
     let err = RfbClient::connect("127.0.0.1", port, Depth::Bpp32, Duration::from_secs(5))
         .await
-        .map(|_: RfbClient<TcpStream>| ())
+        .map(|_: RfbClient| ())
         .unwrap_err();
     assert!(
         err.to_string().contains("пароль VNC"),
@@ -162,6 +162,61 @@ async fn unsupported_encoding_is_error_not_corruption() {
     assert!(
         err.to_string().contains("незапрошенное RFB-кодирование"),
         "{err}"
+    );
+    drop(client);
+    mock.await.unwrap();
+}
+
+/// ServerCutText съедает ровно 7 байт заголовка (pad+length): лишний байт
+/// сдвигал поток, следующий тип читался как мусор (история: «кодирование -1»).
+#[tokio::test]
+async fn cut_text_consumes_exactly_seven_header_bytes() {
+    let (port, mock) = spawn_mock_server(vec![
+        MockStep::Expect(16), // SetEncodings
+        MockStep::Expect(10), // Request
+        // Raw 2x1.
+        MockStep::Send({
+            let mut m = vec![0u8, 0, 0, 1];
+            m.extend_from_slice(&[0, 0, 0, 0, 0, 2, 0, 1]);
+            m.extend_from_slice(&0i32.to_be_bytes());
+            m.extend_from_slice(&[0xFF, 0x80, 0x00, 0xFF, 0x80, 0x00, 0x00, 0xFF]);
+            m
+        }),
+        // ServerCutText: тип 6 (по поздним спекам; libvncserver шлёт 3),
+        // pad(3) + length(4), затем текст.
+        MockStep::Send({
+            let mut m = vec![6u8, 0, 0, 0];
+            m.extend_from_slice(&8u32.to_be_bytes());
+            m.extend_from_slice(b"abcdefgh");
+            m
+        }),
+        // Colormap сразу за cut text: при сдвиге на байт распарсится мусором.
+        MockStep::Send({
+            let mut m = vec![0u8, 0, 0, 1]; // ещё апдейт после cut text
+            m.extend_from_slice(&[0, 0, 0, 0, 0, 1, 0, 1]);
+            m.extend_from_slice(&0i32.to_be_bytes());
+            m.extend_from_slice(&[0, 0, 255, 0]);
+            m
+        }),
+    ])
+    .await;
+
+    let mut client = RfbClient::connect("127.0.0.1", port, Depth::Bpp32, Duration::from_secs(5))
+        .await
+        .unwrap();
+    client.send_encodings().await.unwrap();
+    client.request_update(false).await.unwrap();
+
+    let event = client.read_event().await.unwrap().unwrap();
+    assert!(matches!(event, VncEvent::Frame { .. }));
+    // Cut text возвращает None; следующий за ним апдейт — Frame.
+    let mut event = client.read_event().await.unwrap();
+    while event.is_none() {
+        event = client.read_event().await.unwrap();
+    }
+    assert!(
+        matches!(event, Some(VncEvent::Frame { .. })),
+        "сдвиг потока: {event:?}"
     );
     drop(client);
     mock.await.unwrap();

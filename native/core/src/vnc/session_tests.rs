@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use super::session::{Cmd, SessionHandle, spawn};
+use super::session::{Cmd, spawn};
 use super::{Depth, VncEvent};
 
 /// Мок x11vnc: рукопожатие 3.8 (32 bpp, 4x2), затем один raw-кадр,
