@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::known_hosts::{HostKeyDecision, KnownHosts};
+use crate::pty::{open_pty, PtyError, PtySession};
 
 /// Строка ключа сервера: `<алгоритм> <base64>` — формат known_hosts.
 fn key_openssh(key: &PublicKey) -> String {
@@ -220,19 +221,22 @@ impl EventBus {
 }
 
 /// Общее состояние транспорта: токен отмены, handle, флаги.
-struct Shared {
-    token: CancellationToken,
-    handle: Mutex<Option<Arc<Handle<TofuHandler>>>>,
+pub(crate) struct Shared {
+    pub(crate) token: CancellationToken,
+    pub(crate) handle: Mutex<Option<Arc<Handle<TofuHandler>>>>,
     /// has_handle/disconnected — без блокировок: is_connected зовётся
     /// и из async, и из sync-контекста моста.
     has_handle: AtomicBool,
     disconnected: AtomicBool,
     events: EventBus,
+    /// Разовый слот pty: один терминал на соединение, МИМО
+    /// channel_limit (живой терминал не съедает канал кассы).
+    pub(crate) pty_slots: crate::pty::PtySlots,
 }
 
 /// Обработчик TOFU внутри handshake — второе подключение не нужно
 /// (дефект 3.x устранён самой моделью russh).
-struct TofuHandler {
+pub(crate) struct TofuHandler {
     known_hosts: KnownHosts,
     host: String,
     port: u16,
@@ -313,6 +317,9 @@ impl client::Handler for TofuHandler {
             client::DisconnectReason::Error(err) => format!("ошибка транспорта: {err}"),
         };
         self.shared.disconnected.store(true, Ordering::SeqCst);
+        // Разрыв транспорта гасит все pty: читатели увидят закрытие
+        // канала, но честная причина — отсюда.
+        self.shared.pty_slots.close_active(&text);
         self.shared
             .events
             .send(SshEvent::Disconnected { reason: text })
@@ -420,6 +427,7 @@ impl SshSession {
                 has_handle: AtomicBool::new(false),
                 disconnected: AtomicBool::new(false),
                 events,
+                pty_slots: crate::pty::PtySlots::default(),
             }),
             channel_limit: Arc::new(Semaphore::new(channel_limit.max(1))),
             connect_timeout,
@@ -669,8 +677,25 @@ impl SshSession {
         Ok(handle.channel_open_session().await?)
     }
 
+    /// Открыть интерактивный PTY (терминал): МИМО channel_limit,
+    /// лимит 1 pty на соединение (повторный — PtyError::AlreadyOpen).
+    pub async fn pty_open(
+        &self,
+        cols: u32,
+        rows: u32,
+        term: &str,
+    ) -> Result<Arc<PtySession>, PtyError> {
+        if !self.is_connected() {
+            return Err(PtyError::NotConnected);
+        }
+        open_pty(&self.shared, cols, rows, term).await
+    }
+
     /// Мягкое закрытие: Disconnect::ByApplication и освобождение.
     pub async fn disconnect(&self) {
+        self.shared
+            .pty_slots
+            .close_active("сессия закрыта приложением");
         let handle = self.shared.handle.lock().await.take();
         self.shared.has_handle.store(false, Ordering::SeqCst);
         if let Some(handle) = handle {
@@ -685,6 +710,7 @@ impl SshSession {
     /// сбрасывается — паритет _3 (`conn.abort()`).
     pub fn abort(&self) {
         self.shared.token.cancel();
+        self.shared.pty_slots.close_active("сессия прервана");
         self.shared.has_handle.store(false, Ordering::SeqCst);
         self.shared.disconnected.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.successful_password.try_lock() {
