@@ -389,17 +389,18 @@ def test_default_worker_count_matches_channel_limit():
     """Значение по умолчанию равно пределу каналов в core/ssh.py.
 
     Обоснование: пока сборщиков больше, чем каналов, они выстраиваются в
-    очередь перед семафором `SSHSession._channel_semaphore`, и общий
+    очередь перед ядерным семафором каналов (cc-ssh, semaphore), и общий
     `TASK_TIMEOUT` истекает в ожидании. При равенстве очередь пуста и
-    таймаут тратится на работу.
+    таймаут тратится на работу. Предел живёт в ядре; Python-константа
+    CHANNEL_LIMIT зеркалит его значение, передаваемое мосту.
     """
-    from cashcontrol.core.ssh import SSHSession
+    from cashcontrol.core.ssh import CHANNEL_LIMIT, SSHSession
 
     default = InfoCollector.DEFAULT_PARALLEL_WORKERS
-    channels = SSHSession("10.0.0.1")._channel_semaphore._value
-    assert default <= channels, (
+    assert SSHSession is not None  # модуль импортируется вместе с мостом
+    assert default <= CHANNEL_LIMIT, (
         f"предел сборщиков {default} больше предела каналов "
-        f"{channels}: очередь вернётся"
+        f"{CHANNEL_LIMIT}: очередь вернётся"
     )
 
 

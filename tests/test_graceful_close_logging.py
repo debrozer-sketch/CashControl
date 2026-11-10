@@ -1,8 +1,8 @@
-"""Штатное закрытие вкладки не должно сыпать ERROR-стеками в лог.
+"""Штатное закрытие соединения не сыплет ERROR-стеками в лог.
 
-Вкладка закрыта посреди сбора: транспорт рвётся, летящие команды падают
-с ChannelOpenError. Это следствие нашего действия — логируем INFO без
-стека; ERROR остаётся только для реальных сбоев.
+Кусок 3а: дроп приходит из моста (RuntimeError «disconnected») —
+при закрытой вкладке это INFO-строка без стека; ERROR остаётся для
+реальных сбоев. Аудит ошибок сборки (log_collect_error) не менялся.
 """
 
 from __future__ import annotations
@@ -10,23 +10,11 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
-import asyncssh
 import pytest
+from tests._ssh_fakes import install
 
 from cashcontrol.core import ssh as ssh_mod
 from cashcontrol.core.info.collectors._logging import log_collect_error
-
-_OPEN_ERROR = (3, "SSH connection closed", "en-US")
-
-
-class BoomError(RuntimeError):
-    pass
-
-
-def _make_session(*, closing: bool) -> ssh_mod.SSHSession:
-    s = ssh_mod.SSHSession(host="1.2.3.4")
-    s._closing = closing
-    return s
 
 
 @pytest.fixture
@@ -35,22 +23,16 @@ def caplog_info(caplog: pytest.LogCaptureFixture) -> pytest.LogCaptureFixture:
     return caplog
 
 
-def _raise_channel_open(*args, **kwargs):
-    raise asyncssh.ChannelOpenError(*_OPEN_ERROR)
-
-
-def _raise_boom(*args, **kwargs):
-    raise BoomError("kaboom")
-
-
 async def test_execute_drop_on_close_logs_info_not_error(
-    caplog_info: pytest.LogCaptureFixture,
+    caplog_info: pytest.LogCaptureFixture, monkeypatch
 ) -> None:
-    s = _make_session(closing=True)
-    conn = SimpleNamespace(is_closed=lambda: False, create_process=_raise_channel_open)
-    s._conn = conn  # type: ignore[assignment]
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    s._closing = True
+    bridge.connected = True
+    bridge.execute_error = "disconnected: соединение разорвано"
 
-    with pytest.raises(asyncssh.ChannelOpenError):
+    with pytest.raises(ssh_mod.SSHConnectionError):
         await s.execute("cat /etc/os-release")
 
     messages = [(r.levelno, r.message) for r in caplog_info.records]
@@ -62,19 +44,20 @@ async def test_execute_drop_on_close_logs_info_not_error(
         lvl == logging.ERROR and "Command execution error" in msg
         for lvl, msg in messages
     ), messages
-    # INFO-записи без traceback
+    # INFO-строки без traceback
     info_records = [r for r in caplog_info.records if r.levelno == logging.INFO]
     assert all(r.exc_info is None for r in info_records)
 
 
 async def test_execute_real_failure_still_logs_error(
-    caplog_info: pytest.LogCaptureFixture,
+    caplog_info: pytest.LogCaptureFixture, monkeypatch
 ) -> None:
-    s = _make_session(closing=False)
-    conn = SimpleNamespace(is_closed=lambda: False, create_process=_raise_boom)
-    s._conn = conn  # type: ignore[assignment]
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    bridge.execute_error = "transport: kaboom"
 
-    with pytest.raises(BoomError):
+    with pytest.raises(ssh_mod.SSHConnectionError):
         await s.execute("cat /etc/os-release")
 
     assert any(
@@ -84,14 +67,15 @@ async def test_execute_real_failure_still_logs_error(
 
 
 async def test_execute_not_closing_drop_is_error(
-    caplog_info: pytest.LogCaptureFixture,
+    caplog_info: pytest.LogCaptureFixture, monkeypatch
 ) -> None:
-    """Дроп соединения без закрытия вкладки — настоящий сбой, ERROR."""
-    s = _make_session(closing=False)
-    conn = SimpleNamespace(is_closed=lambda: False, create_process=_raise_channel_open)
-    s._conn = conn  # type: ignore[assignment]
+    """Дроп соединения вне закрытия вкладки — полноценный сбой, ERROR."""
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    bridge.execute_error = "disconnected: сеть умерла"
 
-    with pytest.raises(asyncssh.ChannelOpenError):
+    with pytest.raises(ssh_mod.SSHConnectionError):
         await s.execute("cat /etc/os-release")
 
     assert any(
@@ -101,7 +85,10 @@ async def test_execute_not_closing_drop_is_error(
 
 
 def test_is_connection_drop_classification() -> None:
-    assert ssh_mod._is_connection_drop(asyncssh.ChannelOpenError(*_OPEN_ERROR))
+    # Классификатор остаётся для сборщиков: типы asyncssh и OSError.
+    import asyncssh
+
+    assert ssh_mod._is_connection_drop(asyncssh.ChannelOpenError(3, "closed", "en-US"))
     assert ssh_mod._is_connection_drop(asyncssh.ConnectionLost("x"))
     assert ssh_mod._is_connection_drop(ssh_mod.SSHConnectionError("no conn"))
     assert ssh_mod._is_connection_drop(OSError("network down"))

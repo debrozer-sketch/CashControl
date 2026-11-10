@@ -1,13 +1,12 @@
 """
-SSH client — asynchronous SSH connections with automatic password iteration.
+SSH client: transport on the Rust core (russh) + asyncssh for transfers.
 
-Features:
-- Async SSH via asyncssh
-- Automatic password iteration from config
-- Command execution with timeout
-- File transfer (SCP)
-- Connection pooling and reuse
-- Graceful disconnect
+Slice 3a of the port: connect/auth (password brute-force), TOFU
+(hostkey dialog via gate), execute and execute_streaming go through the
+cashcore.SshSession bridge (poll event model). The file transfer
+(SCP from collect.py) so far raises its own asyncssh connection via
+_dial - the kernel and asyncssh share data/known_hosts (the key is
+written by the kernel at the TOFU stage, asyncssh verifies it).
 
 Usage:
     from cashcontrol.core.ssh import SSHSession
@@ -25,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -36,6 +34,7 @@ if TYPE_CHECKING:
 import asyncssh
 
 from cashcontrol.core import hostkey_confirm
+from cashcontrol.core.native import cashcore
 from cashcontrol.core.security.password_manager import PasswordManager
 from cashcontrol.infrastructure.audit_logger import audit_log, get_logger
 from cashcontrol.infrastructure.config_manager import ConfigManager
@@ -76,6 +75,24 @@ SERVER_HOST_KEY_ALGS = [
     "rsa-sha2-256",
     "ssh-rsa",
 ]
+
+# Предел одновременных каналов на соединение — задел против
+# ChannelOpenError на TinyCore; живёт в ядре (semaphore), здесь —
+# константа для сверки с DEFAULT_PARALLEL_WORKERS сборщика.
+CHANNEL_LIMIT = 4
+
+# Outer-таймаут ядра на connect при ПЕРВОМ контакте: рукопожатие
+# включает ожидание решения пользователя (диалог TOFU) — сеть тут
+# ни при чём, ОС сама закроет мёртвый TCP за ~20с. Для известных
+# хостов сетевой бюджет остаётся обычным (config.connection.timeout).
+_BRIDGE_FIRST_CONNECT_TIMEOUT = 600.0
+
+# Диалог TOFU: сколько ждём пользователя из врат ядра (worker-поток).
+_HOSTKEY_DIALOG_TIMEOUT = 300.0
+
+# Текст stderr в StreamEnd ядра при срыве дедлайна команды — маркер
+# для перевода в asyncio.TimeoutError (паритет поведения _3).
+_KERNEL_STREAM_TIMEOUT_TEXT = "таймаут выполнения команды"
 
 # Защита файловых передач от вечного зависания: при молчаливом обрыве
 # сети (keepalive у asyncssh отключён) scp не получает ни данных, ни
@@ -151,12 +168,33 @@ def _is_connection_drop(exc: Exception) -> bool:
     return isinstance(exc.__cause__, _DROP_ERRORS) if exc.__cause__ else False
 
 
+def _make_bridge(
+    host: str,
+    kh_path: Path,
+    port: int,
+    username: str,
+    connect_timeout_s: float,
+    exec_timeout_s: float,
+) -> cashcore.SshSession:
+    """Фабрика моста — точка подмены в тестах (FakeBridge)."""
+    return cashcore.SshSession(
+        host,
+        str(kh_path),
+        port=port,
+        username=username,
+        connect_timeout_s=connect_timeout_s,
+        exec_timeout_s=exec_timeout_s,
+        channel_limit=CHANNEL_LIMIT,
+    )
+
+
 class SSHSession:
     """
-    Asynchronous SSH session to a cash register.
+    SSH-сессия к кассе: транспорт ядра (russh) + asyncssh для передач.
 
-    Manages connection lifecycle, automatic password iteration,
-    command execution, and file transfers.
+    Управляет жизненным циклом соединения, перебором паролей, TOFU,
+    исполнением команд. Передачи файлов ходят через собственное
+    asyncssh-соединение (ленивое), известный пароль уже получен ядром.
     """
 
     def __init__(
@@ -177,18 +215,34 @@ class SSHSession:
         self.login = self._config.settings.connection.ssh_login
         self.timeout = self._config.settings.connection.timeout
 
-        self._conn: asyncssh.SSHClientConnection | None = None
         self._password_manager = PasswordManager()
         self._successful_password: str | None = None
-        # Лимит одновременных SSH-каналов — предотвращает ChannelOpenError
-        self._channel_semaphore = asyncio.Semaphore(4)
-        # Сериализация connect: без неё два параллельных вызова проходили
-        # проверку _conn до dial'а и создавали два транспорта — второй
-        # перезаписывал ссылку, первый оставался открытым без владельца
-        self._connect_lock = asyncio.Lock()
         # True с момента закрытия вкладки/abort: ошибки дропа соединения
         # в полёте — штатное следствие, не сбой (логируются без стека)
         self._closing = False
+        # Ленивое asyncssh-соединение для SCP-передач (см.
+        # _ensure_transfer_conn); ядро команд его не использует.
+        self._conn: asyncssh.SSHClientConnection | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # Ядро: handshake включает ожидание диалога TOFU при первом
+        # контакте — ему даётся широкий outer-таймаут; известным
+        # хостам — сетевой.
+        first_contact = not self._is_host_known()
+        self._bridge = _make_bridge(
+            self.host,
+            self.known_hosts_file(),
+            self.port,
+            self.login,
+            (
+                _BRIDGE_FIRST_CONNECT_TIMEOUT
+                if first_contact
+                else float(self.timeout)
+            ),
+            float(self.timeout),
+        )
+        # Врата TOFU регистрируются сразу: handshake ядра зовёт их
+        # до аутентификации, решение приходит из GUI-потока.
+        self._bridge.set_hostkey_handler(self._hostkey_gate)
 
     @property
     def is_closing(self) -> bool:
@@ -237,102 +291,6 @@ class SSHSession:
                 return True
         return False
 
-    def _record_host_key(self, key: asyncssh.SSHKey | None = None) -> bool:
-        """Сохранить ключ сервера (Trust On First Use).
-
-        Ключ берётся из аргумента либо из текущего соединения. Для хоста
-        хранится ровно одна строка: при записи нового ключа прежние
-        записи того же host_expr уходят. Допись второй строки оставляла бы
-        старый ключ доверенным после ротации — asyncssh принимает любое
-        совпадение из известных, и подмена по старому ключу осталась бы
-        незамеченной.
-
-        Возвращает True только если запись подтверждённо оказалась в файле.
-        Если межпроцессная блокировка не взята — файл не изменяется вовсе:
-        ни read-modify-write (затёр бы запись другого процесса), ни append
-        (мог бы попасть в уже заменённый другим процессом снапшот и быть
-        потерян при его replace).
-        """
-        if key is None:
-            assert self._conn is not None
-            key = self._conn.get_server_host_key()
-        if key is None:
-            raise SSHConnectionError(
-                f"Server did not present a host key ({self.host})"
-            )
-        kh_path, host_expr = self._known_hosts_entry()
-        kh_path.parent.mkdir(parents=True, exist_ok=True)
-        public = key.export_public_key().decode("ascii")
-        entry = f"{host_expr} {public}"
-
-        recorded = False
-        # threading.Lock сериализует задачи процесса (волна подключения
-        # вкладок); файловая блокировка — процессы (portable-копии).
-        with _KH_THREAD_LOCK, contextlib.ExitStack() as stack:
-            locked = stack.enter_context(_known_hosts_file_lock(kh_path))
-            if locked:
-                recorded = self._rewrite_known_hosts(kh_path, host_expr, entry)
-            else:
-                logger.warning(
-                    "known_hosts: межпроцессная блокировка не взята за "
-                    f"{_KH_LOCK_TIMEOUT}s — ключ {host_expr} не записан"
-                )
-
-        if recorded:
-            if os.name == "posix":
-                with contextlib.suppress(OSError):
-                    kh_path.chmod(0o600)
-            logger.info(f"Host key recorded for {self.host} (TOFU)")
-        return recorded
-
-    def _rewrite_known_hosts(
-        self, kh_path, host_expr: str, entry: str
-    ) -> bool:
-        """read-modify-write под удерживаемой блокировкой.
-
-        Чтение могло не удаться (файл заблокирован и т.п.): тогда
-        дописываем в конец, не рискуя потерять ключ, — потеря
-        доверенной записи хуже лишней строки. Возвращает True, если
-        запись гарантированно в файле.
-        """
-        try:
-            old_lines: list[str] | None = (
-                kh_path.read_text(encoding="utf-8").splitlines()
-                if kh_path.exists() else []
-            )
-        except OSError as e:
-            logger.warning(f"Не удалось прочитать {kh_path}: {e}")
-            old_lines = None
-
-        if old_lines is not None:
-            kept = [
-                ln for ln in old_lines
-                if ln.strip() and ln.split(maxsplit=1)[0] != host_expr
-            ]
-            kept.append(entry)
-            tmp = kh_path.with_suffix(".tmp")
-            try:
-                tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
-                # Атомарная замена: читатели known_hosts никогда не
-                # видят половину файла
-                tmp.replace(kh_path)
-                return True
-            except OSError as e:
-                logger.warning(f"Не удалось перезаписать {kh_path}: {e}")
-                with contextlib.suppress(OSError):
-                    tmp.unlink(missing_ok=True)
-
-        # Read не удался или replace упал: допись — единственный способ
-        # не потерять ключ. Мы по-прежнему держим блокировку, так что
-        # гонки с другим процессом нет.
-        try:
-            with kh_path.open("a", encoding="utf-8") as f:
-                f.write(entry + "\n")
-            return True
-        except OSError as e:
-            logger.error(f"Запись ключа в {kh_path} не удалась: {e}")
-            return False
-
     async def _dial(
         self, password: str, verify_host_key: bool
     ) -> asyncssh.SSHClientConnection:
@@ -349,65 +307,51 @@ class SSHSession:
             kwargs["known_hosts"] = None
         return await asyncio.wait_for(asyncssh.connect(**kwargs), timeout=self.timeout)
 
-    async def _probe_host_key(self) -> asyncssh.SSHKey:
-        """Достать ключ сервера БЕЗ отправки пароля.
 
-        Прежний порядок (dial с ``known_hosts=None`` и паролем, вопрос
-        после аутентификации) отправлял пароль серверу, чья личность ещё
-        не подтверждена: человек-посередине получал секрет до диалога.
-        Теперь рукопожатие проходит под ``known_hosts``-матчером без
-        доверенных ключей: asyncssh вызывает
-        ``validate_host_public_key`` клиента до аутентификации, зонд
-        запоминает ключ. Аутентификация не выполняется вовсе — нет ни
-        пароля, ни ключей, ни агента, поэтому закономерный итог зонда —
-        ``PermissionDenied`` без единого секрета в канале.
+    def _hostkey_gate(
+        self,
+        decision: str,
+        expected: str | None,
+        algorithm: str,
+        bits: int,
+        fingerprint: str,
+    ) -> tuple[bool, bool]:
+        """Врата TOFU: вызывает ядро из handshake (worker-поток).
+
+        Синхронно, с GIL (block_on идёт в allow_threads). Решение
+        пользователя доставляется через run_coroutine_threadsafe на
+        главный цикл: диалог Qt обязан жить в GUI-потоке, а connect —
+        в worker-потоке (блокирующий block_on ядра).
+
+        Возвращает (accepted, forget). Ключ, изменившийся против
+        known_hosts, без специализированного диалога отклоняется —
+        паритет _3 (сообщение подсказывает удалить строку хоста).
         """
-        class _CaptureClient(asyncssh.SSHClient):
-            def validate_host_public_key(self, host, addr, port, key):
-                capture["key"] = key
-                return True
-
-        capture: dict = {"key": None}
-        # known_hosts как функция-матчер: пустой результат означает «нет
-        # доверенных ключей», но включает вызов validate_host_public_key.
-        # Пустая строка/байты не годятся: asyncssh подставил бы глобальный
-        # ~/.ssh/known_hosts пользователя.
-        kwargs: dict = {
-            "host": self.host,
-            "port": self.port,
-            "username": self.login,
-            "server_host_key_algs": SERVER_HOST_KEY_ALGS,
-            "known_hosts": lambda host, addr, port: ([], [], []),
-            "client_keys": [],
-            "agent_path": "",
-            "client_factory": _CaptureClient,
-        }
-        with contextlib.suppress(asyncssh.PermissionDenied):
-            # ожидаемый итог: аутентифицироваться зонду нечем
-            await asyncio.wait_for(asyncssh.connect(**kwargs), timeout=self.timeout)
-        key = capture["key"]
-        if key is None:
-            raise SSHConnectionError(
-                f"Сервер {self.host} не предъявил ключ хоста"
+        info = hostkey_confirm.HostKeyInfo(
+            host=self.host, port=self.port,
+            algorithm=algorithm, bits=bits, fingerprint=fingerprint,
+        )
+        if decision == "changed":
+            logger.warning(
+                f"TOFU: ключ хоста {self.host} изменился "
+                f"({info.algorithm} {info.fingerprint}, был "
+                f"{expected}) — подключение отклонено"
             )
-        return key
+            audit_log(
+                action_type="connection",
+                action_name="host_key_mismatch",
+                target=self.host,
+                result="rejected",
+                detail=f"{info.algorithm} {info.fingerprint}",
+            )
+            return False, False
 
-    async def _confirm_first_key(self, key: asyncssh.SSHKey) -> bool:
-        """Спросить доверие к ключу при первом контакте.
-
-        Вызывается до записи ключа в known_hosts. Доверие без вопроса —
-        только в двух случаях: настройку отключили пользователь, либо
-        обработчик не зарегистрирован (headless/тесты) — тогда ключ
-        доверяется автоматически, но факт уходит в аудит (см.
-        ``hostkey_confirm``), чтобы автодоверие не было молчаливым.
-        """
-        info = hostkey_confirm.build_info(key, self.host, self.port)
         if not self._config.settings.connection.ssh_confirm_first_key:
             logger.debug(
-                f"TOFU: подтверждение отключено настройкой, ключ {info.fingerprint} "
-                f"записывается автоматически ({self.host})"
+                f"TOFU: подтверждение отключено настройкой, ключ "
+                f"{info.fingerprint} записывается автоматически ({self.host})"
             )
-            return True
+            return True, False
 
         handler = hostkey_confirm.get_handler()
         if handler is None:
@@ -423,9 +367,28 @@ class SSHSession:
                 result="trusted",
                 detail="no_ui",
             )
-            return True
+            return True, False
 
-        trusted = await handler(info)
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            audit_log(
+                action_type="connection",
+                action_name="host_key_auto_trusted",
+                target=self.host,
+                result="trusted",
+                detail="no_loop",
+            )
+            return True, False
+
+        async def _ask() -> bool:
+            return bool(await handler(info))
+
+        future = asyncio.run_coroutine_threadsafe(_ask(), loop)
+        try:
+            trusted = bool(future.result(timeout=_HOSTKEY_DIALOG_TIMEOUT))
+        except Exception:
+            logger.exception("TOFU dialog failed [host=%s]", self.host)
+            trusted = False
         audit_log(
             action_type="connection",
             action_name="host_key_confirm",
@@ -433,154 +396,94 @@ class SSHSession:
             result="trusted" if trusted else "rejected",
             detail=f"{info.algorithm} {info.fingerprint}",
         )
-        return trusted
+        return trusted, False
+
+    def _bridge_failure(self, exc: RuntimeError) -> Exception:
+        """Классификация RuntimeError моста в типы _3 (паритет catch)."""
+        text = str(exc)
+        if text.startswith("host_key_mismatch:"):
+            return HostKeyRejectedError(
+                f"Подключение к {self.host} отменено: ключ хоста не принят. "
+                "Ключ в data/known_hosts не записан."
+            )
+        if text.startswith("command_timeout:"):
+            return TimeoutError(
+                f"Command timeout on {self.host}"
+            )
+        if text.startswith("connect_timeout:"):
+            return TimeoutError(f"SSH timeout connecting to {self.host}")
+        return SSHConnectionError(
+            f"SSH connection failed to {self.host}:{self.port} - {text}"
+        )
+
+    def _log_drop_if_closing(self, command: str) -> None:
+        """Штатный дроп при закрытии вкладки — одна строка без стека."""
+        if self._closing:
+            logger.info(
+                "Command cancelled: closing [host=%s] %s", self.host, command
+            )
 
     async def connect(self) -> None:
         """
-        Establish SSH connection with automatic password iteration.
+        Establish SSH connection via the Rust bridge.
 
-        Tries passwords from config in order. Caches successful password.
+        Password iteration happens in the kernel; TOFU decision is
+        delivered to the GUI dialog from the gate callback.
 
         Raises:
             SSHConnectionError: If connection fails with all passwords
+            HostKeyRejectedError: If the host key was rejected
         """
-        async with self._connect_lock:
-            return await self._connect_locked()
-
-    async def _connect_locked(self) -> None:
-        """Тело connect под блокировкой _connect_lock."""
-        if self._conn and not self._conn.is_closed():
+        if self._bridge.is_connected():
             logger.debug(f"Already connected to {self.host}")
             return
-
         self._closing = False
+        self._loop = asyncio.get_running_loop()
         logger.info(f"Connecting to {self.host}:{self.port} as {self.login}")
 
-        # Trust On First Use: при первом контакте ключ сервера узнаётся
-        # зондом без пароля, подтверждается пользователем, записывается
-        # в data/known_hosts — и только потом соединение с проверкой
-        # получает пароль.
-        first_contact = not self._is_host_known()
-        verify_host_key = not first_contact
-        if first_contact:
-            probe_key = await self._probe_host_key()
-            if not await self._confirm_first_key(probe_key):
-                info = hostkey_confirm.build_info(probe_key, self.host, self.port)
-                raise HostKeyRejectedError(
-                    f"Подключение к {self.host} отменено: пользователь "
-                    f"не подтвердил ключ хоста "
-                    f"({info.algorithm} {info.fingerprint}). "
-                    "Ключ в data/known_hosts не записан."
-                )
-            if not self._record_host_key(probe_key):
-                # Ключ не подтверждён записью: продолжать
-                # «как доверенный» нельзя — соединение рвётся
-                raise SSHConnectionError(
-                    f"Ключ хоста {self.host} не сохранён в "
-                    "known_hosts (файл занят другим процессом). "
-                    "Подключение прервано, повторите попытку."
-                )
-            logger.info(
-                f"First contact with {self.host}: host key confirmed and "
-                "recorded, connecting with verification"
-            )
-            verify_host_key = True
-
-        # Try passwords in order
-        last_error = None
-        attempt = 0
-
-        for password in self._password_manager.get_passwords_for_ip(self.host, "ssh"):
-            attempt += 1
-            try:
-                logger.debug(f"SSH attempt {attempt} for {self.host}")
-
-                conn = await self._dial(password, verify_host_key)
-                self._conn = conn
-
-                # Success!
-                self._successful_password = password
-                self._password_manager.cache_success(self.host, password, "ssh")
-
-                logger.info(f"SSH connected to {self.host} (attempt {attempt})")
-                audit_log(
-                    action_type="connection",
-                    action_name="ssh_connect",
-                    target=self.host,
-                    result="success",
-                    attempts=attempt,
-                )
-                return
-
-            except (
-                asyncssh.PermissionDenied,
-                asyncssh.PasswordChangeRequired,
-            ) as e:
-                # Wrong password, try next
-                logger.debug(f"SSH auth failed for {self.host}: {e}")
-                last_error = e
-                continue
-
-            except asyncssh.HostKeyNotVerifiable as e:
-                host_expr = self._known_hosts_entry()[1]
-                msg = (
-                    f"Host key verification failed for {host_expr}: ключ сервера "
-                    "не совпадает с сохранённым в data/known_hosts. Возможна "
-                    "подмена (MITM) либо устройство перешито. Проверьте ключ и "
-                    "при подтверждении удалите строку хоста из known_hosts."
-                )
-                logger.error(msg)
+        passwords = list(
+            self._password_manager.get_passwords_for_ip(self.host, "ssh")
+        )
+        try:
+            password = await asyncio.to_thread(self._bridge.connect, passwords)
+        except RuntimeError as exc:
+            failure = self._bridge_failure(exc)
+            if self._closing:
+                self._log_drop_if_closing("connect")
+            else:
+                logger.error(f"SSH connect failed [host=%s]: {exc}", self.host)
                 audit_log(
                     action_type="connection",
                     action_name="ssh_connect",
                     target=self.host,
                     result="failure",
-                    error_message="host key mismatch (possible MITM)",
+                    error_message=str(exc),
                 )
-                raise SSHConnectionError(msg) from e
+            raise failure from exc
 
-            except HostKeyRejectedError:
-                # Отказ пользователя — решение, а не сетевая ошибка: перебор
-                # паролей прекращается, сообщение уходит вызывающему как есть.
-                raise
-
-            except TimeoutError as e:
-                # Network timeout
-                logger.warning(f"SSH timeout connecting to {self.host}")
-                last_error = e
-                break  # Don't try other passwords if we can't reach host
-
-            except Exception as e:
-                # Other errors (network, protocol, etc)
-                logger.exception("SSH error connecting [host=%s]", self.host)
-                last_error = e
-                break
-
-        # All passwords failed
-        error_msg = f"SSH connection failed to {self.host}:{self.port}"
-        if last_error:
-            error_msg += f" - {last_error}"
-
-        logger.error(error_msg)
+        self._successful_password = password
+        self._password_manager.cache_success(self.host, password, "ssh")
+        logger.info(f"SSH connected to {self.host}")
         audit_log(
             action_type="connection",
             action_name="ssh_connect",
             target=self.host,
-            result="failure",
-            error_message=str(last_error),
-            attempts=attempt,
+            result="success",
         )
 
-        raise SSHConnectionError(error_msg)
-
     async def disconnect(self) -> None:
-        """Close SSH connection gracefully."""
+        """Close SSH connection gracefully (kernel transport + transfer conn)."""
         self._closing = True
-        if self._conn and not self._conn.is_closed():
-            logger.debug(f"Disconnecting from {self.host}")
-            self._conn.close()
-            await self._conn.wait_closed()
+        if self._conn is not None:
+            with contextlib.suppress(Exception):
+                if not self._conn.is_closed():
+                    self._conn.close()
+                    await self._conn.wait_closed()
             self._conn = None
+        bridge = self._bridge
+        if bridge is not None and bridge.is_connected():
+            logger.debug(f"Disconnecting from {self.host}")
+            await asyncio.to_thread(bridge.disconnect)
             logger.info(f"SSH disconnected from {self.host}")
 
     def abort(self) -> None:
@@ -591,7 +494,10 @@ class SSHSession:
             with contextlib.suppress(Exception):
                 conn.abort()
             self._conn = None
-
+        bridge = self._bridge
+        if bridge is not None:
+            with contextlib.suppress(Exception):
+                bridge.abort()
     @property
     def successful_password(self) -> str | None:
         """Password that worked for the current connection (for KiTTY/WinSCP launchers)."""
@@ -604,7 +510,7 @@ class SSHSession:
         check: bool = False,
     ) -> CommandResult:
         """
-        Execute command on remote host.
+        Execute command on the remote host via the Rust bridge.
 
         Args:
             command: Shell command to execute
@@ -618,13 +524,9 @@ class SSHSession:
             SSHConnectionError: If not connected
             asyncio.TimeoutError: If command times out
             RuntimeError: If check=True and exit code != 0
-
-        Example:
-            result = await session.execute("uptime")
-            if result.success:
-                print(result.stdout)
         """
-        if not self._conn or self._conn.is_closed():
+        bridge = self._bridge
+        if bridge is None or not bridge.is_connected():
             raise SSHConnectionError(f"Not connected to {self.host}")
 
         timeout = timeout or self.timeout
@@ -632,64 +534,38 @@ class SSHSession:
 
         try:
             logger.debug(f"Executing on {self.host}: {command}")
-
-            async with self._channel_semaphore:
-                conn = self._conn
-                if conn is None or conn.is_closed():
-                    # disconnect мог обнулить ссылку, пока ждали семафор
-                    raise SSHConnectionError(f"Not connected to {self.host}")
-
-                # conn.run() при отмене/таймауте канал НЕ закрывает
-                # (это create_process + wait, а wait() на таймауте только
-                # бросает исключение): канал оставался бы открытым с живым
-                # удалённым процессом. Держим процесс явно и гасим его.
-                process = await conn.create_process(command, encoding=None)
-                try:
-                    result = await asyncio.wait_for(
-                        process.wait(check=False), timeout=timeout
-                    )
-                except BaseException:
-                    # Таймаут или внешняя отмена: удалённый процесс
-                    # получает terminate, канал закрывается
-                    with contextlib.suppress(Exception):
-                        process.terminate()
-                    raise
-
-            stdout = _decode(result.stdout).strip()
-            stderr = _decode(result.stderr).strip()
-            exit_code = result.exit_status or 0
-
-            cmd_result = CommandResult(
-                stdout=stdout,
-                stderr=stderr,
-                exit_code=exit_code,
-                success=(exit_code == 0),
-            )
-
-            if check and not cmd_result.success:
-                raise RuntimeError(
-                    f"Command failed with exit code {exit_code}: {stderr}"
-                )
-
-            logger.debug(
-                f"Command completed on {self.host}: exit={exit_code}, "
-                f"stdout={len(stdout)} bytes, stderr={len(stderr)} bytes"
-            )
-
-            return cmd_result
-
+            raw = await asyncio.to_thread(bridge.execute, command, timeout)
         except TimeoutError:
             logger.error(f"Command timeout on {self.host}: {command}")
             raise
-
-        except Exception as exc:
-            if self._closing and _is_connection_drop(exc):
-                logger.info(
-                    "Command cancelled: closing [host=%s] %s", self.host, command
-                )
+        except RuntimeError as exc:
+            if self._closing and "disconnected" in str(exc):
+                self._log_drop_if_closing(command)
             else:
                 logger.exception("Command execution error [host=%s]", self.host)
-            raise
+            raise self._bridge_failure(exc) from exc
+
+        stdout = raw["stdout"].strip()
+        stderr = raw["stderr"].strip()
+        exit_code = raw["exit_code"]
+
+        cmd_result = CommandResult(
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            success=(exit_code == 0),
+        )
+
+        if check and not cmd_result.success:
+            raise RuntimeError(
+                f"Command failed with exit code {exit_code}: {stderr}"
+            )
+
+        logger.debug(
+            f"Command completed on {self.host}: exit={exit_code}, "
+            f"stdout={len(stdout)} bytes, stderr={len(stderr)} bytes"
+        )
+        return cmd_result
 
     async def _guarded_transfer(
         self,
@@ -755,6 +631,25 @@ class SSHSession:
                     await asyncio.wait({task}, timeout=5.0)
             raise
 
+    async def _ensure_transfer_conn(self) -> asyncssh.SSHClientConnection:
+        """Ленивое asyncssh-соединение для SCP-передач.
+
+        Ядро команда/стриминг не отдаёт объект соединения, а передачи
+        (collect.py) идут через asyncssh.scp. Отдельный dial с проверкой
+        known_hosts: ключ уже записан ядром при TOFU, пароль — тот,
+        на котором вошло ядро (паттерн drop_upload из _3).
+        """
+        if self._conn is not None and not self._conn.is_closed():
+            return self._conn
+        password = self._successful_password
+        if not password:
+            raise SSHConnectionError(
+                f"Not connected to {self.host}: нет пароля для передачи"
+            )
+        conn = await self._dial(password, verify_host_key=True)
+        self._conn = conn
+        return conn
+
     async def upload_file(
         self, local_path: str, remote_path: str, preserve: bool = True,
         timeout: float | None = None,
@@ -776,10 +671,7 @@ class SSHSession:
         Raises:
             SSHConnectionError: If not connected
         """
-        if not self._conn or self._conn.is_closed():
-            raise SSHConnectionError(f"Not connected to {self.host}")
-
-        conn = self._conn
+        conn = await self._ensure_transfer_conn()
         try:
             logger.info(f"Uploading to {self.host}: {local_path} -> {remote_path}")
 
@@ -828,10 +720,7 @@ class SSHSession:
         Raises:
             SSHConnectionError: If not connected
         """
-        if not self._conn or self._conn.is_closed():
-            raise SSHConnectionError(f"Not connected to {self.host}")
-
-        conn = self._conn
+        conn = await self._ensure_transfer_conn()
         try:
             logger.info(f"Downloading from {self.host}: {remote_path} -> {local_path}")
 
@@ -864,88 +753,87 @@ class SSHSession:
         """
         Run a command and deliver stdout line by line while it runs.
 
-        Needed for long operations with a verbose output, such as ``tar -v``:
-        the caller can count lines to show real progress instead of waiting
-        for the whole transfer to finish.
+        Стриминг идёт через ядро: строки приходят событиями
+        stream_line в poll()-канал, терминал — stream_end с
+        exit_code/stderr (паритет _3: collect.py читает результат
+        после потока). Общий deadline и terminate по таймауту — в
+        ядре; Python только переводит событие таймаута в
+        asyncio.TimeoutError.
 
         Args:
             command: Shell command to execute
-            timeout: Deadline for the whole command in seconds — чтение
-                stdout, stderr и завершение процесса укладываются в общий
-                лимит; зависший stdout не уводит выполнение за таймаут
+            timeout: Deadline for the whole command in seconds
             on_line: Called for each stdout line as it arrives
 
         Returns:
             CommandResult with the full stdout, stderr and exit code
         """
-        if not self._conn or self._conn.is_closed():
+        bridge = self._bridge
+        if bridge is None or not bridge.is_connected():
             raise SSHConnectionError(f"Not connected to {self.host}")
 
         effective_timeout = timeout if timeout else self.timeout
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + float(effective_timeout or 0)
         collected: list[str] = []
 
         try:
             logger.debug(f"Executing on {self.host}: {command}")
+            stream_id = await asyncio.to_thread(
+                bridge.execute_streaming, command, float(effective_timeout)
+            )
 
-            async with self._channel_semaphore:
-                conn = self._conn
-                if conn is None or conn.is_closed():
-                    # disconnect мог обнулить ссылку, пока ждали семафор
-                    raise SSHConnectionError(f"Not connected to {self.host}")
-                process = await conn.create_process(command, encoding=None)
-
-                async def _read_stdout() -> None:
-                    while True:
-                        line = await process.stdout.readline()
-                        if not line:
-                            return
-                        text = _decode(line)
+            stderr = ""
+            exit_code = -1
+            while True:
+                event = bridge.poll()
+                if event is not None:
+                    kind = event["type"]
+                    if kind == "stream_line" and event["id"] == stream_id:
+                        text = event["line"]
                         collected.append(text)
                         if on_line is not None:
                             on_line(text)
+                    elif kind == "stream_end" and event["id"] == stream_id:
+                        stderr = event["stderr"]
+                        exit_code = event["exit_code"]
+                        break
+                    elif kind == "disconnected":
+                        raise SSHConnectionError(
+                            f"Соединение потеряно во время команды: "
+                            f"{event['reason']}"
+                        )
+                else:
+                    await asyncio.sleep(0.01)
 
-                stdout_task = asyncio.create_task(_read_stdout())
-                stderr_task = asyncio.create_task(process.stderr.read())
-                try:
-                    # Общий deadline на все фазы: чтение потоков идёт
-                    # параллельно, так что забитый stderr не блокирует
-                    # stdout и наоборот.
-                    await asyncio.wait_for(
-                        asyncio.gather(stdout_task, stderr_task),
-                        timeout=effective_timeout,
-                    )
-                    remaining = max(deadline - loop.time(), 0.1)
-                    await asyncio.wait_for(process.wait(), timeout=remaining)
-                except BaseException:
-                    # Таймаут или внешняя отмена: гасим удалённый процесс и
-                    # reader-задачи, чтобы канал не остался занят висящей
-                    # командой.
-                    process.terminate()
-                    for task in (stdout_task, stderr_task):
-                        task.cancel()
-                    await asyncio.gather(
-                        stdout_task, stderr_task, return_exceptions=True
-                    )
-                    raise
+            if exit_code == -1 and stderr == _KERNEL_STREAM_TIMEOUT_TEXT:
+                raise TimeoutError(
+                    f"Command timeout on {self.host}: {command}"
+                )
 
-            exit_code = process.exit_status if process.exit_status is not None else -1
             return CommandResult(
                 stdout="".join(collected),
-                stderr=_decode(stderr_task.result()),
+                stderr=stderr,
                 exit_code=exit_code,
                 success=exit_code == 0,
             )
+        except TimeoutError:
+            raise
+        except RuntimeError as exc:
+            if self._closing and "disconnected" in str(exc):
+                self._log_drop_if_closing(command)
+            else:
+                logger.exception(f"Streaming execute failed [host={self.host}]")
+            raise self._bridge_failure(exc) from exc
+        except SSHConnectionError:
+            raise
         except Exception:
             logger.exception(f"Streaming execute failed [host={self.host}]")
             raise
 
     @property
     def is_connected(self) -> bool:
-        """Check if session is connected."""
-        return self._conn is not None and not self._conn.is_closed()
-
+        """Check if session is connected (kernel transport state)."""
+        bridge = self._bridge
+        return bridge is not None and bridge.is_connected()
     def __repr__(self) -> str:
         status = "connected" if self.is_connected else "disconnected"
         return f"<SSHSession {self.login}@{self.host}:{self.port} [{status}]>"

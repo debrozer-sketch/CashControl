@@ -93,6 +93,17 @@
   keyring остаются в Python. Блобы ctypes(_3)↔Rust взаимно читаемы
   (кросс-тесты через субпроцесс venv _3, base64 через stdout).
   `pyfunction`-функции моста объявлять `pub(crate)`.
+- **Кусок 3а (SSH):** транспорт на russh 0.46 (keepalive — встроенные
+  поля Config), known_hosts — общий с asyncssh формат, атомарная
+  запись + межпроцессный lock на sidecar `.lock` (на Windows rename
+  поверх открытого lock-файла даёт sharing violation). Врата TOFU —
+  синхронный Python-колбэк из ядра (block_on в allow_threads,
+  run_coroutine_threadsafe на главный цикл); connect — только с
+  главного потока, execute — из to_thread. Параллельные execute
+  требуют interior mutability в ядре и Arc в мосте (pyo3 &mut — один
+  заём). SCP-передачи — ленивое asyncssh-соединение (drop_upload-
+  паттерн). Дефекты прототипа B1-B10 учтены: CancellationToken в
+  Shared, terminate канала по deadline, честный is_connected.
 - **Прототип:** история в `prototype/cashcontrol4-prototype.bundle`
   (`git clone <bundle> <tmp>` для чтения). Код оттуда переносится с
   аудитом, дефекты прототипа не переносятся.
