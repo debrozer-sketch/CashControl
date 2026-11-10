@@ -18,8 +18,21 @@ use crate::runtime;
 use cc_ssh::sftp::{KernelSftp, ProgressEvent, SftpError, TransferOptions};
 
 fn sftp_error(err: SftpError) -> PyErr {
-    // Теги ошибок — контракт фасада (sftp_not_found: ... и т.п.)
-    PyRuntimeError::new_err(format!("{err}"))
+    // Теги ошибок — контракт фасада (sftp_not_found: ... и т.п.).
+    // Display SftpError отдаёт короткие имена — префиксуем здесь,
+    // чтобы все питоновские потребители сверялись с одним словарём.
+    let tag = match &err {
+        SftpError::NotConnected => "sftp_not_connected".to_string(),
+        SftpError::AlreadyOpen => "sftp_already_open".to_string(),
+        SftpError::NoSubsystem => "sftp_no_subsystem".to_string(),
+        SftpError::Timeout => "sftp_timeout".to_string(),
+        SftpError::Cancelled => "aborted".to_string(),
+        SftpError::NotFound => "sftp_not_found".to_string(),
+        SftpError::PermissionDenied => "sftp_permission".to_string(),
+        SftpError::Protocol(detail) => format!("protocol: {detail}"),
+        SftpError::Io(e) => format!("io: {e}"),
+    };
+    PyRuntimeError::new_err(tag)
 }
 
 
