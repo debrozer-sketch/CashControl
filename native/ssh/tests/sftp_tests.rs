@@ -1,11 +1,13 @@
 //! Контракты SFTP-слоя ядра (срез 3в): ошибки, once-слот, операции
-//! поверх абстракции SftpOps (без сети; RawSftpSession подключается
-//! живым тестом sftp_live.rs).
+//! и передачи поверх абстракции SftpOps (без сети; RawSftpSession
+//! подключается живым тестом sftp_live.rs).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use cc_ssh::sftp::{SftpEntry, SftpError, SftpOps, SftpSlots};
+use cc_ssh::sftp::{SftpEntry, SftpError, SftpOps, SftpSlots, TransferOptions};
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
+use tokio_util::sync::CancellationToken;
 
 fn attrs() -> FileAttributes {
     FileAttributes {
@@ -187,5 +189,286 @@ async fn chmod_and_chown_go_through_setstat() {
 }
 
 // ---- сериализация: вторая операция ждёт первую (Mutex), но
-// cancel/poll не блокируются — проверяется в задаче 2 (передачи). ----
+// cancel/poll не блокируются — проверяется тестами ниже (передачи). ----
+
+// ---- передачи: upload/download/atomic ----
+
+struct Recorded {
+    opened: std::sync::Mutex<Vec<(String, OpenFlags)>>,
+    writes: std::sync::Mutex<Vec<(String, u64, Vec<u8>)>>,
+    closed: std::sync::Mutex<Vec<String>>,
+    removed: std::sync::Mutex<Vec<String>>,
+    posix_renames: std::sync::Mutex<Vec<(String, String)>>,
+    setstats: std::sync::Mutex<Vec<(String, FileAttributes)>>,
+    reads: std::sync::Mutex<Vec<u64>>,
+    /// сколько байт отдавать из read до EOF
+    read_payload: Vec<u8>,
+}
+
+impl Recorded {
+    fn new(payload: Vec<u8>) -> Self {
+        Self {
+            opened: Default::default(),
+            writes: Default::default(),
+            closed: Default::default(),
+            removed: Default::default(),
+            posix_renames: Default::default(),
+            setstats: Default::default(),
+            reads: Default::default(),
+            read_payload: payload,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl SftpOps for Recorded {
+    async fn lstat(&self, _path: String) -> Result<FileAttributes, SftpError> {
+        let mut a = attrs();
+        a.size = Some(self.read_payload.len() as u64);
+        Ok(a)
+    }
+    async fn setstat(&self, path: String, a: FileAttributes) -> Result<(), SftpError> {
+        self.setstats.lock().unwrap().push((path, a));
+        Ok(())
+    }
+    async fn mkdir(&self, _path: String, _mode: Option<u32>) -> Result<(), SftpError> {
+        Ok(())
+    }
+    async fn rmdir(&self, _path: String) -> Result<(), SftpError> { Ok(()) }
+    async fn remove(&self, path: String) -> Result<(), SftpError> {
+        self.removed.lock().unwrap().push(path);
+        Ok(())
+    }
+    async fn rename(&self, _old: String, _new: String) -> Result<(), SftpError> { Ok(()) }
+    async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError> {
+        self.posix_renames.lock().unwrap().push((old, new));
+        Ok(())
+    }
+    async fn open(&self, path: String, flags: OpenFlags, _a: FileAttributes) -> Result<String, SftpError> {
+        self.opened.lock().unwrap().push((path.clone(), flags));
+        Ok(path)
+    }
+    async fn close_handle(&self, handle: String) -> Result<(), SftpError> {
+        self.closed.lock().unwrap().push(handle);
+        Ok(())
+    }
+    async fn read(&self, handle: String, offset: u64, len: u32) -> Result<Vec<u8>, SftpError> {
+        self.reads.lock().unwrap().push(offset);
+        let _ = handle;
+        let start = offset as usize;
+        if start >= self.read_payload.len() {
+            // EOF: SFTP возвращает пустой Data (или Status Eof)
+            return Ok(vec![]);
+        }
+        let end = (start + len as usize).min(self.read_payload.len());
+        Ok(self.read_payload[start..end].to_vec())
+    }
+    async fn write(&self, handle: String, offset: u64, data: Vec<u8>) -> Result<(), SftpError> {
+        self.writes.lock().unwrap().push((handle, offset, data));
+        Ok(())
+    }
+    async fn opendir(&self, _path: String) -> Result<String, SftpError> { Ok("dh".into()) }
+    async fn readdir(&self, _handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError> {
+        Err(SftpError::Protocol("eof".into()))
+    }
+    async fn close_dir(&self, _handle: String) -> Result<(), SftpError> { Ok(()) }
+}
+
+fn temp_file(name: &str, size: usize) -> PathBuf {
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, vec![0xABu8; size]).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn upload_streams_blocks_to_temp_then_posix_rename() {
+    let rec = Arc::new(Recorded::new(vec![]));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+    let local = temp_file("cc4_up_test.bin", 70_000); // > 2 блоков 32К
+    let token = CancellationToken::new();
+
+    sftp.upload(&local, "/tmp/remote.bin", TransferOptions::default(), token)
+        .await
+        .expect("upload ok");
+
+    let opened = rec.opened.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    let (remote_path, flags) = &opened[0];
+    assert!(remote_path.starts_with("/tmp/remote.bin.remfiles-part-"), "temp: {remote_path}");
+    assert!(flags.contains(OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE));
+
+    let writes = rec.writes.lock().unwrap();
+    assert!(writes.len() >= 3, "блоки 32К: {}", writes.len());
+    let total: usize = writes.iter().map(|(_, _, d)| d.len()).sum();
+    assert_eq!(total, 70_000);
+    // смещения идут подряд
+    let mut offset = 0u64;
+    for (_, off, data) in writes.iter() {
+        assert_eq!(*off, offset);
+        offset += data.len() as u64;
+    }
+
+    let renames = rec.posix_renames.lock().unwrap();
+    assert_eq!(renames.len(), 1);
+    assert!(renames[0].0.starts_with("/tmp/remote.bin.remfiles-part-"));
+    assert_eq!(renames[0].1, "/tmp/remote.bin");
+
+    // финальный прогресс: total известен, transferred == total
+    let progress = sftp.drain_progress();
+    let last = progress.last().expect("финальное событие");
+    assert_eq!(last.transferred, 70_000);
+    assert_eq!(last.total, Some(70_000));
+    assert!(last.done);
+
+    std::fs::remove_file(&local).unwrap();
+}
+
+#[tokio::test]
+async fn upload_cancel_removes_temp_and_does_not_rename() {
+    let rec = Arc::new(Recorded::new(vec![]));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+    let local = temp_file("cc4_up_cancel.bin", 4096);
+    let token = CancellationToken::new();
+    token.cancel(); // отмена до старта
+
+    let err = sftp
+        .upload(&local, "/tmp/r.bin", TransferOptions::default(), token)
+        .await
+        .expect_err("отменено");
+    assert!(matches!(err, SftpError::Cancelled));
+
+    assert!(rec.posix_renames.lock().unwrap().is_empty());
+    let removed = rec.removed.lock().unwrap();
+    assert_eq!(removed.len(), 1, "temp зачищен");
+    assert!(removed[0].starts_with("/tmp/r.bin.remfiles-part-"));
+
+    let progress = sftp.drain_progress();
+    assert!(progress.last().is_some_and(|e| e.cancelled), "событие отмены");
+    std::fs::remove_file(&local).unwrap();
+}
+
+#[tokio::test]
+async fn posix_rename_unsupported_falls_back_to_remove_plus_rename() {
+    struct NoPosixRen {
+        inner: Recorded,
+    }
+    #[async_trait::async_trait]
+    impl SftpOps for NoPosixRen {
+        async fn lstat(&self, _p: String) -> Result<FileAttributes, SftpError> { Ok(attrs()) }
+        async fn setstat(&self, _p: String, _a: FileAttributes) -> Result<(), SftpError> { Ok(()) }
+        async fn mkdir(&self, _p: String, _m: Option<u32>) -> Result<(), SftpError> { Ok(()) }
+        async fn rmdir(&self, _p: String) -> Result<(), SftpError> { Ok(()) }
+        async fn remove(&self, p: String) -> Result<(), SftpError> {
+            self.inner.removed.lock().unwrap().push(p);
+            Ok(())
+        }
+        async fn rename(&self, o: String, n: String) -> Result<(), SftpError> {
+            self.inner.posix_renames.lock().unwrap().push((o.clone(), n.clone()));
+            Ok(())
+        }
+        async fn posix_rename(&self, _o: String, _n: String) -> Result<(), SftpError> {
+            Err(SftpError::Protocol("extension failed".into()))
+        }
+        async fn open(&self, p: String, f: OpenFlags, a: FileAttributes) -> Result<String, SftpError> {
+            self.inner.open(p, f, a).await
+        }
+        async fn close_handle(&self, h: String) -> Result<(), SftpError> { self.inner.close_handle(h).await }
+        async fn read(&self, h: String, o: u64, l: u32) -> Result<Vec<u8>, SftpError> { self.inner.read(h, o, l).await }
+        async fn write(&self, h: String, o: u64, d: Vec<u8>) -> Result<(), SftpError> { self.inner.write(h, o, d).await }
+        async fn opendir(&self, p: String) -> Result<String, SftpError> { self.inner.opendir(p).await }
+        async fn readdir(&self, h: String) -> Result<Vec<(String, FileAttributes)>, SftpError> { self.inner.readdir(h).await }
+        async fn close_dir(&self, h: String) -> Result<(), SftpError> { self.inner.close_dir(h).await }
+    }
+
+    let rec = Arc::new(NoPosixRen { inner: Recorded::new(vec![]) });
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+    let local = temp_file("cc4_up_fallback.bin", 10);
+    sftp.upload(&local, "/tmp/r.bin", TransferOptions::default(), CancellationToken::new())
+        .await
+        .expect("upload ok через фолбэк");
+    // фолбэк: remove(new) + rename(temp, new)
+    assert_eq!(rec.inner.removed.lock().unwrap().last().map(String::as_str), Some("/tmp/r.bin"));
+    std::fs::remove_file(&local).unwrap();
+}
+
+#[tokio::test]
+async fn download_reads_until_eof_and_writes_local() {
+    let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    let rec = Arc::new(Recorded::new(payload.clone()));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+    let local = std::env::temp_dir().join("cc4_down_test.bin");
+
+    sftp.download("/tmp/remote.bin", &local, CancellationToken::new())
+        .await
+        .expect("download ok");
+
+    assert_eq!(std::fs::read(&local).unwrap(), payload);
+    let progress = sftp.drain_progress();
+    let last = progress.last().unwrap();
+    assert_eq!(last.transferred, 100_000);
+    assert_eq!(last.total, Some(100_000));
+    assert!(last.done);
+    std::fs::remove_file(&local).unwrap();
+}
+
+#[tokio::test]
+async fn write_file_atomic_uses_temp_and_posix_rename() {
+    let rec = Arc::new(Recorded::new(vec![]));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+
+    sftp.write_file_atomic("/tmp/f.txt", b"hello".to_vec(), Some(0o600))
+        .await
+        .expect("atomic write ok");
+
+    let opened = rec.opened.lock().unwrap();
+    assert!(opened[0].0.starts_with("/tmp/f.txt.remfiles-part-"));
+    let writes = rec.writes.lock().unwrap();
+    assert_eq!(writes[0].2, b"hello".to_vec());
+    let renames = rec.posix_renames.lock().unwrap();
+    assert_eq!(renames[0].1, "/tmp/f.txt");
+    // режим выставлен на temp
+    let setstats = rec.setstats.lock().unwrap();
+    assert!(setstats.iter().any(|(p, a)| p.starts_with("/tmp/f.txt.remfiles-part-") && a.permissions == Some(0o600)));
+}
+
+#[tokio::test]
+async fn read_file_within_limit_returns_all() {
+    let payload = vec![7u8; 10_000];
+    let rec = Arc::new(Recorded::new(payload.clone()));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+
+    let data = sftp.read_file("/tmp/big.bin", 20_000).await.expect("read ok");
+    assert_eq!(data, payload);
+}
+
+#[tokio::test]
+async fn read_file_over_limit_errors() {
+    let payload = vec![7u8; 10_000];
+    let rec = Arc::new(Recorded::new(payload));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+
+    // паритет sftp_backend.read_file: max_bytes+1 прочитано → ошибка
+    let err = sftp
+        .read_file("/tmp/big.bin", 2048)
+        .await
+        .expect_err("лимит превышен");
+    assert!(matches!(err, SftpError::Protocol(_)));
+}
+
+#[tokio::test]
+async fn progress_queue_is_bounded_and_final_survives() {
+    let rec = Arc::new(Recorded::new(vec![]));
+    let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
+    let local = temp_file("cc4_up_flood.bin", 4 * 1024 * 1024); // 128 блоков
+
+    sftp.upload(&local, "/tmp/r.bin", TransferOptions::default(), CancellationToken::new())
+        .await
+        .expect("upload ok");
+
+    let progress = sftp.drain_progress();
+    assert!(progress.len() <= 33, "cap 32 + финальное: {}", progress.len());
+    let last = progress.last().unwrap();
+    assert!(last.done && last.transferred == 4 * 1024 * 1024);
+    std::fs::remove_file(&local).unwrap();
+}
 
