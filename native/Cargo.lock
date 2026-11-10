@@ -197,10 +197,12 @@ name = "cc-ssh"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "data-encoding",
  "encoding_rs",
  "fs2",
  "russh",
  "russh-keys",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

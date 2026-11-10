@@ -60,7 +60,7 @@ impl KnownHosts {
     /// Строки файла: (host_expr, ключ целиком). Мусорные строки
     /// пропускаются — чужие known_hosts могут содержать хэшированные
     /// записи OpenSSH.
-    fn lines(&self) -> Vec<(String, String)> {
+    pub(crate) fn lines(&self) -> Vec<(String, String)> {
         let Ok(text) = fs::read_to_string(&self.path) else {
             return Vec::new();
         };
