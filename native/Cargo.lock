@@ -237,6 +237,7 @@ dependencies = [
  "fs2",
  "russh",
  "russh-keys",
+ "russh-sftp",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",

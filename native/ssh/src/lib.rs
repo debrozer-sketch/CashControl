@@ -8,6 +8,7 @@ pub mod known_hosts;
 pub mod pty;
 pub mod pty_decoder;
 pub mod session;
+pub mod sftp;
 
 pub use known_hosts::{HostKeyDecision, KnownHosts};
 pub use pty::{PtyError, PtyEvent, PtySession};

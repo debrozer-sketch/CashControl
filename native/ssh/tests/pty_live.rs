@@ -50,7 +50,7 @@ fn collect_text(pty: &cc_ssh::PtySession, secs: u64) -> (String, Option<cc_ssh::
 #[test]
 fn pty_echo_utf8_resize_exit_code() {
     let Some(runtime_guard) = tokio_runtime() else { return };
-    let session = env_session().expect("session");
+    let Some(session) = env_session() else { return };
     runtime_guard
         .block_on(async { session.connect().await })
         .expect("connect");
