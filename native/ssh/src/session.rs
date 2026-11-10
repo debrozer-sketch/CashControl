@@ -485,10 +485,17 @@ impl SshSession {
         }
         self.shared.disconnected.store(false, Ordering::SeqCst);
 
+        // Старые dropbear (TinyCore-касса 2019.78) предлагают только
+        // ssh-rsa (SHA1) и ssh-dss: без SSH_RSA в списке хост-ключей
+        // handshake падает «no common algorithm». В конец списка —
+        // сильные алгоритмы остаются в приоритете.
+        let mut preferred = russh::Preferred::default();
+        preferred.key.to_mut().push(russh::keys::key::SSH_RSA);
         let config = Arc::new(client::Config {
             inactivity_timeout: Some(Duration::from_secs(600)),
             keepalive_interval: self.keepalive_interval,
             keepalive_max: self.keepalive_max,
+            preferred,
             ..client::Config::default()
         });
         let handler = TofuHandler {
