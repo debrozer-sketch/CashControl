@@ -66,7 +66,14 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
             .send(Ok(VncEvent::Connected { width, height }))
             .await;
 
-        // Первый полный запрос кадра сразу после рукопожатия.
+        // Первый полный запрос кадра сразу после рукопожатия. Формат
+        // пикселей announcing всегда: серверный дефолт может не совпасть
+        // с запрошенной глубиной (bpp8 против 32-битного дефолта x11vnc) —
+        // без SetPixelFormat декодирование едет и рвёт фрейминг.
+        if let Err(err) = client.send_pixel_format().await {
+            let _ = event_tx.send(Err(err)).await;
+            return;
+        }
         if let Err(err) = client.send_encodings().await {
             let _ = event_tx.send(Err(err)).await;
             return;

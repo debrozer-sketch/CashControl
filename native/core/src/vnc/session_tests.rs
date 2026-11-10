@@ -125,6 +125,9 @@ fn set_depth_is_deferred_to_frame_boundary() {
             sock.write_all(&4u32.to_be_bytes()).await.unwrap();
             sock.write_all(b"mock").await.unwrap();
 
+            let mut pixfmt = vec![0u8; 20]; // SetPixelFormat при старте
+            sock.read_exact(&mut pixfmt).await.unwrap();
+            assert_eq!(pixfmt[0], 0);
             let mut msg = vec![0u8; 16]; // SetEncodings
             sock.read_exact(&mut msg).await.unwrap();
             let mut req = [0u8; 10]; // полный запрос
@@ -154,6 +157,57 @@ fn set_depth_is_deferred_to_frame_boundary() {
             .unwrap()
             .unwrap();
         assert!(matches!(frame, VncEvent::Frame { .. }));
+        handle
+            .command(Cmd::Close)
+            .await
+            .unwrap();
+    });
+}
+
+/// После рукопожатия актёр шлёт SetPixelFormat до запроса кадра: серверный
+/// дефолт может не совпадать с запрошенной глубиной (bpp8 у x11vnc).
+#[test]
+fn spawn_sends_pixel_format_before_first_request() {
+    let rt = handshake_test_init();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut buf = [0u8; 12];
+            sock.read_exact(&mut buf).await.unwrap();
+            sock.write_all(&[1, 1]).await.unwrap();
+            let mut choice = [0u8; 1];
+            sock.read_exact(&mut choice).await.unwrap();
+            sock.write_all(&[0, 0, 0, 0]).await.unwrap();
+            let mut init = [0u8; 1];
+            sock.read_exact(&mut init).await.unwrap();
+            sock.write_all(&[0, 4, 0, 2]).await.unwrap();
+            let fmt = Depth::Bpp32.wire();
+            sock.write_all(&fmt).await.unwrap();
+            sock.write_all(&4u32.to_be_bytes()).await.unwrap();
+            sock.write_all(b"mock").await.unwrap();
+
+            // Порядок после ClientInit: SetPixelFormat(20), SetEncodings(16),
+            // FramebufferUpdateRequest(10).
+            let mut pixfmt = [0u8; 20];
+            sock.read_exact(&mut pixfmt).await.unwrap();
+            assert_eq!(pixfmt[0], 0);
+            assert_eq!(pixfmt[4], 32); // bpp запрошенной глубины
+            let mut enc = [0u8; 16];
+            sock.read_exact(&mut enc).await.unwrap();
+            assert_eq!(enc[0], 2);
+            let mut req = [0u8; 10];
+            sock.read_exact(&mut req).await.unwrap();
+            assert_eq!(req[0], 3);
+            assert_eq!(req[1], 0); // не-инкрементальный
+        });
+
+        let mut handle = spawn("127.0.0.1", port, Depth::Bpp32).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap();
         handle
             .command(Cmd::Close)
             .await

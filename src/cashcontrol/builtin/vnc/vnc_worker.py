@@ -102,8 +102,10 @@ class _VNCWorker(threading.Thread):
             self._cb("on_disconnected")
 
     def _event_loop(self, session: VncSession) -> None:
+        session_dead = False
         while not self._stop_event.is_set():
-            self._drain_queue(session)
+            if not session_dead:
+                session_dead = not self._drain_queue(session)
             if self._stop_event.is_set():
                 break
             event = session.poll()
@@ -137,26 +139,44 @@ class _VNCWorker(threading.Thread):
                 break
             elif kind == "error":
                 raise _VNCError(str(event.get("message", "ошибка VNC")))
+            if session_dead and kind not in ("frame",):
+                # Актёр уже завершился: досматриваем события до
+                # closed/error — реальная причина всплывает через poll,
+                # а не глотается race'ом на отправке ввода.
+                while True:
+                    tail = session.poll()
+                    if tail is None:
+                        return
+                    if tail["type"] == "error":
+                        raise _VNCError(
+                            str(tail.get("message", "ошибка VNC"))
+                        )
+                    if tail["type"] == "closed":
+                        return
 
-    def _drain_queue(self, session: VncSession) -> None:
+    def _drain_queue(self, session: VncSession) -> bool:
         """Send queued input, coalescing only mouse-move commands.
 
         Press/release/wheel events retain their order.  Coalescing movement
         prevents a long drag on a slow connection from building an unbounded
         latency queue.
+
+        Возвращает False, если сессия уже завершилась (ввод не уходит).
         """
         latest_motion: tuple | None = None
 
-        def flush_motion() -> None:
+        def flush_motion() -> bool:
             nonlocal latest_motion
             if latest_motion is not None:
-                self._send_pointer(
+                if not self._send_pointer(
                     session,
                     int(latest_motion[1]),
                     int(latest_motion[2]),
                     int(latest_motion[3]),
-                )
+                ):
+                    return False
                 latest_motion = None
+            return True
 
         while True:
             try:
@@ -169,7 +189,7 @@ class _VNCWorker(threading.Thread):
             command_type = cmd[0]
             if command_type == _Cmd.DISCONNECT:
                 self.stop()
-                return
+                return False
 
             if command_type == _Cmd.POINTER_EVENT:
                 # Fifth item is private metadata: True means a pure move.
@@ -177,28 +197,40 @@ class _VNCWorker(threading.Thread):
                 if is_motion:
                     latest_motion = cmd
                     continue
-                flush_motion()
-                self._send_pointer(session, int(cmd[1]), int(cmd[2]), int(cmd[3]))
+                if not flush_motion():
+                    return False
+                if not self._send_pointer(session, int(cmd[1]), int(cmd[2]), int(cmd[3])):
+                    return False
                 continue
 
-            flush_motion()
-            if command_type == _Cmd.KEY_EVENT:
-                session.send_key(int(cmd[2]), bool(cmd[1]))
-            elif command_type == _Cmd.FULL_UPDATE:
-                # Ядро запрашивает полный кадр само при смене глубины;
-                # отдельный full-update GUI-командой не нужен.
-                pass
-            elif command_type == _Cmd.SET_DEPTH:
-                self._depth_idx = int(cmd[1])
-                _depth_preset(self._depth_idx)  # validate command data
-                session.set_depth(_DEPTH_TO_BRIDGE[self._depth_idx])
+            if not flush_motion():
+                return False
+            try:
+                if command_type == _Cmd.KEY_EVENT:
+                    session.send_key(int(cmd[2]), bool(cmd[1]))
+                elif command_type == _Cmd.FULL_UPDATE:
+                    # Ядро запрашивает полный кадр само при смене глубины;
+                    # отдельный full-update GUI-командой не нужен.
+                    pass
+                elif command_type == _Cmd.SET_DEPTH:
+                    self._depth_idx = int(cmd[1])
+                    _depth_preset(self._depth_idx)  # validate command data
+                    session.set_depth(_DEPTH_TO_BRIDGE[self._depth_idx])
+            except ValueError:
+                # Актёр завершён — реальная причина придёт событием из poll.
+                return False
 
-        flush_motion()
+        return flush_motion()
 
     @staticmethod
-    def _send_pointer(session: VncSession, x: int, y: int, mask: int) -> None:
-        # Координаты ограничивает ядро; отрицательные значения не приходят.
-        session.send_pointer(max(0, x), max(0, y), mask & 0xFF)
+    def _send_pointer(session: VncSession, x: int, y: int, mask: int) -> bool:
+        """False, если сессия завершилась (ошибка актёра придёт из poll)."""
+        try:
+            # Координаты ограничивает ядро; отрицательные значения не приходят.
+            session.send_pointer(max(0, x), max(0, y), mask & 0xFF)
+        except ValueError:
+            return False
+        return True
 
     def _raise_if_stopped(self) -> None:
         if self._stop_event.is_set():

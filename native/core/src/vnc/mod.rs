@@ -270,7 +270,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RfbClient<S> {
         self.request_update(false).await
     }
 
-    async fn send_pixel_format(&mut self) -> Result<(), VncError> {
+    pub async fn send_pixel_format(&mut self) -> Result<(), VncError> {
         let mut message = [0u8; 20];
         message[0] = 0; // SetPixelFormat
         message[4..20].copy_from_slice(&self.depth.wire());
