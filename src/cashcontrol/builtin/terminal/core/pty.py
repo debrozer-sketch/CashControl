@@ -1,17 +1,23 @@
-"""PTY-канал: create_process, потоки, resize, кодировка utf-8/cp1251."""
+"""PTY-канал терминала: адаптер ядра cashcore (PtyBridge) -> поток.
+
+Срез 3б: create_process заменён kernel PTY (актёр cc-ssh, russh).
+Декодер (utf-8 с межчанковым хвостом, fallback cp1251) живёт в ядре;
+здесь — poll-модель QTimer + порционная подача в эмулятор (pyte
+медленный: большой чанк режется, между порциями отдаём управление
+loop'у, чтобы Qt успевал repaint/ввод).
+"""
 
 from __future__ import annotations
 
-import asyncio
 import gc
 import logging
 from typing import Callable, Optional
 
-import asyncssh
+from PySide6.QtCore import QTimer
 
 _LOG = logging.getLogger("ssh_term.core.pty")
 
-_READ_CHUNK = 8192
+_POLL_MS = 16  # ~60 Гц вычитывания ядра
 _FEED_SLICE = 4096
 
 # полный sweep GC по живому scrollback (1.6M+ Char-объектов под большим
@@ -38,11 +44,11 @@ def _gc_release() -> None:
 
 
 class PtyStream:
-    """Интерактивная PTY-сессия поверх готового asyncssh-соединения."""
+    """Интерактивная PTY-сессия поверх kernel PtyBridge (poll-модель)."""
 
     def __init__(
         self,
-        conn: asyncssh.SSHClientConnection,
+        conn,  # core.connection.SSHConnection
         rows: int = 24,
         cols: int = 80,
         term_type: str = "xterm-256color",
@@ -56,95 +62,95 @@ class PtyStream:
         self._on_output = on_output
         self._on_closed = on_closed
 
-        self._process: Optional[asyncssh.SSHClientProcess[str]] = None
-        self._reader_task: Optional[asyncio.Task[None]] = None
-
-        self._partial_utf8 = b""  # недокодированный хвост из прошлого чанка
+        self._pty = None  # cashcore.PtyBridge после start()
+        self._timer: Optional[QTimer] = None
+        self._closed_fired = False
 
     # ---- properties ----
 
     @property
     def is_running(self) -> bool:
-        return self._process is not None and not self._process.is_closing()
+        return self._pty is not None and self._pty.is_alive()
 
     # ---- public API ----
 
-    async def start(self) -> None:
-        """Открыть PTY и запустить читатель stdout/stderr."""
+    def start(self) -> None:
+        """Открыть PTY ядра и запустить poll-таймер.
+
+        open_pty — block_on в allow_threads внутри моста (один RTT,
+        GIL отпущен): вызов синхронный из qasync-цикла, как решено
+        в плане среза (channel open не тянет handshake).
+        """
         if self.is_running:
             return
-        self._process = await self._conn.create_process(
-            term_type=self._term_type,
-            term_size=(self._cols, self._rows),  # asyncssh ждёт (width, height)!
-            encoding=None,  # байты: декодируем сами, с fallback cp1251
+        self._pty = self._conn.open_pty(
+            cols=self._cols, rows=self._rows, term_type=self._term_type
         )
-        self._reader_task = asyncio.create_task(self._read_loop())
+        self._timer = QTimer()
+        self._timer.timeout.connect(self._poll)
+        self._timer.start(_POLL_MS)
 
-    async def stop(self) -> None:
-        """Закрыть PTY-канал и читателя."""
-        proc, self._process = self._process, None
-        task, self._reader_task = self._reader_task, None
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        if proc is not None:
-            proc.close()
-            try:
-                await asyncio.wait_for(proc.wait_closed(), timeout=3.0)
-            except (asyncio.TimeoutError, OSError):
-                pass
+    def stop(self) -> None:
+        """Закрыть PTY-канал и poll-таймер (без ожидания: close ядра
+        синхронный send в инбокс актёра)."""
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        pty, self._pty = self._pty, None
+        if pty is not None:
+            pty.close()
 
-    async def resize(self, rows: int, cols: int) -> None:
-        """Изменить размер PTY."""
-        proc = self._process
-        if proc is None:
-            self._rows, self._cols = rows, cols
-            return
+    def resize(self, rows: int, cols: int) -> None:
+        """Изменить размер PTY (мост ждёт cols, rows; разворот здесь)."""
         self._rows, self._cols = rows, cols
-        if proc.is_closing():
-            return
-        proc.change_terminal_size(cols, rows)
+        if self._pty is not None and self._pty.is_alive():
+            self._pty.resize(cols, rows)
 
     def write_sync(self, data: str) -> None:
         """Быстрая запись без drain (для интерактивного ввода из Qt-слоя)."""
-        proc = self._process
-        if proc is not None and not proc.is_closing():
-            proc.stdin.write(data.encode("utf-8"))
+        pty = self._pty
+        if pty is not None and pty.is_alive():
+            pty.write(data.encode("utf-8"))
 
     # ---- internals ----
 
-    async def _read_loop(self) -> None:
-        proc = self._process
-        assert proc is not None
-        loop = asyncio.get_running_loop()
+    def _poll(self) -> None:
+        """Вычитать события ядра: данные — в эмулятор, закрытие — once."""
+        pty = self._pty
+        if pty is None:
+            return
         try:
-            while not proc.at_eof(None) and not proc.is_closing():  # datatype=None -> stdout
-                data = await proc.stdout.read(_READ_CHUNK)
-                if not data:
-                    if proc.at_eof(None):
-                        break
-                    continue
-                text = self._decode(data)
-                if text and self._on_output:
-                    await self._emit_output(text)
-                # stderr перенаправлен в stdout PTY самой PTY-сессией
-        except (asyncio.CancelledError, ConnectionError, OSError):
-            pass
-        except asyncssh.Error:
-            pass
-        finally:
-            exit_status: Optional[int] = None
-            try:
-                exit_status = proc.returncode
-            except Exception:  # noqa: BLE001 - статус может быть недоступен
-                pass
-            if self._on_closed is not None:
-                loop.call_soon_threadsafe(self._on_closed, exit_status)
+            while True:
+                event = pty.poll()
+                if event is None:
+                    return
+                kind = event["type"]
+                if kind == "pty_data":
+                    self._emit_output(event["text"])
+                elif kind == "pty_closed":
+                    if not self._closed_fired:
+                        self._closed_fired = True
+                        if self._timer is not None:
+                            self._timer.stop()
+                            self._timer = None
+                        if self._on_closed is not None:
+                            self._on_closed(event.get("exit_code"))
+                    return
+        except Exception:  # noqa: BLE001 - мост/канал умер: гасим канал
+            _LOG.exception("pty poll failed")
+            self._fire_closed(None)
 
-    async def _emit_output(self, text: str) -> None:
+    def _fire_closed(self, exit_code: Optional[int]) -> None:
+        if self._closed_fired:
+            return
+        self._closed_fired = True
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        if self._on_closed is not None:
+            self._on_closed(exit_code)
+
+    def _emit_output(self, text: str) -> None:
         """Порционная подача в эмулятор.
 
         Большой чанк скармливается emulator.feed синхронно и за один раз
@@ -152,43 +158,18 @@ class PtyStream:
         _FEED_SLICE и отдаём управление loop'у между порциями, чтобы Qt
         успевал прожимать repaint/ввод — терминал не «виснет», а плавно
         догоняет поток."""
+        on_output = self._on_output
+        if on_output is None:
+            return
         if len(text) <= _FEED_SLICE:
-            self._on_output(text)
+            on_output(text)
             return
         _gc_acquire()
         try:
+            # poll синхронный — порции уходят подряд без await: очередь
+            # ядра (cap 256) переживает фид, а Qt получает паузы между
+            # тиками таймера, а не между порциями одного тика.
             for i in range(0, len(text), _FEED_SLICE):
-                self._on_output(text[i : i + _FEED_SLICE])
-                await asyncio.sleep(0)
+                on_output(text[i : i + _FEED_SLICE])
         finally:
             _gc_release()
-
-    def _decode(self, data: bytes) -> str:
-        """utf-8 с fallback на cp1251, с учётом межчанкового разрыва символа."""
-        if self._partial_utf8:
-            data = self._partial_utf8 + data
-            self._partial_utf8 = b""
-        try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            if exc.reason == "unexpected end of data" or self._is_truncated_tail(data, exc):
-                # хвост — незавершённый multibyte (разрыв на границе чанка):
-                # ждём продолжение в следующем чанке, остальное декодируем как есть
-                self._partial_utf8 = data[exc.start :]
-                return data[: exc.start].decode("utf-8", errors="replace")
-            return data.decode("cp1251", errors="replace")
-
-    @staticmethod
-    def _is_truncated_tail(data: bytes, exc: UnicodeDecodeError) -> bool:
-        """True, если с exc.start начинается похожее на многобайтовый UTF-8
-        начало последовательности (ведущий байт + только continuation-байты)
-        на самом конце чанка. Покрывает и 2-байтовую кириллицу (\\xd0/\\xd1)."""
-        if exc.end != len(data):
-            return False
-        tail = data[exc.start :]
-        if not tail:
-            return False
-        lead, rest = tail[0], tail[1:]
-        if not (0xC2 <= lead <= 0xF4):
-            return False
-        return all(0x80 <= b <= 0xBF for b in rest)

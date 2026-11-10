@@ -112,9 +112,9 @@ class TerminalSession(QObject):
         )
         self._store.push_recent(self.profile)
 
-        # PTY
+        # PTY: открывается на kernel-соединении (мост ждёт cols, rows)
         self._pty = PtyStream(
-            await self._conn.acquire(),
+            self._conn,
             rows=self.emulator.rows,
             cols=self.emulator.cols,
             term_type=self._store.settings.term_type,
@@ -122,7 +122,7 @@ class TerminalSession(QObject):
             on_closed=self._on_pty_closed,
         )
         try:
-            await self._pty.start()
+            self._pty.start()
         except Exception as exc:  # noqa: BLE001
             _LOG.error("pty start failed: %s", exc)
             self.connectionFailed.emit(f"PTY: {exc}")
@@ -173,9 +173,9 @@ class TerminalSession(QObject):
 
     # ---- сервис ----
 
-    async def resize_pty(self, rows: int, cols: int) -> None:
+    def resize_pty(self, rows: int, cols: int) -> None:
         if self._pty is not None:
-            await self._pty.resize(rows, cols)
+            self._pty.resize(rows, cols)
 
     def _handle_title(self, title: str) -> None:
         self.statusChanged.emit(title)
@@ -190,7 +190,7 @@ class TerminalSession(QObject):
     async def close(self) -> None:
         """Аккуратно закрыть всё."""
         if self._pty is not None:
-            await self._pty.stop()
+            self._pty.stop()
             self._pty = None
         if self._conn is not None:
             await self._conn.close()
@@ -202,19 +202,10 @@ class TerminalSession(QObject):
             self._connect_task.cancel()
         pty, self._pty = self._pty, None
         if pty is not None:
-            _fire(self._abort_pty(pty))
+            pty.stop()
         conn = self._conn
         if conn is not None:
             _fire(self._close_quietly(conn))
-
-    @staticmethod
-    async def _abort_pty(pty: PtyStream) -> None:
-        """Остановить PTY-читателя: иначе его finally динет _on_pty_closed
-        уже после удаления окна (QObject deleted) и уронит цикл."""
-        try:
-            await asyncio.wait_for(pty.stop(), timeout=3.0)
-        except Exception:  # noqa: BLE001
-            pass
 
     @staticmethod
     async def _close_quietly(conn: SSHConnection) -> None:

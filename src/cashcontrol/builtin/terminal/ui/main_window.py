@@ -434,7 +434,7 @@ class MainWindow(QMainWindow):
     def _on_terminal_resize(self, widget: QWidget, rows: int, cols: int) -> None:
         session = self._sessions.get(widget)
         if session is not None:
-            self._fire(session.resize_pty(rows, cols))
+            session.resize_pty(rows, cols)
 
     def _on_title(self, session: TerminalSession, title: str) -> None:
         """OSC-заголовок хоста -> имя вкладки (как в PuTTY)."""

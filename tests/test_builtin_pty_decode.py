@@ -1,4 +1,10 @@
-"""Unit tests for the vendored PTY decoding (UTF-8 chunk splits + cp1251)."""
+"""Декодирование PTY уехало в ядро (срез 3б): контракт адаптера.
+
+Utf-8-хвост с межчанковым разрывом и fallback cp1251 живёт в
+cc-ssh::pty_decoder (юнит-тесты native/ssh/tests/pty_decoder_tests.rs).
+Python-адаптер обязан отдавать текст ядра в эмулятор как есть — без
+собственного декодера и состояния разрыва.
+"""
 
 from __future__ import annotations
 
@@ -15,55 +21,26 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture(scope="module")
-def pty_stream():
+def pty_module():
     root = builtin_terminal_root()
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from core.pty import PtyStream
+    import core.pty as pty_mod
 
-    return PtyStream(conn=None)
-
-
-def test_decode_plain_utf8(pty_stream):
-    text = "OK \u043f\u0440\u0438\u0432\u0435\u0442"
-    assert pty_stream._decode(text.encode("utf-8")) == text
-    assert pty_stream._partial_utf8 == b""
+    return pty_mod
 
 
-def test_decode_split_cyrillic_across_chunks(pty_stream):
-    payload = "\u041f\u0440\u0438\u0432\u0435\u0442".encode("utf-8")  # "Привет"
-    cut = 1  # рву ровно после D0 (2-байтовый символ)
-    first = pty_stream._decode(payload[:cut])
-    second = pty_stream._decode(payload[cut:])
-    assert first == ""
-    assert pty_stream._partial_utf8 == b""
-    assert second == "\u041f\u0440\u0438\u0432\u0435\u0442"
+def test_stream_has_no_own_decoder(pty_module):
+    stream = pty_module.PtyStream(conn=None)
+    assert not hasattr(stream, "_decode")
+    assert not hasattr(stream, "_partial_utf8")
 
 
-def test_decode_pure_cp1251_no_false_split(pty_stream):
-    cp1251 = b"\xcf\xf0\xe8\xe2\xe5\xf2"  # "Привет" в cp1251
-    assert pty_stream._decode(cp1251) == "\u041f\u0440\u0438\u0432\u0435\u0442"
-    assert pty_stream._partial_utf8 == b""
-
-
-def test_is_truncated_tail():
-    root = builtin_terminal_root()
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    from core.pty import PtyStream
-
-    def err(data: bytes, reason: str) -> UnicodeDecodeError:
-        start = next(
-            (i for i, b in enumerate(data) if b >= 0x80), 0
-        )
-        return UnicodeDecodeError("utf-8", data, start, len(data), reason)
-
-    assert PtyStream._is_truncated_tail(b"\xe2\x82", err(b"\xe2\x82", "unexpected end of data"))
-    assert PtyStream._is_truncated_tail(b"\xd0", err(b"\xd0", "unexpected end of data"))
-
-    # континуация после ведущего байта сломанная — это не разрыв чанка
-    assert not PtyStream._is_truncated_tail(b"\xd0A", err(b"\xd0A", "invalid continuation byte"))
-    # настоящий cp1251: end < len(data) — не разрыв
-    assert not PtyStream._is_truncated_tail(
-        b"\xcf\xf0\xe8\xe2\xe5\xf2", err(b"\xcf\xf0\xe8\xe2\xe5\xf2", "invalid start byte")
-    )
+def test_output_event_reaches_emulator_untouched(pty_module):
+    # текст из pty_data уже декодирован ядром (включая cp1251-fallback)
+    outputs: list[str] = []
+    stream = pty_module.PtyStream(conn=None, on_output=outputs.append)
+    stream._emit_output("Привет")
+    stream._emit_output("x" * (4096 + 1))  # большой чанк — порции, без перекодировки
+    assert outputs[0] == "Привет"
+    assert "".join(outputs[1:]) == "x" * (4096 + 1)

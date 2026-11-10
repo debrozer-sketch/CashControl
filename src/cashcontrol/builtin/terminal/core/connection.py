@@ -1,4 +1,11 @@
-"""SSH-соединение: asyncssh-клиент, TOFU known_hosts, keepalive, реконнект."""
+"""SSH-соединение терминала: ядро cashcore (russh), TOFU через врата ядра.
+
+Срез 3б: asyncssh-клиент заменён kernel SshSession (cashcore-мост).
+TOFU живёт в ядре (known_hosts общий с основным приложением, формат
+host_expression: голый host для порта 22); решение пользователя
+доставляется run_coroutine_threadsafe на qasync-цикл child'а —
+connect идёт в worker-потоке (block_on ядра), как в main app.
+"""
 
 from __future__ import annotations
 
@@ -7,38 +14,37 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-import asyncssh
+from cashcontrol.core import hostkey_confirm
+from cashcontrol.core.native import cashcore
+from cashcontrol.infrastructure.audit_logger import audit_log
 
 _LOG = logging.getLogger("ssh_term.core.connection")
 
-_SERVER_HOST_KEY_ALGS = (
-    "ssh-ed25519-cert-v01@openssh.com",
-    "ecdsa-sha2-nistp521-cert-v01@openssh.com",
-    "ecdsa-sha2-nistp384-cert-v01@openssh.com",
-    "ecdsa-sha2-nistp256-cert-v01@openssh.com",
-    "ssh-ed25519",
-    "ecdsa-sha2-nistp521",
-    "ecdsa-sha2-nistp384",
-    "ecdsa-sha2-nistp256",
-    "ssh-rsa",
-    "rsa-sha2-512",
-    "rsa-sha2-256",
-)
+# Потолок ожидания решения TOFU из диалога (паритет main app).
+_HOSTKEY_DIALOG_TIMEOUT = 600.0
 
 
-class _TofuSSHClient(asyncssh.SSHClient):
-    """Клиент с TOFU-валидацией host key: новый ключ принимает и записывает."""
-
-    def __init__(self, owner: "SSHConnection") -> None:
-        self._owner = owner
-
-    def validate_host_public_key(self, host: str, addr: str,
-                                 port: int, key: asyncssh.SSHKey) -> bool:
-        return self._owner._trust_new_host_key(host, addr, port, key)
+def _make_bridge(
+    host: str,
+    port: int,
+    username: str,
+    known_hosts_path: str,
+    connect_timeout: float,
+    keepalive_interval: float,
+):
+    """Фабрика моста — точка подмены в тестах (FakeBridge)."""
+    return cashcore.SshSession(
+        host,
+        known_hosts_path,
+        port=port,
+        username=username,
+        connect_timeout_s=connect_timeout,
+        keepalive_s=keepalive_interval,
+    )
 
 
 class SSHConnection:
-    """Одно SSH-соединение к хосту. Ядро: без Qt, без цикла создания."""
+    """Одно SSH-соединение к хосту (ядро russh). Без Qt."""
 
     def __init__(
         self,
@@ -55,13 +61,19 @@ class SSHConnection:
         self.port = port
         self.username = username
         self._password = password
-        self._client_keys = list(client_keys or [])
         self._known_hosts_path = known_hosts_path
         self._connect_timeout = connect_timeout
         self._keepalive_interval = keepalive_interval
 
-        self._conn: Optional[asyncssh.SSHClientConnection] = None
-        self._lock = asyncio.Lock()
+        self._bridge = _make_bridge(
+            host,
+            port,
+            username,
+            str(known_hosts_path or ""),
+            connect_timeout,
+            keepalive_interval,
+        )
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._closed = False
 
         # заполняется после успешного коннекта
@@ -71,120 +83,108 @@ class SSHConnection:
 
     @property
     def is_connected(self) -> bool:
-        return self._conn is not None and not self._conn.is_closed()
+        return not self._closed and self._bridge.is_connected()
 
     # ---- public API ----
 
     async def connect(self) -> None:
-        """Подключение (или реконнект). Бросает исключение при неудаче."""
-        async with self._lock:
-            if self._closed:
-                raise RuntimeError("connection closed for good")
-            if self.is_connected:
-                return
-            self._conn = await self._connect_inner()
+        """Подключение (или реконнект). Бросает исключение при неудаче.
+
+        connect — в worker-потоке (asyncio.to_thread): block_on ядра
+        из главного потока qasync против диалога TOFU = дедлок.
+        """
+        if self._closed:
+            raise RuntimeError("connection closed for good")
+        if self.is_connected:
+            return
+        self._loop = asyncio.get_running_loop()
+        self._bridge.set_hostkey_handler(self._hostkey_gate)
+
+        # Пароль профиля из stdin — единственная попытка (паритет
+        # прежнего терминала); без пароля — пустой список (ядро
+        # вернёт auth_failed, не traceback).
+        passwords = [self._password] if self._password else []
+        try:
+            password = await asyncio.to_thread(self._bridge.connect, passwords)
+        except RuntimeError as exc:
+            text = str(exc)
+            if text.startswith("host_key_mismatch:"):
+                raise ConnectionError(
+                    f"Ключ хоста {self.host} изменился — подключение отклонено. "
+                    "Удалите строку хоста в data/known_hosts, если смена "
+                    "ключа ожидаема."
+                ) from exc
+            if text.startswith("connect_timeout:"):
+                raise TimeoutError(f"Таймаут подключения к {self.host}") from exc
+            if text.startswith("auth_failed:"):
+                raise PermissionError(f"Аутентификация не прошла: {exc}") from exc
+            raise ConnectionError(f"Не удалось подключиться к {self.host}: {exc}") from exc
+
+        self.successful_password = password or None
 
     async def close(self) -> None:
-        """Закрыть навсегда (в отличие от disconnect — реконнект запрещён)."""
+        """Закрыть навсегда (реконнект запрещён)."""
         self._closed = True
-        conn, self._conn = self._conn, None
-        if conn is not None:
-            conn.close()
+        if self._bridge.is_connected():
             try:
-                await asyncio.wait_for(conn.wait_closed(), timeout=5.0)
+                await asyncio.wait_for(
+                    asyncio.to_thread(self._bridge.disconnect), timeout=5.0
+                )
             except (asyncio.TimeoutError, OSError):
                 pass
 
-    async def acquire(self) -> asyncssh.SSHClientConnection:
-        """Получить живое соединение (реконнект, если умерло)."""
-        if not self.is_connected:
-            await self.connect()
-        assert self._conn is not None
-        return self._conn
+    def open_pty(self, cols: int, rows: int, term_type: str):
+        """Открыть PTY-канал ядра (block_on в worker-потоке моста)."""
+        if self._closed:
+            raise RuntimeError("connection closed for good")
+        return self._bridge.open_pty(cols=cols, rows=rows, term=term_type)
 
     # ---- internals ----
 
-    async def _connect_inner(self) -> asyncssh.SSHClientConnection:
-        # TOFU: сверку делает ТОЛЬКО _TofuSSHClient.validate_host_public_key ->
-        # _trust_new_host_key (известный ключ из файла принимаем, новый — дописываем,
-        # изменившийся — отвергаем). known_hosts в asyncssh не передаём: пустой
-        # b"" исключает и его встроенный матчер, и фолбэк на ~/.ssh/known_hosts,
-        # иначе при появлении файла поведение незаметно разделилось бы на два
-        # конкурирующих механизма.
-        kwargs: dict[str, object] = {
-            "known_hosts": b"",
-            "connect_timeout": int(self._connect_timeout),
-            "keepalive_interval": int(self._keepalive_interval),
-            "keepalive_count_max": 3,
-            "server_host_key_algs": list(_SERVER_HOST_KEY_ALGS),
-            "agent_path": None,  # в прототипе явно отключаем agent, только пароль/ключ
-            "username": self.username,
-            "client_factory": lambda: _TofuSSHClient(self),  # type: ignore[dict-item]
-        }
-        if self._password:
-            kwargs["password"] = self._password
-            kwargs["preferred_auth"] = "password,keyboard-interactive"
-            self.successful_password = self._password
-        if self._client_keys:
-            kwargs["client_keys"] = self._client_keys
+    def _hostkey_gate(
+        self,
+        decision: str,
+        expected: Optional[str],
+        algorithm: str,
+        bits: int,
+        fingerprint: str,
+    ) -> tuple[bool, bool]:
+        """Врата TOFU: вызывает ядро из handshake (worker-поток).
 
-        last_error: Optional[Exception] = None
-        loop = asyncio.get_running_loop()
-        for attempt in range(1, 3):
-            t0 = loop.time()
-            try:
-                conn = await asyncssh.connect(self.host, self.port, **kwargs)
-                _LOG.info(
-                    "connected to %s:%s in %.2fs (attempt %s)",
-                    self.host, self.port, loop.time() - t0, attempt,
-                )
-                return conn
-            except asyncssh.HostKeyNotVerifiable:
-                raise  # ключ изменился и не принят — ошибка безопасности, без ретрая
-            except (OSError, asyncssh.Error, ValueError) as exc:
-                last_error = exc
-                _LOG.warning(
-                    "connect attempt %s to %s:%s failed after %.2fs: %s",
-                    attempt, self.host, self.port, loop.time() - t0, exc,
-                )
-                if attempt < 2:
-                    await asyncio.sleep(1.5 * attempt)
-
-        raise ConnectionError(f"cannot connect to {self.host}:{self.port}: {last_error}") from last_error
-
-    def _trust_new_host_key(self, host: str, addr: str, port: int,
-                            server_host_key: "asyncssh.SSHKey") -> bool:
-        """TOFU: сверяет host key с нашим known_hosts-файлом.
-
-        Вызывается кастомным SSHClient на каждый коннект (asyncssh known_hosts
-        не используется, см. _connect_inner). Итог: известный ключ — принимаем,
-        новый — дописываем в файл, изменившийся для того же host:port — отвергаем.
+        Решение доставляется run_coroutine_threadsafe на qasync-цикл
+        child'а: handler регистрирует main.py терминала (без него —
+        headless-фолбэк «доверять первому контакту»).
         """
-        path = self._known_hosts_path
-        if path is None:
-            return bool(addr)  # без хранилища доверяем всем (прототип)
-        entry = f"[{addr or host}]:{port} {server_host_key.export_public_key('openssh')}\n"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            data = path.read_text(encoding="utf-8")
-            if entry in data:
-                return True
-            prefix = f"[{addr or host}]:{port} "
-            if any(line.startswith(prefix) for line in data.splitlines() if line.strip()):
-                # ключ изменился — отказ (классический TOFU-mismatch)
-                _LOG.warning("TOFU mismatch for %s:%s — rejecting", addr or host, port)
-                return False
-            path.write_text(data + entry, encoding="utf-8")
-        else:
-            path.write_text(entry, encoding="utf-8")
-        _LOG.info("TOFU: trusted new host key for %s:%s", addr or host, port)
-        return True
+        info = hostkey_confirm.HostKeyInfo(
+            host=self.host, port=self.port,
+            algorithm=algorithm, bits=bits, fingerprint=fingerprint,
+        )
+        if decision == "changed":
+            _LOG.warning(
+                "TOFU: ключ хоста %s изменился (%s %s, был %s) — отклонено",
+                self.host, algorithm, fingerprint, expected,
+            )
+            return False, False
 
-    # ---- context manager ----
+        handler = hostkey_confirm.get_handler()
+        if handler is None or self._loop is None or self._loop.is_closed():
+            _LOG.info("TOFU: диалог недоступен, ключ доверен: %s", fingerprint)
+            return True, False
 
-    async def __aenter__(self) -> "SSHConnection":
-        await self.connect()
-        return self
+        async def _ask() -> bool:
+            return bool(await handler(info))
 
-    async def __aexit__(self, *exc_info: object) -> None:
-        await self.close()
+        future = asyncio.run_coroutine_threadsafe(_ask(), self._loop)
+        try:
+            trusted = bool(future.result(timeout=_HOSTKEY_DIALOG_TIMEOUT))
+        except Exception:  # noqa: BLE001 - отказ безопаснее автодоверия
+            _LOG.exception("TOFU dialog failed [host=%s]", self.host)
+            trusted = False
+        audit_log(
+            action_type="connection",
+            action_name="host_key_confirm",
+            target=self.host,
+            result="trusted" if trusted else "rejected",
+            detail=f"{algorithm} {fingerprint}",
+        )
+        return trusted, False
