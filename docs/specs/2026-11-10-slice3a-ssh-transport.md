@@ -21,13 +21,19 @@ SSH-слой — крупнейший кусок порта. Он делится
   одна строка на хост, дедуп), атомарная запись tmp+rename (дефект B9
   прототипа), межпроцессная блокировка;
 - execute/execute_streaming: каналы, semaphore (4 → параметр, дефект
-  B4), terminate процесса на таймауте (B5), общий deadline, декод
-  utf-8→cp1251 с межчанковым хвостом;
-- graceful close/abort: CancellationToken в Shared (дефект B1
-  прототипа — утечка соединения при живых инфлайт-командах); логика
-  `_closing/is_closing` из _3 (ошибки дропа при штатном закрытии —
-  одной строкой без стека);
-- liveness: честный is_connected (дефекты B2/B3);
+  B4), terminate процесса на таймауте (B5, включая стриминг: ядро
+  шлёт terminate по общему deadline), общий deadline, декод
+  utf-8→cp1251 с межчанковым хвостом; backpressure — при заполнении
+  канала событий (cap 64) ядро блокируется на записи, не дропает;
+- graceful close/abort: Shared{CancellationToken, Mutex<Option<Handle>>}
+  — abort = cancel + fire disconnect + обнулить handle (дефект B1
+  прототипа — утечка соединения при живых инфлайт-командах); exec
+  оборачивается в select по токену, включая ожидание семафора;
+  логика `_closing/is_closing` из _3 (ошибки дропа при штатном
+  закрытии — одной строкой без стека); successful_password сбрасывается
+  при abort (его читают toolbar/drop_upload);
+- liveness: is_connected честный — ядро держит watcher-событие
+  Disconnected (russh 0.46 не даёт запроса состояния Handle);
 - keepalive (интервал/счётчик — параметры), дефолтный таймаут команды
   30с на границе API, None не прокидывается в ядро (B10).
 
@@ -65,11 +71,26 @@ cashcore.SshSession(host, port=22, username="tc")
   .disconnect() / .abort() / .is_connected() / .last_password
 ```
 
-- События — в общий канал сессии (как у VncSession): HostKey{info},
-  StreamLine{...}, Disconnected{reason}.
-- TOFU-решение: Python вызывает `handle_host_key(accepted: bool)`.
-- GIL: все блокирующие вызовы под allow_threads.
+- События — в общий канал сессии (как у VncSession):
+  HostKey{decision: first|changed, expected_fingerprint, actual} —
+  GUI-диалог различает первый контакт и смену ключа, для mismatch
+  доступно действие «забыть хост» (known_hosts.forget);
+  StreamLine{...}; StreamEnd{exit_code, stderr} — терминальное событие
+  стриминга (collect.py читает exit_code/stderr после стрима);
+  Disconnected{reason}.
+- TOFU-решение: Python вызывает `handle_host_key(accepted: bool)`;
+  ядро ждёт oneshot с таймаутом, таймаут = reject; sender одноразовый,
+  пересоздаётся на каждый connect.
+- GIL: все блокирующие вызовы под allow_threads; execute из
+  SSHSession — через asyncio.to_thread (мост синхронный).
 - known_hosts путь задаётся с Python-стороны (data-каталог профиля).
+- Сериализация: connect к одному хосту — под блокировкой ядра
+  (паритет `_connect_lock` из _3).
+- Паритет деталей _3: PasswordChangeRequired маппится в AuthFailed
+  (russh не различает); strip() stdout/stderr делает Python-фасад
+  (мост возвращает сырое); connect-таймаут моста меньше таймаута
+  CashSession (15с внешняя обёртка, 10с внутри — вложенность без
+  гонки).
 
 ## Анти-пример
 
