@@ -371,8 +371,8 @@ pub struct SshSession {
     host: String,
     port: u16,
     login: String,
-    passwords: Vec<Zeroizing<String>>,
-    successful_password: Option<Zeroizing<String>>,
+    passwords: Mutex<Vec<Zeroizing<String>>>,
+    successful_password: Mutex<Option<Zeroizing<String>>>,
     known_hosts: KnownHosts,
     gate: Arc<dyn HostKeyGate>,
     shared: Arc<Shared>,
@@ -410,8 +410,8 @@ impl SshSession {
             host: host.into(),
             port,
             login: login.into(),
-            passwords: passwords.into_iter().map(Zeroizing::new).collect(),
-            successful_password: None,
+            passwords: Mutex::new(passwords.into_iter().map(Zeroizing::new).collect()),
+            successful_password: Mutex::new(None),
             known_hosts: KnownHosts::new(known_hosts_path),
             gate,
             shared: Arc::new(Shared {
@@ -438,8 +438,9 @@ impl SshSession {
 
     /// Список паролей для перебора — мост получает его от
     /// PasswordManager в момент connect (ядру заранее не нужен).
-    pub fn set_passwords(&mut self, passwords: Vec<String>) {
-        self.passwords = passwords.into_iter().map(Zeroizing::new).collect();
+    pub fn set_passwords(&self, passwords: Vec<String>) {
+        *self.passwords.blocking_lock() =
+            passwords.into_iter().map(Zeroizing::new).collect();
     }
 
     /// Забыть ключ этого хоста — действие пользователя из диалога
@@ -461,18 +462,23 @@ impl SshSession {
 
     /// Пароль, на котором удалось войти (для PasswordManager.cache_success).
     /// Сбрасывается при abort — паритет _3 (читают toolbar/drop_upload).
-    pub fn successful_password(&self) -> Option<&str> {
-        self.successful_password.as_ref().map(|s| s.as_str())
+    pub fn successful_password(&self) -> Option<String> {
+        self.successful_password
+            .blocking_lock()
+            .as_ref()
+            .map(|s| s.as_str().to_string())
     }
 
     /// Подключение: handshake с TOFU, перебор паролей. Возвращает
     /// пароль, на котором вошли. Сериализовано (второй connect ждёт
     /// первый — паритет _connect_lock _3).
-    pub async fn connect(&mut self) -> Result<String, SshError> {
+    pub async fn connect(&self) -> Result<String, SshError> {
         let _serial = self.connect_lock.lock().await;
         if self.is_connected() {
             return Ok(self
                 .successful_password
+                .lock()
+                .await
                 .as_ref()
                 .map(|s| s.as_str().to_string())
                 .unwrap_or_default());
@@ -510,7 +516,8 @@ impl SshSession {
         };
 
         let mut attempts = 0;
-        for (index, password) in self.passwords.iter().enumerate() {
+        let passwords = self.passwords.lock().await.clone();
+        for (index, password) in passwords.iter().enumerate() {
             if index > 0 {
                 tokio::time::sleep(self.auth_pause).await;
             }
@@ -520,7 +527,7 @@ impl SshSession {
                 .await?
             {
                 let password = password.as_str().to_string();
-                self.successful_password = Some(Zeroizing::new(password.clone()));
+                *self.successful_password.lock().await = Some(Zeroizing::new(password.clone()));
                 *self.shared.handle.lock().await = Some(Arc::new(handle));
                 self.shared.has_handle.store(true, Ordering::SeqCst);
                 return Ok(password);
@@ -656,7 +663,7 @@ impl SshSession {
     }
 
     /// Мягкое закрытие: Disconnect::ByApplication и освобождение.
-    pub async fn disconnect(&mut self) {
+    pub async fn disconnect(&self) {
         let handle = self.shared.handle.lock().await.take();
         self.shared.has_handle.store(false, Ordering::SeqCst);
         if let Some(handle) = handle {
@@ -669,11 +676,13 @@ impl SshSession {
     /// Резкий обрыв из синхронного кода (GUI, closeEvent): все
     /// инфлайт-команды выходят по токену, транспорт рвётся, пароль
     /// сбрасывается — паритет _3 (`conn.abort()`).
-    pub fn abort(&mut self) {
+    pub fn abort(&self) {
         self.shared.token.cancel();
         self.shared.has_handle.store(false, Ordering::SeqCst);
         self.shared.disconnected.store(true, Ordering::SeqCst);
-        self.successful_password = None;
+        if let Ok(mut slot) = self.successful_password.try_lock() {
+            *slot = None;
+        }
         let handle = self.shared.handle.blocking_lock().take();
         if let Some(handle) = handle {
             // Отправка Disconnect — если рантайм доступен, фоново;

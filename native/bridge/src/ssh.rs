@@ -143,10 +143,10 @@ fn event_to_dict(py: Python<'_>, event: SshEvent) -> PyResult<Bound<'_, PyDict>>
 
 #[pyclass]
 pub struct SshSession {
-    inner: Option<KernelSshSession>,
+    inner: Arc<KernelSshSession>,
     gate: Arc<BridgeGate>,
     events: EventBus,
-    rx: Option<tokio::sync::mpsc::Receiver<SshEvent>>,
+    rx: Arc<Mutex<tokio::sync::mpsc::Receiver<SshEvent>>>,
     host: String,
     port: u16,
 }
@@ -191,10 +191,10 @@ impl SshSession {
             std::time::Duration::from_millis(auth_pause_ms),
         );
         Self {
-            inner: Some(inner),
+            inner: Arc::new(inner),
             gate,
             events,
-            rx: Some(rx),
+            rx: Arc::new(Mutex::new(rx)),
             host: host.to_string(),
             port,
         }
@@ -203,17 +203,15 @@ impl SshSession {
     /// Python-колбэк диалога TOFU: (decision, expected, algorithm,
     /// bits, fingerprint) -> (accepted, forget). Без колбэка —
     /// headless-фолбэк (первый контакт — доверять, смена — отказ).
-    fn set_hostkey_handler(&mut self, callback: PyObject) {
+    fn set_hostkey_handler(&self, callback: PyObject) {
         *self.gate.handler.lock().unwrap() = Some(callback);
     }
 
     /// Подключение с перебором паролей. БЛОКИРУЕТ вызывавший поток до
     /// ответа (в т.ч. диалога TOFU) — вызывать с главного потока
     /// (GUI-диалог). GIL отпускается.
-    fn connect(&mut self, py: Python<'_>, passwords: Vec<String>) -> PyResult<String> {
-        let inner = self.inner.as_mut().ok_or_else(|| {
-            PyRuntimeError::new_err("сессия закрыта")
-        })?;
+    fn connect(&self, py: Python<'_>, passwords: Vec<String>) -> PyResult<String> {
+        let inner = self.inner.clone();
         inner.set_passwords(passwords);
         py.allow_threads(|| {
             runtime()
@@ -225,14 +223,12 @@ impl SshSession {
     /// Команда на соединении. Допустима из to_thread (без диалогов).
     #[pyo3(signature = (command, timeout_s = None))]
     fn execute(
-        &mut self,
+        &self,
         py: Python<'_>,
         command: &str,
         timeout_s: Option<f64>,
     ) -> PyResult<PyObject> {
-        let inner = self.inner.as_mut().ok_or_else(|| {
-            PyRuntimeError::new_err("сессия закрыта")
-        })?;
+        let inner = self.inner.clone();
         let timeout = timeout_s.map(std::time::Duration::from_secs_f64);
         let result = py.allow_threads(|| {
             runtime()
@@ -251,14 +247,12 @@ impl SshSession {
     /// stream_end с exit_code/stderr. Возвращает id команды.
     #[pyo3(signature = (command, timeout_s = None))]
     fn execute_streaming(
-        &mut self,
+        &self,
         py: Python<'_>,
         command: &str,
         timeout_s: Option<f64>,
     ) -> PyResult<u64> {
-        let inner = self.inner.as_mut().ok_or_else(|| {
-            PyRuntimeError::new_err("сессия закрыта")
-        })?;
+        let inner = self.inner.clone();
         let timeout = timeout_s.map(std::time::Duration::from_secs_f64);
         let id = py.allow_threads(|| {
             runtime().block_on(async { inner.execute_streaming(command, timeout) })
@@ -267,8 +261,8 @@ impl SshSession {
     }
 
     /// Неблокирующее вычитывание одного события (poll-модель).
-    fn poll(&mut self, py: Python<'_>) -> PyResult<Option<PyObject>> {
-        let Some(rx) = self.rx.as_mut() else {
+    fn poll(&self, py: Python<'_>) -> PyResult<Option<PyObject>> {
+        let Ok(mut rx) = self.rx.try_lock() else {
             return Ok(None);
         };
         match rx.try_recv() {
@@ -280,43 +274,34 @@ impl SshSession {
 
     /// Забыть ключ этого хоста (действие из диалога смены ключа).
     fn forget_host_key(&self) -> PyResult<usize> {
-        let inner = self.inner.as_ref().ok_or_else(|| {
-            PyRuntimeError::new_err("сессия закрыта")
-        })?;
+        let inner = self.inner.clone();
         inner
             .known_hosts_forget()
             .map_err(|err| PyRuntimeError::new_err(err.to_string()))
     }
 
     fn is_connected(&self) -> bool {
-        self.inner
-            .as_ref()
-            .map(|inner| inner.is_connected())
-            .unwrap_or(false)
+        self.inner.is_connected()
     }
 
     /// Пароль, на котором вошли (для PasswordManager.cache_success).
     #[getter]
     fn last_password(&self) -> Option<String> {
-        self.inner
-            .as_ref()
-            .and_then(|inner| inner.successful_password().map(str::to_string))
+        self.inner.successful_password()
     }
 
-    fn disconnect(&mut self, py: Python<'_>) -> PyResult<()> {
-        if let Some(mut inner) = self.inner.take() {
-            py.allow_threads(|| {
-                runtime().block_on(inner.disconnect());
-            });
-        }
+    fn disconnect(&self, py: Python<'_>) -> PyResult<()> {
+        let inner = self.inner.clone();
+        py.allow_threads(|| {
+            runtime().block_on(inner.disconnect());
+        });
         Ok(())
     }
 
     /// Резкий обрыв (GUI, closeEvent) — без ожидания.
-    fn abort(&mut self, py: Python<'_>) -> PyResult<()> {
-        if let Some(mut inner) = self.inner.take() {
-            py.allow_threads(|| inner.abort());
-        }
+    fn abort(&self, py: Python<'_>) -> PyResult<()> {
+        let inner = self.inner.clone();
+        py.allow_threads(|| inner.abort());
         Ok(())
     }
 
