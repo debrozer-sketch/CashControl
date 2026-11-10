@@ -30,6 +30,24 @@ logger = logging.getLogger("cashcontrol.gui.cash_session_widget")
 TRANSFER_CONNECT_DELAYS = (0.0, 2.5, 5.0)
 
 
+def _default_kernel_known_hosts() -> str:
+    from cashcontrol.builtin.file_manager.backends import (
+        default_known_hosts_path,
+    )
+
+    return str(default_known_hosts_path())
+
+
+def _static_choice(backend) -> object:
+    """BackendChoice без соединения (kernel-бэкенд владеет своей сессией
+    у вызывающего)."""
+
+    from collections import namedtuple
+
+    Choice = namedtuple("BackendChoice", "backend close_backend used_sftp")
+    return Choice(backend, False, True)
+
+
 class DropUploadMixin(_Base):
     """Методы drag&drop-загрузки; всё состояние живёт в CashSessionWidget."""
 
@@ -147,6 +165,58 @@ class DropUploadMixin(_Base):
             f"не удалось подключиться к {self._ip} для отправки: {last}"
         )
 
+    async def _connect_kernel_for_transfer(self, ssh) -> tuple[object, object | None]:
+        """Kernel-соединение + проба SFTP (срез 3в), с теми же ретрями.
+
+        Возвращает (bridge, sftp): sftp None — подсистемы нет
+        (TinyCore/dropbear), вызывающий уходит в legacy-тракт, bridge
+        закрывает сам. Отказ в пароле/ключе не повторяем.
+        """
+        from cashcontrol.core.sftp import make_kernel_session
+        from cashcontrol.core.ssh import SSHConnectionError
+
+        last: Exception | None = None
+        for delay in TRANSFER_CONNECT_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            bridge = make_kernel_session(
+                self._ip,
+                ssh.port,
+                ssh.login,
+                ssh.successful_password,
+                _default_kernel_known_hosts(),
+                connect_timeout=ssh.timeout,
+            )
+            try:
+                await asyncio.to_thread(bridge.connect, [ssh.successful_password])
+            except RuntimeError as exc:
+                tag = str(exc).split(":", 1)[0]
+                if tag in ("auth_failed", "host_key_mismatch"):
+                    raise SSHConnectionError(
+                        f"не удалось подключиться к {self._ip} для отправки: {exc}"
+                    ) from exc
+                last = exc
+                logger.warning(
+                    "Касса %s не приняла kernel-соединение (%s), повтор",
+                    self._ip,
+                    tag,
+                )
+                continue
+            try:
+                sftp = await asyncio.to_thread(bridge.open_sftp)
+            except RuntimeError as exc:
+                tag = str(exc).split(":", 1)[0]
+                if tag in ("sftp_no_subsystem", "sftp_timeout"):
+                    return bridge, None
+                await asyncio.to_thread(bridge.disconnect)
+                raise SSHConnectionError(
+                    f"не удалось открыть SFTP на {self._ip}: {exc}"
+                ) from exc
+            return bridge, sftp
+        raise SSHConnectionError(
+            f"не удалось подключиться к {self._ip} для отправки: {last}"
+        )
+
     async def _upload_to_cash(self, session, paths: list[str], dest: str) -> None:
         """Отправить файлы на кассу через файловый сервис.
 
@@ -157,7 +227,8 @@ class DropUploadMixin(_Base):
         Плюс встроенный сервис держит постоянный shell-канал и SCP, что на
         таких серверах нельзя смешивать с чужими каналами.
 
-        Транспорт выбирается, потому что SFTP-подсистемы на этих кассах нет.
+        Транспорт выбирается: SFTP ядра (срез 3в) там, где подсистема
+        есть (Ubuntu), иначе — shell и SCP на отдельном asyncssh-dial.
         """
         import contextlib
 
@@ -169,7 +240,7 @@ class DropUploadMixin(_Base):
         )
         from cashcontrol.builtin.file_manager.service import RemoteFileService
         ssh = session.ssh
-        if getattr(ssh, "_conn", None) is None:
+        if not ssh.is_connected:
             # Внутри suppress — по той же причине, что и в трёх местах выше:
             # корутина живёт в GUI-потоке (spawn это ensure_future, а не
             # рабочий поток), поэтому полоса доставляется синхронно, и
@@ -190,10 +261,21 @@ class DropUploadMixin(_Base):
             )
 
         conn = None
+        kernel = None
         service = None
         try:
-            conn = await self._connect_for_transfer(ssh)
-            choice = await build_remote_backend(conn, own_connection=True)
+            kernel, kernel_sftp = await self._connect_kernel_for_transfer(ssh)
+            if kernel_sftp is not None:
+                from cashcontrol.core.sftp import KernelSftpBackend
+
+                choice = _static_choice(
+                    KernelSftpBackend(
+                        kernel_sftp, ssh_session=kernel, host=self._ip
+                    )
+                )
+            else:
+                conn = await self._connect_for_transfer(ssh)
+                choice = await build_remote_backend(conn, own_connection=True)
             service = RemoteFileService(
                 choice.backend, close_backend=choice.close_backend
             )
@@ -222,6 +304,9 @@ class DropUploadMixin(_Base):
                 with contextlib.suppress(Exception):
                     conn.close()
                     await conn.wait_closed()
+            if kernel is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(kernel.disconnect)
 
         if result.success:
             audit_log(
