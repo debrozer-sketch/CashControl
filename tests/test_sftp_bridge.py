@@ -11,11 +11,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from cashcontrol.core.native import cashcore
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.skipif(
     not hasattr(cashcore, "SshSession"),
@@ -121,7 +124,7 @@ def test_open_sftp_without_connect_raises(tmp_path):
 
 
 def test_metadata_ops_delegate_to_kernel(fake_kernel, tmp_path):
-    kernel, calls = fake_kernel
+    _, calls = fake_kernel
     session = _session(tmp_path / "known_hosts")
     sftp = session.open_sftp()
 
@@ -173,6 +176,7 @@ def test_download_accepts_str_path(fake_kernel, tmp_path):
     sftp = session.open_sftp()
     sftp.download("/tmp/r.bin", tmp_path / "down.bin")
     assert ("download", "/tmp/r.bin", str(tmp_path / "down.bin")) in calls
+
 
 
 
