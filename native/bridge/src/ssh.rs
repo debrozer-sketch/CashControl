@@ -151,6 +151,13 @@ pub struct SshSession {
     port: u16,
 }
 
+impl SshSession {
+    /// Доступ ядра для pty-моста (pty.rs::open_pty).
+    pub(crate) fn clone_inner(&self) -> Arc<KernelSshSession> {
+        self.inner.clone()
+    }
+}
+
 #[pymethods]
 impl SshSession {
     #[new]
@@ -303,6 +310,13 @@ impl SshSession {
         let inner = self.inner.clone();
         py.allow_threads(|| inner.abort());
         Ok(())
+    }
+
+    /// Открыть интерактивный PTY (терминал). Ошибки: pty_not_connected,
+    /// pty_already_open, aborted, transport.
+    #[pyo3(signature = (cols = 80, rows = 24, term = "xterm"))]
+    fn open_pty(&self, py: Python<'_>, cols: u32, rows: u32, term: &str) -> PyResult<crate::pty::PtyBridge> {
+        crate::pty::open_pty(&self.inner, py, cols, rows, term)
     }
 
     fn __repr__(&self) -> String {

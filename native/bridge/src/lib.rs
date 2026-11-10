@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 mod crypto;
 mod db;
 mod info;
+mod pty;
 mod ssh;
 mod vnc;
 
