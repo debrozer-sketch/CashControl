@@ -1,153 +1,93 @@
-"""CC-04: таймаут execute_streaming не ограничивал время операции.
+"""Таймауты и стриминг execute через мост.
 
-Было: wait_for(process.wait()) стоял после цикла чтения stdout — зависший
-stdout никогда не доходил до таймаута, сбор логов мог висеть вечно.
-Стало: общий deadline на чтение stdout+stderr (параллельно) и на
-завершение процесса, при сбое — terminate и очистка reader-задач.
+Кусок 3а: общий deadline и terminate процесса живут в ядре (cc-ssh,
+Rust-тесты); здесь — оркестрация Python: перевод StreamEnd-таймаута
+в TimeoutError, доставка строк в on_line, паритет результата.
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-from types import SimpleNamespace
-
 import pytest
+from tests._ssh_fakes import install
 
-from cashcontrol.core.ssh import SSHSession
-
-
-class _FakeStdStream:
-    """stdout: отдаёт строки, потом EOF или зависает навсегда."""
-
-    def __init__(self, lines: list[bytes], hang: bool = False,
-                 delay: float = 0.0) -> None:
-        self._lines = list(lines)
-        self._hang = hang
-        self._delay = delay
-
-    async def readline(self) -> bytes:
-        if self._lines:
-            if self._delay:
-                await asyncio.sleep(self._delay)
-            return self._lines.pop(0)
-        if self._hang:
-            await asyncio.Event().wait()  # никогда
-        return b""
+from cashcontrol.core import ssh as ssh_mod
 
 
-class _FakeProcess:
-    def __init__(self, stdout_lines=None, hang=False, stderr_data=b"",
-                 delay=0.0) -> None:
-        self.stdout = _FakeStdStream(stdout_lines or [], hang=hang, delay=delay)
-        self.stderr = SimpleNamespace(read=self._read_stderr)
-        self._stderr_data = stderr_data
-        self.exit_status = None
-        self.terminated = False
-
-    async def _read_stderr(self) -> bytes:
-        await asyncio.sleep(0)
-        return self._stderr_data
-
-    async def wait(self) -> int:
-        self.exit_status = 0
-        return 0
-
-    def terminate(self) -> None:
-        self.terminated = True
-
-
-class _FakeConn:
-    def __init__(self, process: _FakeProcess) -> None:
-        self._process = process
-
-    def is_closed(self) -> bool:
-        return False
-
-    async def create_process(self, command, encoding=None):
-        return self._process
-
-
-def _session(process: _FakeProcess) -> SSHSession:
-    sess = SSHSession.__new__(SSHSession)
-    sess.host = "10.0.0.7"
-    sess.port = 22
-    sess.timeout = 5
-    sess._conn = _FakeConn(process)
-    sess._channel_semaphore = asyncio.Semaphore(4)
-    return sess
-
-
-def test_streaming_normal_completion():
-    proc = _FakeProcess(stdout_lines=[b"one\n", b"two\n"], stderr_data=b"warn\n")
-    seen = []
-    result = asyncio.run(
-        _session(proc).execute_streaming("cmd", timeout=5, on_line=seen.append)
+def _stream_result(bridge, *, exit_code: int, stderr: str = "", lines: list[str] | None = None) -> None:
+    for line in lines or []:
+        bridge.events.append({"type": "stream_line", "id": 42, "line": line})
+    bridge.events.append(
+        {"type": "stream_end", "id": 42, "exit_code": exit_code, "stderr": stderr}
     )
-    assert result.success and result.exit_code == 0
-    assert result.stdout == "one\ntwo\n"
-    assert result.stderr == "warn\n"
-    assert seen == ["one\n", "two\n"]
 
 
-def test_streaming_hung_stdout_hits_timeout():
-    """Зависший stdout обязан упереться в общий таймаут, а не висеть вечно."""
-    proc = _FakeProcess(stdout_lines=[b"start\n"], hang=True)
-    with pytest.raises(asyncio.TimeoutError):
-        asyncio.run(_session(proc).execute_streaming("cmd", timeout=0.3))
-    assert proc.terminated, "процесс должен быть погашен по таймауту"
+async def test_streaming_normal_completion(monkeypatch) -> None:
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    seen: list[str] = []
+    _stream_result(bridge, exit_code=0, lines=["alpha", "beta"])
+
+    result = await s.execute_streaming("tar -v", 600, on_line=seen.append)
+
+    assert seen == ["alpha", "beta"]
+    assert result.exit_code == 0 and result.success
+    assert result.stdout == "alphabeta"
+    assert bridge.stream_calls == [("tar -v", 600.0)]
 
 
-def test_streaming_big_stderr_does_not_deadlock():
-    """Параллельное чтение: большой stderr не блокирует stdout."""
-    big_stderr = (b"x" * 65536 + b"\n") * 40
-    proc = _FakeProcess(
-        stdout_lines=[f"line{i}\n".encode() for i in range(50)],
-        stderr_data=big_stderr, delay=0.01,
+async def test_streaming_timeout_raises(monkeypatch) -> None:
+    """StreamEnd с маркером таймаута ядра — asyncio.TimeoutError (паритет _3)."""
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    _stream_result(
+        bridge, exit_code=-1, stderr=ssh_mod._KERNEL_STREAM_TIMEOUT_TEXT
     )
-    result = asyncio.run(_session(proc).execute_streaming("cmd", timeout=10))
-    assert result.success
-    assert len(result.stdout.splitlines()) == 50
-    assert len(result.stderr) > 1024 * 1024
+
+    with pytest.raises(TimeoutError):
+        await s.execute_streaming("tar -v", 600)
 
 
-def test_streaming_external_cancel_terminates():
-    """Внешняя отмена asyncio-задачи гасит удалённый процесс и readers."""
-    proc = _FakeProcess(stdout_lines=[b"a\n"], hang=True)
+async def test_streaming_command_failure_is_result_not_exception(monkeypatch) -> None:
+    """Ненулевой exit_code команды — результат, а не исключение."""
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    _stream_result(bridge, exit_code=2, stderr="tar: error")
 
-    async def _run():
-        task = asyncio.create_task(
-            _session(proc).execute_streaming("cmd", timeout=10)
-        )
-        await asyncio.sleep(0.2)
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    result = await s.execute_streaming("tar -v", 600)
 
-    asyncio.run(_run())
-    assert proc.terminated
+    assert result.exit_code == 2
+    assert not result.success
+    assert result.stderr == "tar: error"
 
 
-def test_streaming_leaves_no_pending_readers():
-    """После таймаута не остаётся незавершённых reader-задач."""
-    proc = _FakeProcess(stdout_lines=[b"a\n"], hang=True)
+async def test_streaming_disconnect_during_run(monkeypatch) -> None:
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    bridge.events.append({"type": "disconnected", "reason": "сеть умерла"})
 
-    async def _run():
-        with contextlib.suppress(asyncio.TimeoutError):
-            await _session(proc).execute_streaming("cmd", timeout=0.2)
-        await asyncio.sleep(0)
-        pending = [t for t in asyncio.all_tasks()
-                   if t is not asyncio.current_task() and not t.done()]
-        return pending
-
-    pending = asyncio.run(_run())
-    assert pending == [], f"висят задачи: {pending}"
+    with pytest.raises(ssh_mod.SSHConnectionError):
+        await s.execute_streaming("tar -v", 600)
 
 
-def test_streaming_hang_within_timeout_succeeds():
-    """Долгая, но укладывающаяся в лимит команда отрабатывает штатно."""
-    proc = _FakeProcess(
-        stdout_lines=[b"l1\n", b"l2\n"], delay=0.15, stderr_data=b""
-    )
-    result = asyncio.run(_session(proc).execute_streaming("cmd", timeout=5))
-    assert result.success and result.stdout == "l1\nl2\n"
+async def test_streaming_ignores_foreign_stream_ids(monkeypatch) -> None:
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+    bridge.connected = True
+    bridge.events.append({"type": "stream_line", "id": 7, "line": "чужая"})
+    _stream_result(bridge, exit_code=0, lines=["своя"])
+
+    result = await s.execute_streaming("cmd", 600)
+
+    assert result.stdout == "своя"
+
+
+async def test_streaming_not_connected_raises(monkeypatch) -> None:
+    install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="1.2.3.4")
+
+    with pytest.raises(ssh_mod.SSHConnectionError):
+        await s.execute_streaming("cmd", 600)

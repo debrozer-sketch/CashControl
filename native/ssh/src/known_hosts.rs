@@ -205,7 +205,14 @@ impl KnownHosts {
             file.flush()?;
             file.sync_all()?;
         }
-        fs::rename(&tmp, &self.path)
+        fs::rename(&tmp, &self.path)?;
+        // Паритет _3: на posix файл с ключами читается только владельцем.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 }
 

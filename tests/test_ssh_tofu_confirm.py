@@ -1,149 +1,103 @@
-"""Подтверждение доверия ключу хоста при первом контакте (TOFU).
+"""Врата TOFU моста: подтверждение ключа управляется настройкой.
 
-Регрессия: ``SSHSession.connect`` в ветке first_contact писал ключ в
-``data/known_hosts`` молча, и пароль уходил в ещё не подтверждённую
-сессию. Теперь перед записью ключ спрашивается у async-обработчика
-(``core.hostkey_confirm``); без обработчика — headless и тесты —
-срабатывает graceful fallback: автодоверие с записью в аудит.
+Кусок 3а: порядок «ключ до пароля» гарантируется протоколом SSH и
+ядром (handshake вызывает check_server_key до аутентификации —
+Rust-тесты крейта). Здесь — поведение врат Python: настройка,
+headless-фолбэк с аудитом, отказ изменённого ключа.
 """
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
+import asyncio
+from types import SimpleNamespace
 
 import pytest
+from tests._ssh_fakes import install
 
 from cashcontrol.core import hostkey_confirm
-from cashcontrol.core.ssh import SSHSession
-
-_SRC = Path("src/cashcontrol/core/ssh.py").read_text(encoding="utf-8")
+from cashcontrol.core import ssh as ssh_mod
 
 
-class _FakeKey:
-    """Минимальная имитация asyncssh-ключа для build_info."""
-
-    def __init__(self, algorithm: str = "ssh-ed25519") -> None:
-        self._algorithm = algorithm
-
-    def get_algorithm(self) -> str:
-        return self._algorithm
-
-    def get_fingerprint(self, hash_name: str = "sha256") -> str:
-        return f"{hash_name.upper()}:FAKEFP"
-
-
-class _FakeConnectionSettings:
-    def __init__(self, confirm: bool) -> None:
-        self.ssh_confirm_first_key = confirm
-        self.ssh_port = 22
-        self.ssh_login = "tc"
-        self.timeout = 10.0
+def _session(confirm: bool = True, loop: asyncio.AbstractEventLoop | None = None):
+    monkeypatch = pytest.MonkeyPatch()
+    bridge = install(monkeypatch, ssh_mod)
+    s = ssh_mod.SSHSession(host="10.0.0.1")
+    s._config = SimpleNamespace(
+        settings=SimpleNamespace(
+            connection=SimpleNamespace(ssh_confirm_first_key=confirm)
+        )
+    )
+    s._loop = loop
+    bridge.connected = False
+    return s, bridge, monkeypatch
 
 
-class _FakeConnection:
-    def __init__(self, confirm: bool) -> None:
-        self.connection = _FakeConnectionSettings(confirm)
+def test_setting_disabled_trusts_without_dialog() -> None:
+    s, _, mp = _session(confirm=False)
+    try:
+        verdict = s._hostkey_gate("first", None, "ssh-ed25519", 256, "SHA256:abc")
+        assert verdict == (True, False)
+    finally:
+        mp.undo()
 
 
-class _FakeConfig:
-    def __init__(self, confirm: bool = True) -> None:
-        self.settings = _FakeConnection(confirm)
+def test_no_handler_headless_auto_trusts() -> None:
+    s, _, mp = _session(confirm=True)
+    try:
+        assert hostkey_confirm.get_handler() is None
+        verdict = s._hostkey_gate("first", None, "ssh-ed25519", 256, "SHA256:abc")
+        assert verdict == (True, False)
+    finally:
+        mp.undo()
 
 
-@pytest.fixture(autouse=True)
-def _clean_handler():
-    """Реестр обработчиков глобальный — между тестами его надо чистить."""
-    hostkey_confirm.set_handler(None)
-    yield
-    hostkey_confirm.set_handler(None)
+def test_changed_key_is_rejected() -> None:
+    """Ключ, расходящийся с known_hosts, без спец-диалога отклоняется."""
+    s, _, mp = _session(confirm=True)
+    try:
+        verdict = s._hostkey_gate(
+            "changed", "SHA256:old", "ssh-ed25519", 256, "SHA256:new"
+        )
+        assert verdict == (False, False)
+    finally:
+        mp.undo()
 
 
-@pytest.fixture
-def session():
-    return SSHSession("10.0.0.1", config=_FakeConfig())
-
-
-async def test_confirm_true_records(session):
-    handler_calls: list = []
-
-    async def handler(info):
-        handler_calls.append(info)
-        return True
-
-    hostkey_confirm.set_handler(handler)
-    assert await session._confirm_first_key(_FakeKey()) is True
-    assert len(handler_calls) == 1
-    assert handler_calls[0].host == "10.0.0.1"
-    assert handler_calls[0].algorithm == "ssh-ed25519"
-
-
-async def test_confirm_false_denies(session):
-    async def handler(info):
-        return False
-
-    hostkey_confirm.set_handler(handler)
-    assert await session._confirm_first_key(_FakeKey()) is False
-
-
-async def test_no_handler_headless_auto_trusts(session, caplog):
-    """Graceful fallback: нет UI — ключ доверяется автоматически.
-
-    Иначе headless-запуск и тесты не смогли бы подключиться вовсе.
-    Решение не должно быть молчаливым — проверяем warning.
-    """
-    with caplog.at_level("WARNING"):
-        assert await session._confirm_first_key(_FakeKey()) is True
-    assert any("автоматически" in rec.message for rec in caplog.records)
-
-
-async def test_setting_disabled_skips_handler():
-    """Настройка off — прежнее поведение, до обработчика дело не доходит."""
+def test_dialog_verdict_is_delivered(monkeypatch) -> None:
+    """Синхронные врата доставляют решение async-обработчика GUI."""
+    s, _, mp = _session(confirm=True)
 
     async def handler(info):
-        raise AssertionError("обработчик не должен вызываться")
+        assert info.host == "10.0.0.1"
+        assert info.fingerprint == "SHA256:abc"
+        return False  # пользователь отказал
 
     hostkey_confirm.set_handler(handler)
-    s = SSHSession("10.0.0.1", config=_FakeConfig(confirm=False))
-    assert await s._confirm_first_key(_FakeKey()) is True
+    try:
+        loop = asyncio.new_event_loop()
+        try:
+            s._loop = loop
+
+            async def _drive():
+                # врата зовутся из worker-потока — эмулируем to_thread
+                return await asyncio.to_thread(
+                    s._hostkey_gate, "first", None, "ssh-ed25519", 256, "SHA256:abc"
+                )
+
+            verdict = loop.run_until_complete(_drive())
+        finally:
+            loop.close()
+        assert verdict == (False, False)
+    finally:
+        hostkey_confirm.set_handler(None)
+        mp.undo()
 
 
-def test_build_info_ed25519_bits():
-    import asyncssh
-
-    key = asyncssh.generate_private_key("ssh-ed25519")
-    info = hostkey_confirm.build_info(key, "10.0.0.9", 22)
-    assert info.algorithm == "ssh-ed25519"
-    assert info.bits == 256
-    assert info.fingerprint.startswith("SHA256:")
-
-
-def _connect_source() -> str:
-    tree = ast.parse(_SRC)
-    # Тело connect перенесено в _connect_locked (блокировка параллельных
-    # подключений): порядок проверки ищем там
-    sources = {
-        node.name: ast.unparse(node)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef)
-        and node.name in ("connect", "_connect_locked")
-    }
-    if "_connect_locked" in sources:
-        return sources["_connect_locked"]
-    if "connect" in sources:
-        return sources["connect"]
-    raise AssertionError("SSHSession.connect не найден")
-
-
-def test_confirm_gate_runs_before_recording():
-    """Диалог доверия стоит до записи ключа — иначе вопрос бессмысленный."""
-    src = _connect_source()
-    assert src.index("_confirm_first_key") < src.index("_record_host_key")
-
-
-def test_refusal_raises_host_key_rejected():
-    """Отказ пользователя должен выходить отдельным исключением, а не
-    проваливаться в общий перебор паролей: это решение, а не сетевая
-    ошибка."""
-    src = _connect_source()
-    assert "HostKeyRejectedError" in src
+def test_bridge_receives_gate_callback() -> None:
+    """Сессия регистрирует врата в мосте при __init__ (до connect)."""
+    s, bridge, mp = _session(confirm=False)
+    try:
+        assert len(bridge.hostkey_handlers) == 1
+        assert bridge.hostkey_handlers[0] == s._hostkey_gate
+    finally:
+        mp.undo()
