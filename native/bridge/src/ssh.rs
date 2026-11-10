@@ -319,6 +319,12 @@ impl SshSession {
         crate::pty::open_pty(&self.inner, py, cols, rows, term)
     }
 
+    /// Открыть SFTP-сессию. Ошибки: sftp_not_connected, sftp_already_open,
+    /// sftp_no_subsystem (dropbear), sftp_timeout.
+    fn open_sftp(&self, py: Python<'_>) -> PyResult<crate::sftp::SftpBridge> {
+        crate::sftp::open_sftp(&self.inner, py)
+    }
+
     fn __repr__(&self) -> String {
         // Пароли в repr не попадают принципиально (сторож теста).
         format!(

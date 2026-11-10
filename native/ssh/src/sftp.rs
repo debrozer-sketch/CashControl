@@ -250,39 +250,47 @@ impl SftpOps for RawOps {
 /// Once-слот SFTP: один терминал-подобный канал на соединение,
 /// вне channel_limit. Тестам не нужен токен — семантика как у
 /// pty_slots (open/close_active/занят).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SftpSlots {
-    open: std::sync::atomic::AtomicBool,
+    inner: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SftpSlots {
     pub fn open(&self) -> Result<(), SftpError> {
         use std::sync::atomic::Ordering::SeqCst;
-        self.open
+        self.inner
             .compare_exchange(false, true, SeqCst, SeqCst)
             .map(|_| ())
             .map_err(|_| SftpError::AlreadyOpen)
     }
 
     pub fn close_active(&self, _reason: &str) {
-        self.open.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.inner.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn is_open(&self) -> bool {
-        self.open.load(std::sync::atomic::Ordering::SeqCst)
+        self.inner.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Клон-ручка для on_close (закрытие из KernelSftp).
+    pub(crate) fn clone_handle(&self) -> Self {
+        self.clone()
     }
 }
 
-/// Метаданные-операции SFTP (транспорт — SftpOps). Передачи — задача 2.
+/// Метаданные-операции SFTP (транспорт — SftpOps). Передачи (задача 2)
+/// не берут rpc-Mutex.
 pub struct KernelSftp {
     ops: Arc<dyn SftpOps>,
     /// Сериализация RPC: одна операция за раз (паритет TransferQueue
-    /// concurrency=1). cancel/progress в задачу 2 НЕ берут этот Mutex.
+    /// concurrency=1). cancel/progress НЕ берут этот Mutex.
     rpc: Mutex<()>,
     /// Прогресс передач: очередь с cap + гарантированный финал.
     progress: std::sync::Mutex<std::collections::VecDeque<ProgressEvent>>,
     /// Активная передача: cancel() — без rpc-Mutex.
     active_token: std::sync::Mutex<Option<CancellationToken>>,
+    /// Освобождение слота/канала при close (ставит sftp_open в session).
+    on_close: Box<dyn Fn() + Send + Sync>,
 }
 
 impl KernelSftp {
@@ -292,7 +300,18 @@ impl KernelSftp {
             rpc: Mutex::new(()),
             progress: std::sync::Mutex::new(std::collections::VecDeque::new()),
             active_token: std::sync::Mutex::new(None),
+            on_close: Box::new(|| {}),
         }
+    }
+
+    /// Колбэк освобождения слота (вызывает sftp_open в session.rs).
+    pub fn set_on_close(&mut self, f: Box<dyn Fn() + Send + Sync>) {
+        self.on_close = f;
+    }
+
+    /// Закрыть сессию: освободить слот, дропнуть канал (stream).
+    pub fn close(&self) {
+        (self.on_close)();
     }
 
     // ---- прогресс и отмена (без rpc-Mutex) ----

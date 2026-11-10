@@ -708,7 +708,12 @@ impl SshSession {
         }
         self.shared.sftp_slots.open()?;
         match self.open_sftp_channel().await {
-            Ok(ops) => Ok(Arc::new(KernelSftp::new(Arc::new(ops)))),
+            Ok(ops) => {
+                let mut kernel = KernelSftp::new(Arc::new(ops));
+                let slots = self.shared.sftp_slots.clone_handle();
+                kernel.set_on_close(Box::new(move || slots.close_active("sftp закрыт")));
+                Ok(Arc::new(kernel))
+            }
             Err(err) => {
                 self.shared.sftp_slots.close_active("sftp open failed");
                 Err(err)
