@@ -43,24 +43,36 @@ Qt-рендер. Своё TOFU-соединение в core/connection.py, св�
 ## Дизайн ядра
 
 - `SshSession::pty_open(cols, rows, term: &str) -> Arc<PtySession>`:
-  открывает канал (channel_open_session), request_pty (term "xterm",
-  cols/rows), request_shell; создаёт dedicated tokio-таск-читатель:
-  `channel.wait()` → PtyData. **Flow control**: таск-читатель шлёт в
-  отдельный mpsc (cap 256, больше строкового 64 — байтовый поток),
-  `send().await` при полном буфере = естественный backpressure в TCP-
-  окно russh; потеря данных исключена. ChannelMsg::Data/ExtendedData
-  → декодер (partial utf-8 tail, fallback cp1251) → событие
-  PtyData{text}; Eof/Close/ExitStatus → PtyClosed{exit_code} (один
-  раз; после — канал мёртв, is_connected канала false).
+  открывает канал МИМО семафора channel_limit (живой терминал не
+  съедает один из 4 каналов кассы; отдельный once-слот, лимит 1 pty),
+  request_pty(want_reply=false, term, cols, rows, 0, 0, &[]),
+  request_shell(false). Архитектура — **актёр**: PtySession держит
+  unbounded-sender команд PtyCmd{Write(Vec<u8>), Resize, Close};
+  читатель-таск в select! по {cmd_rx, channel.wait(), shared.token}:
+  Data/ExtendedData → декодер → PtyData{text}; ExitStatus → запомнить
+  код; завершение ТОЛЬКО по Close|None (Eof → продолжить: код приходит
+  до Close, закрытие по первому из трёх теряло exit code); once-flag
+  на закрытие. write из GUI-потока — синхронный send без block_on;
+  Arc<Mutex<Channel>> отклонён (blocking_lock против await'а читателя
+  = дедлок; поля Channel pub(crate)).
 - `PtySession` (interior mutability, Arc, как у SshSession):
-  `write(&self, data: &[u8])` (stdin.write, без drain — паритет
+  `write(&self, data: &[u8])` (PtyCmd::Write, без drain — паритет
   pty.write_sync), `resize(&self, cols, rows)` (window_change),
-  `close(&self)` (закрытие канала + abort читателя), `poll(&self) ->
+  `close(&self)` (PtyCmd::Close + сброс слота), `poll(&self) ->
   Option<PtyEvent>` (try_recv), `is_alive(&self) -> bool`.
+- **Backpressure (уточнение):** при полном pty-mpsc (cap 256)
+  читатель блокируется на send().await, но внутренняя очередь
+  ChannelMsg russh — unbounded: TCP не останавливается, данные не
+  теряются, память растёт на время флуда (mc/dmesg — мегабайты,
+  приемлемо). Тест — отсутствие потерь, не блокировка сети.
+- Владение: слот Weak<PtySession> в Shared; disconnected-колбэк
+  рассылает PtyClosed{reason} всем живым pty; abort() и close()
+  сбрасывают слот (после abort+reconnect повторный open_pty валиден).
 - Декодер: аккумулятор байт; utf-8 строгий, неполный хвост — держится
   до следующего чанка/закрытия (на закрытии — fallback cp1251 для
-  хвоста, паритет _partial_utf8). Некорректная последовательность →
-  cp1251-интерпретация этого чанка (паритет core/pty.py).
+  хвоста, фикс дефекта PtyStream, который хвост терял). Некорректная
+  последовательность → cp1251-интерпретация этого чанка (паритет
+  core/pty.py).
 - События pty идут в СВОЁ подключение-канал (не в общий event mpsc
   SshSession: смешение строкового стриминга и байтового флуда сломает
   оба). Один канал — один mpsc; несколько терминалов — несколько pty
@@ -74,19 +86,23 @@ Qt-рендер. Своё TOFU-соединение в core/connection.py, св�
 ## Дизайн моста
 
 - `SshSession.open_pty(cols=80, rows=24, term="xterm") -> PtyBridge`
-  (новый pyclass: Arc<PtySession>).
-- PtyBridge: `write(data: bytes)`, `resize(cols, rows)`, `close()`,
-  `poll() -> dict | None` ({"type": "pty_data", "text": str} |
-  {"type": "pty_closed", "exit_code": int|None}), `is_alive() -> bool`.
-- write допустим из GUI-потока (быстрый, без block_on — tokio Mutex
-  sender), resize/close — тоже; poll — try_recv.
+  (новый pyclass: Arc<PtySession>; open — block_on в allow_threads).
+- PtyBridge: `write(data: bytes)` (синхронный send, без block_on),
+  `resize(cols, rows)`, `close()`, `poll() -> dict | None`
+  ({"type": "pty_data", "text": str} | {"type": "pty_closed",
+  "exit_code": int|None}), `is_alive() -> bool`; после закрытия
+  write/resize — no-op без исключений.
 
 ## Дизайн Python (терминальный child)
 
 - `core/connection.py` заменяется: child строит kernel SshSession
   (мост) с вратами hostkey_confirm (общий known_hosts data/known_hosts,
-  sidecar-lock ядра) и паролями из профиля. connect с главного потока
-  child (диалог TOFU) — как в основном приложении.
+  sidecar-lock ядра) и паролями из профиля. ВАЖНО: child сам вызывает
+  hostkey_confirm.set_handler (глобальный set_handler из main app в
+  child не регистрируется — иначе тихий no_ui-фолбэк, обход TOFU);
+  connect — через asyncio.to_thread (block_on из главного потока qasync
+  против диалога = взаимоблокировка; колбэк доставляет решение
+  run_coroutine_threadsafe на главный цикл, как в main app).
 - `core/pty.py`: PtyStream заменяется тонким PtyBridge-адаптером: тот
   же интерфейс для session.py (write/resize/disconnect/disconnected-
   семантика), чтение — poll в qasync-цикле QTimer 16 мс (модель
