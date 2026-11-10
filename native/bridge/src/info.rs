@@ -5,10 +5,12 @@
 
 use std::collections::HashMap;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use cc_info::probe;
 use cc_info::probe::Probe;
+use cc_info::psql;
 
 #[pyfunction]
 pub(crate) fn info_build_probe() -> String {
@@ -38,4 +40,35 @@ pub(crate) fn info_parse_probe(
         ("cpu_model", cpu_model),
         ("cpu_cores", cpu_cores),
     ])
+}
+
+/// Команда чтения свойства. Текст недопустимого ключа с repr
+/// формирует Python-обёртка — здесь отказ без repr.
+#[pyfunction]
+pub(crate) fn psql_build_read_command(key: &str) -> PyResult<String> {
+    psql::build_read_command(key).map_err(|_| PyValueError::new_err(psql::KEY_INVALID_ERROR))
+}
+
+/// Guard: None — команда прошла проверку только на чтение.
+#[pyfunction]
+pub(crate) fn psql_read_only_violation(command: &str) -> Option<String> {
+    psql::read_only_violation(command)
+}
+
+/// Разбор результата: (значение, ошибка) — четыре разных исхода.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+pub(crate) fn psql_interpret(
+    exit_code: i64,
+    stdout: &str,
+    stderr: &str,
+    key: &str,
+) -> (Option<String>, Option<String>) {
+    psql::interpret(exit_code, stdout, stderr, key)
+}
+
+/// Свести текст ошибки к одной строке (маркеры вырезаны, обрез 200).
+#[pyfunction]
+pub(crate) fn psql_clean_error(stderr: &str, exit_code: i64) -> String {
+    psql::clean_error(stderr, exit_code)
 }

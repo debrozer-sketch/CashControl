@@ -57,6 +57,39 @@ def test_shipped_command_passes_the_guard():
     assert read_only_violation(payment_ranks.PSQL_CMD) is None
 
 
+def test_include_variant_is_caught():
+    """Фикс дефекта исходника: «nnclude» не ловил \\include —
+    выполнение файла проходило guard."""
+    broken = drawer_close.PSQL_CMD + r' -c "\include /home/tc/storage/drawer.sql"'
+    violation = read_only_violation(broken)
+    assert violation is not None, "\\include прошёл guard"
+    assert "\\i" in violation
+
+
+def test_kernel_markers_match_python_side():
+    """Константы ядра и Python-стороны совпадают байт в байт."""
+    from cashcontrol.core.native import cashcore
+
+    command = cashcore.psql_build_read_command("probe_marker_parity")
+    assert PSQL_NOT_FOUND_MARKER in command
+    assert PSQL_SOCKET_MISS_MARKER in command
+    assert PSQL_NOT_FOUND_ERROR == (
+        "psql не найден на кассе: нет в PATH и в /usr/local/bin, /usr/bin, "
+        "/usr/local/pgsql/bin, /opt/postgresql/*/bin. Проверка не выполнялась"
+    )
+    assert BOTH_TRANSPORTS_NOTE in cashcore.psql_interpret(
+        2, "", f"{PSQL_SOCKET_MISS_MARKER}\nboom", "k"
+    )[1]
+
+
+def test_python_wrapper_keeps_repr_in_key_error():
+    """Текст отказа с {key!r} формирует Python-обёртка (repr-паритет)."""
+    with pytest.raises(
+        ValueError, match="ключ свойства 'bad key' недопустим"
+    ):
+        build_read_command("bad key")
+
+
 @pytest.mark.parametrize(
     ("snippet", "expected"),
     [

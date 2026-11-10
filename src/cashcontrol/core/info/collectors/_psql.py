@@ -1,9 +1,16 @@
 """Чтение свойства из базы ``catalog`` через psql — общая часть для коллекторов.
 
-Модуль не коллектор: его берут несколько сборщиков свойств, и дублировать
+Модуль не коллектор: его берут несколько сборщиков, и дублировать
 поиск клиента и разбор результата в двух местах нельзя. Расхождение между
 копиями уже стоило поломки — один из сборщиков остался с зашитым
 ``/usr/bin/psql``, которого на боевой кассе нет.
+
+Срез 5: половина чтения (guard, сборка команды, ``clean_error``,
+``interpret``) живёт в ядре Rust (cc-info) и вызывается через мост —
+запрет ``-f``/``\\i`` держится на уровне, куда Python-код с фиксами
+дотянуться не может в принципе, а маркеры команды и разбора перестают
+рассинхронизироваться. Пишущая половина остаётся здесь: запись —
+решение оператора, код merchant-данных в ядро не смотрит.
 
 Запрет на ``-f`` и ``\\i``
 -------------------------
@@ -29,8 +36,8 @@
 ящика станет необратимой без доступа к базе. Проверка обязана оставаться
 ``SELECT``-ом: диагностика не имеет права менять то, что диагностирует.
 
-Поэтому запрет закреплён не только тестом, но и в коде: ``assert_read_only``
-вызывается при сборке команды и бросает ``ValueError``. Снять запрет можно
+Поэтому запрет закреплён не только тестом, но и в коде ядра: guard вызывается
+при сборке команды и бросает ``ValueError``. Снять запрет можно
 только вместе с тестом ``test_guard_catches_file_flag_and_write`` в
 ``tests/test_psql_collectors.py``, и то осознанно.
 
@@ -52,6 +59,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from cashcontrol.core.native import cashcore
+
 __all__ = [
     "PSQL_NOT_FOUND_ERROR",
     "PSQL_NOT_FOUND_MARKER",
@@ -70,7 +79,8 @@ __all__ = [
 ]
 
 # Признаки, которые ставит сама команда. Слова в stderr не хватает: нужен
-# признак, который не может выдать сам psql.
+# признак, который не может выдать сам psql. Константы дублируют ядро;
+# паритет строк закреплён тестом test_kernel_markers_match_python_side.
 PSQL_NOT_FOUND_MARKER = "CASHCONTROL_PSQL_NOT_FOUND"
 PSQL_SOCKET_MISS_MARKER = "CASHCONTROL_PSQL_SOCKET_MISS"
 
@@ -88,8 +98,6 @@ PSQL_NOT_FOUND_ERROR = (
 # Без этой оговорки оператор ищет проблему в сокете вместо базы.
 BOTH_TRANSPORTS_NOTE = "проверены оба подключения: unix-сокет и 127.0.0.1"
 
-_ERROR_MAX_LEN = 200
-
 # Ключ подставляется в SQL, поэтому ограничен алфавитом таблицы. Кавычка или
 # пробел в ключе сломали бы и SQL, и командную строку, а «молчащий» сломанный
 # запрос хуже явного отказа.
@@ -99,10 +107,10 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 # вырваться наружу, поэтому допускается только безопасный набор.
 _VALUE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
 
-# Поиск клиента: сначала PATH, потом типовые каталоги. Порядок тот же, что у
-# x11vnc в builtin/vnc/vnc_preview.py:101-110. ls вызывается с 2>/dev/null —
-# нераскрывшийся глоб /opt/postgresql/*/bin/psql печатает в stderr шум, который
-# ошибкой psql не является, а head -1 оставляет одну строку.
+# Поиск клиента: сначала PATH, потом типовые каталоги (пишущая половина).
+# ls вызывается с 2>/dev/null — нераскрывшийся глоб /opt/postgresql/*/bin/psql
+# печатает в stderr шум, который ошибкой psql не является, а head -1 оставляет
+# одну строку.
 _PSQL_SEARCH = (
     "PSQL=$(command -v psql 2>/dev/null || "
     "ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql "
@@ -110,45 +118,21 @@ _PSQL_SEARCH = (
     '[ -z "$PSQL" ] && { echo "' + PSQL_NOT_FOUND_MARKER + '" >&2; exit 127; }; '
 )
 
-# -f и --file читают файл целиком; \i делает то же внутри -c. Проверка обязана
-# остаться SELECT-ом, поэтому оба способа запрещены (см. докстринг модуля).
-_FILE_FLAG_RE = re.compile(r"(?<![-\w])--?(?:f|file)(?![-\w-])")
-_FILE_META_RE = re.compile(r"\\i(?:r|nnclude)?(?![a-z])", re.IGNORECASE)
-_WRITE_RE = re.compile(
-    r"\b(?:update|insert|delete|drop|alter|truncate|create|grant)\b",
-    re.IGNORECASE,
-)
-
-_READ_ONLY_BAN = (
-    "команда проверки обязана остаться чтением, найдено {found}. "
-    "Файлы с кассы вроде /home/tc/storage/drawer.sql — это процедура "
-    "исправления (внутри UPDATE), их выполнение писало бы в базу боевой кассы "
-    "при каждом обновлении панели. Смотри докстринг _psql.py"
-)
-
 
 def read_only_violation(command: str) -> str | None:
     """Вернуть описание нарушения, если команда не только читает.
 
-    ``None`` означает, что команда прошла проверку.
+    ``None`` означает, что команда прошла проверку. Логика — в ядре
+    (ручной сканер без regex-зависимостей).
     """
-    found: list[str] = []
-    if _FILE_FLAG_RE.search(command):
-        found.append("флаг -f/--file (выполнение файла)")
-    if _FILE_META_RE.search(command):
-        found.append("мета-команда \\i (выполнение файла)")
-    if _WRITE_RE.search(command):
-        found.append("операция записи в БД")
-    if not found:
-        return None
-    return _READ_ONLY_BAN.format(found=", ".join(found))
+    return cashcore.psql_read_only_violation(command)
 
 
 def assert_read_only(command: str) -> None:
     """Отказать собирать или отправлять команду, которая не только читает.
 
-    Вызывается при сборке команды, поэтому запрет держится и когда в код
-    полезут не тесты, а другой код.
+    Вызывается при сборке команды (в ядре), поэтому запрет держится и
+    когда в код полезут не тесты, а другой код.
     """
     violation = read_only_violation(command)
     if violation is not None:
@@ -176,7 +160,7 @@ def build_write_command(property_key: str, value: str) -> str:
         )
     if not _VALUE_RE.match(value):
         raise ValueError(
-            f"значение {value!r} недопустимо: ожидаются буквы, цифры и знаки "
+            f"значение {value!r} недопустим: ожидаются буквы, цифры и знаки "
             "._:- длиной до 200 символов"
         )
     sql = (
@@ -217,7 +201,7 @@ def build_write_batch_command(values: dict[str, str]) -> str:
             )
         if not _VALUE_RE.match(value):
             raise ValueError(
-                f"значение {value!r} недопустимо: ожидаются буквы, цифры и знаки "
+                f"значение {value!r} недопустим: ожидаются буквы, цифры и знаки "
                 "._:- длиной до 200 символов"
             )
         parts.append(
@@ -235,18 +219,6 @@ def key_not_found_error(property_key: str) -> str:
     return f"{property_key} не найдена"
 
 
-def _query(property_key: str) -> str:
-    if not _KEY_RE.match(property_key):
-        raise ValueError(
-            f"ключ свойства {property_key!r} недопустим: ожидаются буквы, "
-            "цифры и подчёркивание"
-        )
-    return (
-        "SELECT property_value FROM sales_management_properties "
-        f"WHERE property_key = '{property_key}';"
-    )
-
-
 def _invoke(sql: str, host: str | None) -> str:
     """Один запуск psql: с хостом или через unix-сокет."""
     host_arg = f"-h {host} " if host else ""
@@ -256,52 +228,22 @@ def _invoke(sql: str, host: str | None) -> str:
 def build_read_command(property_key: str) -> str:
     """Собрать команду чтения одного свойства из ``catalog``.
 
-    Сокет, потом ``-h 127.0.0.1``. Первая попытка глушит stderr, вторая при
-    неудаче печатает текст psql в stderr и возвращает его код. ``-f`` и запись
-    в БД запрещены, проверка выполняется на готовой строке.
+    Сокет, потом ``-h 127.0.0.1``. Команда собирается в ядре: guard
+    read-only и маркеры живут там же, где разбор результата. Текст
+    отказа при недопустимом ключе формирует эта обёртка (repr-паритет
+    ``{key!r}``), ядро валидирует повторно.
     """
-    sql = _query(property_key)
-    socket_run = _invoke(sql, None)
-    tcp_run = _invoke(sql, TCP_HOST)
-    command = (
-        _PSQL_SEARCH
-        # Попытка через сокет. stderr выброшен: отказ сокета на кассе без
-        # TCP-слушателя — норма, а не ошибка проверки.
-        + f"OUT=$({socket_run} 2>/dev/null); RC=$?; "
-        + 'if [ "$RC" -ne 0 ]; then '
-        # Метка перехода: по ней видно, что сокет не ответил. На успехе её
-        # игнорирует interpret, на отказе она превращается в уточнение.
-        + f'echo "{PSQL_SOCKET_MISS_MARKER}" >&2; '
-        + f"OUT=$({tcp_run} 2>/dev/null); RC=$?; "
-        + 'if [ "$RC" -ne 0 ]; then '
-        # Текст ошибки получаем третьим запуском, stdout в никуда. Слияние
-        # stderr со stdout (2>&1) портило бы значение, если psql напишет в
-        # stderr при успехе, поэтому так не делаем.
-        + f"{tcp_run} 1>/dev/null; exit $?; "
-        + "fi; fi; "
-        + "printf '%s\\n' \"$OUT\""
-    )
-    assert_read_only(command)
-    return command
+    if not _KEY_RE.match(property_key):
+        raise ValueError(
+            f"ключ свойства {property_key!r} недопустим: ожидаются буквы, "
+            "цифры и подчёркивание"
+        )
+    return cashcore.psql_build_read_command(property_key)
 
 
 def clean_error(stderr: str, exit_code: int) -> str:
-    """Свести текст ошибки к одной строке и обрезать.
-
-    Поле «Проблемы» однострочное, а psql на многострочных ошибках (нет
-    сокета, нет базы) отдаёт перевод строки за переводом строки. Собственные
-    метки команды вырезаются: оператору нужен текст psql, а не наш служебный
-    токен.
-    """
-    text = stderr
-    for marker in (PSQL_NOT_FOUND_MARKER, PSQL_SOCKET_MISS_MARKER):
-        text = text.replace(marker, " ")
-    text = " ".join(text.split())
-    if not text:
-        return f"psql завершился с кодом {exit_code}"
-    if len(text) > _ERROR_MAX_LEN:
-        return text[:_ERROR_MAX_LEN] + "…"
-    return text
+    """Свести текст ошибки к одной строке и обрезать (логика в ядре)."""
+    return cashcore.psql_clean_error(stderr, exit_code)
 
 
 def used_tcp_fallback(result: Any) -> bool:
@@ -319,25 +261,11 @@ def interpret(result: Any, property_key: str) -> tuple[str | None, str | None]:
 
     Вынесено отдельно от ``collect``, чтобы исходы различались без SSH:
     значение / нет psql / нет ключа / прочая ошибка — четыре разных
-    результата, и спутать их здесь нельзя.
+    результата, и спутать их здесь нельзя. Логика — в ядре.
     """
-    stderr = (result.stderr or "").strip()
-    stdout = (result.stdout or "").strip()
-
-    # Метка в stderr плюс ненулевой код возврата из команды. По метке, а не по
-    # коду: 127 даёт и exec с негодным файлом, и это «прочая ошибка».
-    if PSQL_NOT_FOUND_MARKER in stderr:
-        return None, PSQL_NOT_FOUND_ERROR
-
-    # Код возврата, а не поиск слова «error» в stderr: «not found» слова error
-    # не содержит, и ошибка инструмента выглядела как отсутствие ключа.
-    if result.exit_code != 0:
-        text = clean_error(stderr, result.exit_code)
-        if PSQL_SOCKET_MISS_MARKER in stderr:
-            text = f"{text} ({BOTH_TRANSPORTS_NOTE})"
-        return None, text
-
-    if stdout and "row" not in stdout.lower():
-        return stdout, None
-
-    return None, key_not_found_error(property_key)
+    return cashcore.psql_interpret(
+        result.exit_code,
+        result.stdout or "",
+        result.stderr or "",
+        property_key,
+    )

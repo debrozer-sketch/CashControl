@@ -169,6 +169,8 @@ dependencies = [
  "async-trait",
  "cc-core",
  "cc-crypto",
+ "cc-db",
+ "cc-info",
  "cc-ssh",
  "pyo3",
  "tokio",
@@ -220,6 +222,10 @@ dependencies = [
  "tokio-postgres",
  "zeroize",
 ]
+
+[[package]]
+name = "cc-info"
+version = "0.1.0"
 
 [[package]]
 name = "cc-ssh"

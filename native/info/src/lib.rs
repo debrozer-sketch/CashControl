@@ -5,5 +5,6 @@
 //! async, без зависимостей — std only.
 
 pub mod probe;
+pub mod psql;
 
 pub use probe::{parse, script};
