@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+from pathlib import Path
+
 import asyncssh
 
 from cashcontrol.core import hostkey_confirm
@@ -39,9 +41,6 @@ from cashcontrol.core.security.password_manager import PasswordManager
 from cashcontrol.infrastructure.audit_logger import audit_log, get_logger
 from cashcontrol.infrastructure.config_manager import ConfigManager
 from cashcontrol.infrastructure.path_resolver import get_data_dir
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 logger = get_logger()
 
@@ -693,6 +692,22 @@ class SSHSession:
             logger.exception("Upload failed [host=%s]", self.host)
             raise
 
+    async def _try_kernel_sftp(self):
+        """SFTP-канал ядра поверх основной сессии (срез 3в) или None.
+
+        Dropbear не отдаёт подсистему (мгновенный sftp_no_subsystem),
+        занятый пул каналов тоже даёт быстрый отказ — в обоих случаях
+        вызывающий уходит в legacy-тракт (asyncssh dial).
+        """
+        bridge = getattr(self, "_bridge", None)
+        if self._closing or bridge is None or not bridge.is_connected():
+            return None
+        try:
+            return await asyncio.to_thread(self._bridge.open_sftp)
+        except RuntimeError as exc:
+            logger.debug("kernel SFTP недоступен: %s", exc)
+            return None
+
     async def download_file(
         self,
         remote_path: str,
@@ -703,7 +718,7 @@ class SSHSession:
         stall_timeout: float | None = TRANSFER_STALL_TIMEOUT,
     ) -> None:
         """
-        Download file from remote host via SCP.
+        Download file from remote host: kernel SFTP, fallback SCP.
 
         Args:
             remote_path: Remote file path
@@ -720,6 +735,36 @@ class SSHSession:
         Raises:
             SSHConnectionError: If not connected
         """
+        # Срез 3в: SFTP ядра (Ubuntu); dropbear/занятые каналы — legacy dial.
+        sftp = await self._try_kernel_sftp()
+        if sftp is not None:
+            from cashcontrol.core.sftp import guarded_kernel_transfer
+
+            logger.info(
+                f"Downloading from {self.host} (kernel SFTP): "
+                f"{remote_path} -> {local_path}"
+            )
+            try:
+                await guarded_kernel_transfer(
+                    lambda: asyncio.to_thread(
+                        sftp.download, remote_path, Path(local_path)
+                    ),
+                    poll=sftp.poll_progress,
+                    cancel=sftp.cancel,
+                    src_dst=(remote_path, local_path),
+                    progress=progress_handler,
+                    stall_timeout=(
+                        stall_timeout
+                        if stall_timeout is not None
+                        else TRANSFER_STALL_TIMEOUT * 100
+                    ),
+                )
+                logger.info(f"Download completed from {self.host}: {local_path}")
+                return
+            finally:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(sftp.close)
+
         conn = await self._ensure_transfer_conn()
         try:
             logger.info(f"Downloading from {self.host}: {remote_path} -> {local_path}")

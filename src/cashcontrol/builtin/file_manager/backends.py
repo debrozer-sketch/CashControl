@@ -68,22 +68,47 @@ class BackendChoice(NamedTuple):
 
 
 async def build_remote_backend(
-    conn: asyncssh.SSHClientConnection,
+    conn: asyncssh.SSHClientConnection | None,
     *,
+    kernel_session: object | None = None,
     timeout: float | None = None,
     own_connection: bool = False,
     sftp_timeout: float = SFTP_SUBSYSTEM_TIMEOUT,
 ) -> BackendChoice:
-    """Выбрать транспорт: SFTP, если подсистема есть, иначе shell и SCP.
+    """Выбрать транспорт: kernel-SFTP, затем SFTP asyncssh, иначе shell и SCP.
 
-    SFTP-подсистемы нет у dropbear, TinyCore и вендорских сборок вроде касс
-    «Тиникор»: ``start_sftp_client()`` либо отклоняется, либо висит. На таких
-    хостах работает только shell плюс SCP.
+    Срез 3в: kernel_session (cashcore.SshSession) пробуется первым —
+    SFTP-канал открывается ядром; отказ подсистемы (dropbear) —
+    мгновенный sftp_no_subsystem, после чего работает прежняя логика
+    (проба asyncssh, фолбэк на shell и SCP). SFTP-подсистемы нет у
+    dropbear, TinyCore и вендорских сборок вроде касс «Тиникор».
 
     Соединение закрывает вызывающий и только если оно его создал
     (``own_connection``): общим соединением продолжает пользоваться сессия
-    кассы.
+    кассы. Kernel-сессию закрывает вызывающий сам (она вне BackendChoice).
     """
+    if kernel_session is not None:
+        from cashcontrol.core.sftp import KernelSftpBackend
+
+        try:
+            sftp = await asyncio.to_thread(kernel_session.open_sftp)
+        except RuntimeError as exc:
+            tag = str(exc).split(":", 1)[0]
+            if tag not in ("sftp_no_subsystem", "sftp_timeout"):
+                raise
+            logger.info("SFTP-подсистема недоступна в ядре (%s), фолбэк", tag)
+        else:
+            return BackendChoice(
+                backend=KernelSftpBackend(
+                    sftp, ssh_session=kernel_session, host=getattr(kernel_session, "host", "")
+                ),
+                close_backend=False,
+                used_sftp=True,
+            )
+
+    if conn is None:
+        raise RuntimeError("нет транспорта: ни kernel-SFTP, ни asyncssh-conn")
+
     try:
         probe = await asyncio.wait_for(conn.start_sftp_client(), sftp_timeout)
     except (OSError, TimeoutError, asyncssh.Error):

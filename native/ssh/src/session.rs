@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::known_hosts::{HostKeyDecision, KnownHosts};
+use russh_sftp::client::rawsession::RawSftpSession;
 use crate::pty::{open_pty, PtyError, PtySession};
 
 /// Строка ключа сервера: `<алгоритм> <base64>` — формат known_hosts.
@@ -232,6 +233,9 @@ pub(crate) struct Shared {
     /// Разовый слот pty: один терминал на соединение, МИМО
     /// channel_limit (живой терминал не съедает канал кассы).
     pub(crate) pty_slots: crate::pty::PtySlots,
+    /// Разовый слот SFTP: одна сессия на соединение, МИМО
+    /// channel_limit (ревизия 3в).
+    pub(crate) sftp_slots: crate::sftp::SftpSlots,
 }
 
 /// Обработчик TOFU внутри handshake — второе подключение не нужно
@@ -428,6 +432,7 @@ impl SshSession {
                 disconnected: AtomicBool::new(false),
                 events,
                 pty_slots: crate::pty::PtySlots::default(),
+                sftp_slots: crate::sftp::SftpSlots::default(),
             }),
             channel_limit: Arc::new(Semaphore::new(channel_limit.max(1))),
             connect_timeout,
@@ -691,11 +696,74 @@ impl SshSession {
         open_pty(&self.shared, cols, rows, term).await
     }
 
+    /// Открыть SFTP-сессию: МИМО channel_limit, лимит 1 на соединение.
+    /// Подсистема запрашивается с want_reply=true: отказ dropbear
+    /// (нет sftp-subsystem) читается как ChannelMsg::Failure до
+    /// передачи канала в russh-sftp — мгновенный NoSubsystem вместо
+    /// таймаута init.
+    pub async fn sftp_open(&self) -> Result<Arc<crate::sftp::KernelSftp>, crate::sftp::SftpError> {
+        use crate::sftp::{KernelSftp, SftpError};
+        if !self.is_connected() {
+            return Err(SftpError::NotConnected);
+        }
+        self.shared.sftp_slots.open()?;
+        match self.open_sftp_channel().await {
+            Ok(ops) => {
+                let mut kernel = KernelSftp::new(Arc::new(ops));
+                let slots = self.shared.sftp_slots.clone_handle();
+                kernel.set_on_close(Box::new(move || slots.close_active("sftp закрыт")));
+                Ok(Arc::new(kernel))
+            }
+            Err(err) => {
+                self.shared.sftp_slots.close_active("sftp open failed");
+                Err(err)
+            }
+        }
+    }
+
+    async fn open_sftp_channel(
+        &self,
+    ) -> Result<crate::sftp::RawOps, crate::sftp::SftpError> {
+        use crate::sftp::{RawOps, SftpError};
+        use russh::ChannelMsg;
+        let mut channel = self
+            .open_channel()
+            .await
+            .map_err(|_| SftpError::NotConnected)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|_| SftpError::NoSubsystem)?;
+        // Ответ на subsystem: Success или Failure (dropbear). russh по
+        // пути доставляет служебные WindowAdjusted — пропускаем до
+        // содержательного ответа.
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => break,
+                Some(ChannelMsg::Failure) => return Err(SftpError::NoSubsystem),
+                Some(ChannelMsg::WindowAdjusted { .. }) => continue,
+                _ => return Err(SftpError::NoSubsystem),
+            }
+        }
+        let raw = RawSftpSession::new(channel.into_stream());
+        // init — первый RPC; таймаут паритет SFTP_SUBSYSTEM_TIMEOUT.
+        raw.set_timeout(10);
+        raw.init().await.map_err(|err| {
+            if matches!(err, russh_sftp::client::error::Error::Timeout) {
+                SftpError::Timeout
+            } else {
+                SftpError::from_raw(err)
+            }
+        })?;
+        Ok(RawOps { raw })
+    }
+
     /// Мягкое закрытие: Disconnect::ByApplication и освобождение.
     pub async fn disconnect(&self) {
         self.shared
             .pty_slots
             .close_active("сессия закрыта приложением");
+        self.shared.sftp_slots.close_active("сессия закрыта приложением");
         let handle = self.shared.handle.lock().await.take();
         self.shared.has_handle.store(false, Ordering::SeqCst);
         if let Some(handle) = handle {
@@ -711,6 +779,7 @@ impl SshSession {
     pub fn abort(&self) {
         self.shared.token.cancel();
         self.shared.pty_slots.close_active("сессия прервана");
+        self.shared.sftp_slots.close_active("сессия прервана");
         self.shared.has_handle.store(false, Ordering::SeqCst);
         self.shared.disconnected.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.successful_password.try_lock() {

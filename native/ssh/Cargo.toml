@@ -6,7 +6,8 @@ edition = "2021"
 [dependencies]
 russh = "0.46"
 russh-keys = "0.46"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "process"] }
+russh-sftp = "2.4.0"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "process", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
 thiserror = "2"

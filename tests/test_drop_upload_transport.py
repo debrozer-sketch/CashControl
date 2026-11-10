@@ -39,12 +39,26 @@ def _widget():
 
 def test_drop_upload_does_not_require_sftp():
     """Главная причина поломки: жёсткая привязка к SFTP."""
+    import re
+
     src = _src()
-    assert "SftpBackend" not in src, (
-        "путь перетаскивания не должен требовать SFTP-подсистему"
+    assert not re.search(r"\bSftpBackend\b", src), (
+        "путь перетаскивания не должен требовать SFTP-подсистему "
+        "(KernelSftpBackend — другое имя)"
     )
     assert "start_sftp_client" not in src, (
         "проба SFTP выполняется внутри фабрики транспорта"
+    )
+
+
+def test_drop_upload_kernel_sftp_is_optional():
+    """Срез 3в: SFTP ядра — только если подсистема есть; иначе legacy."""
+    src = _src()
+    assert "_connect_kernel_for_transfer" in src, (
+        "kernel-SFTP пробуется первым (Ubuntu-тракт)"
+    )
+    assert "kernel_sftp is not None" in src, (
+        "нет подсистемы (dropbear) — уход в shell и SCP"
     )
 
 
@@ -214,6 +228,6 @@ def test_drop_upload_reports_outcome():
 
 
 def test_drop_upload_checks_session_connected():
-    assert 'getattr(ssh, "_conn", None) is None' in _src(), (
+    assert "not ssh.is_connected" in _src(), (
         "без сессии отправка невозможна, об этом нужно сказать"
     )

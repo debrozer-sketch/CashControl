@@ -6,6 +6,7 @@ mod crypto;
 mod db;
 mod info;
 mod pty;
+mod sftp;
 mod ssh;
 mod vnc;
 
