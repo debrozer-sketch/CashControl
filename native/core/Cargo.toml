@@ -1,0 +1,8 @@
+[package]
+name = "cc-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror = "2"
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
