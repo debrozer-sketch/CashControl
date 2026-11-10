@@ -1,12 +1,12 @@
 """
-PostgreSQL client — asynchronous database connections with automatic password iteration.
+PostgreSQL client — DB session on the Rust core (tokio-postgres).
 
-Features:
-- Async DB via asyncpg
-- Automatic password iteration from config
-- Query execution with timeout
-- Connection pooling
-- Graceful disconnect
+Slice 4 of the port: connect (password iteration in the kernel,
+SQLSTATE 28P01 -> next attempt), execute and lifecycle go through the
+cashcore.DbSession bridge. Query timeout cancels the running query
+server-side via CancelRequest; the connection stays usable. Queries
+are serialized on the facade (asyncio.Lock) — cancel_token of
+tokio-postgres is precise only for a single query in flight.
 
 Usage:
     from cashcontrol.core.db import DBSession
@@ -24,15 +24,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import Any
+import re
 
-import asyncpg
-
+from cashcontrol.core.native import cashcore
 from cashcontrol.core.security.password_manager import PasswordManager
 from cashcontrol.infrastructure.audit_logger import audit_log, get_logger
 from cashcontrol.infrastructure.config_manager import ConfigManager
 
 logger = get_logger()
+
+# Число попыток из текста ошибки ядра ("после N попыток").
+_ATTEMPTS_RE = re.compile(r"после (\d+) попыток")
 
 
 class DBConnectionError(Exception):
@@ -41,12 +43,31 @@ class DBConnectionError(Exception):
     pass
 
 
+def _make_bridge(
+    host: str,
+    port: int,
+    login: str,
+    database: str,
+    connect_timeout_s: float,
+    query_timeout_s: float,
+) -> cashcore.DbSession:
+    """Фабрика моста — точка подмены в тестах (FakeBridge)."""
+    return cashcore.DbSession(
+        host,
+        port=port,
+        login=login,
+        database=database,
+        connect_timeout_s=connect_timeout_s,
+        query_timeout_s=query_timeout_s,
+    )
+
+
 class DBSession:
     """
-    Asynchronous PostgreSQL session to a cash register database.
+    PostgreSQL-сессия к кассе: ядро (tokio-postgres) через мост.
 
-    Manages connection lifecycle, automatic password iteration,
-    and query execution.
+    Управляет жизненным циклом соединения, перебором паролей,
+    исполнением запросов без параметров.
     """
 
     def __init__(
@@ -62,36 +83,49 @@ class DBSession:
         Args:
             host: Target hostname or IP
             port: PostgreSQL port (defaults to config value)
-            database: Database name (defaults to config value)
+            database: Database name (must be passed explicitly; no
+                global default)
             config: Optional injected ConfigManager (DI)
         """
         self.host = host
         self._config = config or ConfigManager()
         self.port = port or self._config.settings.connection.db_port
         self.login = self._config.settings.connection.db_login
-        self.database = database  # must be passed explicitly; no global default
+        self.database = database
         self.timeout = self._config.settings.connection.timeout
 
-        self._conn: asyncpg.Connection | None = None
         self._password_manager = PasswordManager()
         self._successful_password: str | None = None
-        # asyncpg does not support concurrent queries on a single Connection
+        # asyncpg не поддерживал параллельные запросы; паритет: cancel-
+        # токен ядра точен только при одном запросе в полёте —
+        # сериализация обязательна (инвариант контракта).
         self._lock: asyncio.Lock = asyncio.Lock()
-        # Два одновременных connect() (фоновая задача + явный вызов) без
-        # замка создают два соединения: self._conn перезаписывается, и
-        # первое остаётся открытым без владельца до конца жизни процесса.
+        # Два одновременных connect() без замка создали бы два моста и
+        # два соединения (паритет _3).
         self._connect_lock: asyncio.Lock = asyncio.Lock()
-        # Флаг жизненного цикла: teardown (disconnect/terminate) завершился,
-        # пока connect() ещё висел внутри asyncpg.connect(). Без флага
-        # запоздалый connect записал бы _conn ПОСЛЕ teardown — соединение
-        # осталось бы у уничтоженной сессии без владельца.
+        # Флаг жизненного цикла: teardown (disconnect/terminate)
+        # завершился, пока connect() ещё висел в ядре. Без флага
+        # запоздалый connect оживил бы погашенную сессию.
         self._closed = False
+        # Сетевой таймаут ядра: connect/query. Ядро само отменяет
+        # запрос по дедлайну (CancelRequest) — фасадный wait_for не
+        # нужен (перевод to_thread не отменяет поток, а запрос в ядре
+        # гасится детерминированно).
+        self._bridge = _make_bridge(
+            self.host,
+            self.port,
+            self.login,
+            self.database,
+            connect_timeout_s=float(self.timeout),
+            query_timeout_s=float(self.timeout),
+        )
 
     async def connect(self) -> None:
         """
-        Establish PostgreSQL connection with automatic password iteration.
+        Establish PostgreSQL connection via the Rust bridge.
 
-        Tries passwords from config in order. Caches successful password.
+        Tries passwords from config in order (28P01 -> next attempt,
+        other SQLSTATEs fail immediately). Caches successful password.
 
         Raises:
             DBConnectionError: If connection fails with all passwords
@@ -101,7 +135,7 @@ class DBSession:
                 raise DBConnectionError(
                     f"DB session to {self.host} is closed"
                 )
-            if self._conn and not self._conn.is_closed():
+            if self._bridge.is_connected():
                 logger.debug(
                     f"Already connected to {self.host}:{self.port}/{self.database}"
                 )
@@ -111,216 +145,149 @@ class DBSession:
                 f"Connecting to PostgreSQL {self.host}:{self.port}/{self.database} as {self.login}"
             )
 
-            # Try passwords in order
-            last_error = None
-            attempt = 0
-
-            for password in self._password_manager.get_passwords_for_ip(self.host, "db"):
-                attempt += 1
-                try:
-                    logger.debug(f"DB attempt {attempt} for {self.host}")
-
-                    self._conn = await asyncio.wait_for(
-                        asyncpg.connect(
-                            host=self.host,
-                            port=self.port,
-                            user=self.login,
-                            password=password,
-                        database=self.database,
-                        timeout=int(self.timeout),
-                        ),
-                        timeout=self.timeout,
+            passwords = list(
+                self._password_manager.get_passwords_for_ip(self.host, "db")
+            )
+            try:
+                password = await asyncio.to_thread(
+                    self._bridge.connect, passwords
+                )
+            except RuntimeError as exc:
+                if self._closed:
+                    # teardown прошёл, пока connect висел в ядре: соединение
+                    # уже погашено disconnect-ом, не считаем аварией.
+                    logger.warning(
+                        f"DB connect to {self.host} discarded: session closed during connect"
                     )
-
-                    # Success!
-                    # Соединение могло вернуться уже после teardown:
-                    # disconnect() не стал ждать нас и сессия погашена.
-                    # Гасим свежее соединение немедленно — оно не должно
-                    # пережить владельца.
-                    if self._closed:
-                        conn, self._conn = self._conn, None
-                        assert conn is not None
-                        with contextlib.suppress(Exception):
-                            conn.terminate()
-                        logger.warning(
-                            f"DB connection to {self.host} discarded: "
-                            "session closed during connect"
-                        )
-                        raise DBConnectionError(
-                            f"DB session to {self.host} was closed during connect"
-                        )
-                    self._successful_password = password
-                    self._password_manager.cache_success(self.host, password, "db")
-
-                    logger.info(f"DB connected to {self.host} (attempt {attempt})")
+                else:
+                    logger.error(f"DB connect failed [host=%s]: {exc}", self.host)
                     audit_log(
                         action_type="connection",
                         action_name="db_connect",
                         target=f"{self.host}:{self.port}/{self.database}",
-                        result="success",
-                        attempts=attempt,
+                        result="failure",
+                        error_message=str(exc),
+                        attempts=self._attempts(exc),
                     )
-                    return
+                raise DBConnectionError(
+                    f"DB connection failed to {self.host}:{self.port}/{self.database}"
+                    f" - {exc}"
+                ) from exc
 
-                except asyncpg.InvalidPasswordError as e:
-                    # Wrong password, try next
-                    logger.debug(f"DB auth failed for {self.host}: {e}")
-                    last_error = e
-                    continue
+            if self._closed:
+                # Ядро могло подключиться уже после teardown: гасим
+                # свежее соединение немедленно (паритет _3).
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(self._bridge.disconnect)
+                logger.warning(
+                    f"DB connection to {self.host} discarded: "
+                    "session closed during connect"
+                )
+                raise DBConnectionError(
+                    f"DB session to {self.host} was closed during connect"
+                )
 
-                except TimeoutError as e:
-                    # Network timeout
-                    logger.warning(f"DB timeout connecting to {self.host}")
-                    last_error = e
-                    break  # Don't try other passwords if we can't reach host
+            self._successful_password = password
+            self._password_manager.cache_success(self.host, password, "db")
 
-                except asyncpg.PostgresError as e:
-                    # Other DB errors (wrong database, network, etc)
-                    logger.exception("DB error connecting [host=%s]", self.host)
-                    last_error = e
-                    break
-
-                except Exception as e:
-                    # Unexpected errors
-                    logger.exception("Unexpected DB error [host=%s]", self.host)
-                    last_error = e
-                    break
-
-            # All passwords failed
-            error_msg = f"DB connection failed to {self.host}:{self.port}/{self.database}"
-            if last_error:
-                error_msg += f" - {last_error}"
-
-            logger.error(error_msg)
+            logger.info(f"DB connected to {self.host}")
             audit_log(
                 action_type="connection",
                 action_name="db_connect",
                 target=f"{self.host}:{self.port}/{self.database}",
-                result="failure",
-                error_message=str(last_error),
-                attempts=attempt,
+                result="success",
             )
 
-            raise DBConnectionError(error_msg)
+    @staticmethod
+    def _attempts(exc: RuntimeError) -> int | None:
+        match = _ATTEMPTS_RE.search(str(exc))
+        return int(match.group(1)) if match else None
 
     async def disconnect(self) -> None:
-        """Close database connection gracefully.
+        """Close database connection (kernel drop, идемпотентно).
 
-        close() ограничен по времени: на молча пропавшей сети (нет RST)
-        graceful-закрытие может ждать ответа сервера неограниченно долго.
-        По таймауту сокет рвётся terminate-ом — disconnect не зависает,
-        а соединение гарантированно не остаётся открытым. Сессия помечается
-        закрытой: запоздалый connect() после teardown не оживит её.
+        Закрытие в ядре — drop клиента: быстрое, без graceful-фазы и
+        зависаний на мёртвой сети (паритет terminate из _3). Сессия
+        помечается закрытой: reconnect после teardown запрещён.
         """
         self._closed = True
-        if self._conn and not self._conn.is_closed():
+        if self._bridge.is_connected():
             logger.debug(f"Disconnecting from DB {self.host}")
-            try:
-                await asyncio.wait_for(self._conn.close(), timeout=self.timeout)
-            except Exception:
-                # close не дождался graceful-ответа. terminate рвёт сокет
-                # немедленно; исключение уходит вызывающему — _close_db
-                # сохранит ссылку, и повторный disconnect увидит закрытое
-                # соединение и сбросит её.
-                with contextlib.suppress(Exception):
-                    self._conn.terminate()
-                raise
-            self._conn = None
+            await asyncio.to_thread(self._bridge.disconnect)
             logger.info(f"DB disconnected from {self.host}")
 
     def terminate(self) -> None:
         """Контролируемое принудительное закрытие без await.
 
-        Для shutdown из синхронного closeEvent: await conn.close() может
-        висеть на мёртвом канале, terminate рвёт сокет немедленно.
-        Ссылка сбрасывается до закрытия — повторный вызов безопасен.
-        Сессия помечается закрытой: соединение, которое в этот момент
-        устанавливает ещё не завершённый connect(), будет сброшено.
+        Для shutdown из синхронного closeEvent: рвёт соединение
+        немедленно. Сессия помечается закрытой: соединение, которое в
+        этот момент устанавливает ещё не завершённый connect(), будет
+        сброшено (connect увидит _closed после возврата).
         """
         self._closed = True
-        conn, self._conn = self._conn, None
-        if conn is not None:
+        if self._bridge.is_connected():
             logger.debug(f"Terminating DB connection {self.host}")
             with contextlib.suppress(Exception):
-                conn.terminate()
+                self._bridge.terminate()
 
-    # ── Internal query helper ───────────────────────────────────────────
+    # ── Query methods ─────────────────────────────────────────────────
 
-    async def _execute(
-        self,
-        fetch_method: str,
-        query: str,
-        args: tuple[Any, ...],
-        timeout: float | None = None,
-        use_lock: bool = False,
-    ) -> Any:
-        """Shared query logic — connection check, timeout, error handling.
+    async def execute(self, query: str, *args: object) -> list[list]:
+        """Execute SQL query and return all rows.
+
+        Rows — списки значений по индексу (потребители читают
+        row[0]/row[1]; имена колонок не нужны). Таймаут запроса живёт
+        в ядре: cancel гасит запрос на сервере, соединение выживает.
 
         Args:
-            fetch_method: Name of asyncpg method ('fetch', 'fetchrow', 'fetchval').
-            query: SQL query string.
-            args: Query parameters.
-            timeout: Query timeout in seconds.
-            use_lock: Acquire the per-connection lock (for multi-row fetch).
-
-        Returns:
-            Raw result from asyncpg (list, row, or value).
+            query: SQL query string (без параметров — паритет callers).
+            *args: Не поддерживаются ядром — явная ошибка, не
+                молчаливое игнорирование.
 
         Raises:
             DBConnectionError: If not connected.
-            asyncpg.PostgresError, TimeoutError: Propagated from asyncpg.
+            TimeoutError: On query timeout.
         """
-        if not self._conn or self._conn.is_closed():
+        if args:
+            raise TypeError(
+                "DBSession.execute не принимает параметры запроса: "
+                "паритет ядра (без placeholder-ов)"
+            )
+        if not self._bridge.is_connected():
             msg = f"Not connected to {self.host}"
             raise DBConnectionError(msg)
 
-        timeout = timeout or self.timeout
-
-        async def _run() -> Any:
-            method = getattr(self._conn, fetch_method)
+        async with self._lock:
             logger.debug(f"Executing query on {self.host}: {query[:100]}...")
-            result = await asyncio.wait_for(method(query, *args), timeout=timeout)
-            return result
-
-        try:
-            if use_lock:
-                async with self._lock:
-                    result = await _run()
-            else:
-                result = await _run()
-
-            if fetch_method == "fetch":
-                logger.debug(f"Query completed on {self.host}: {len(result)} rows")
-            return result
-
-        except TimeoutError:
-            logger.error(f"Query timeout on {self.host}: {query[:100]}")
-            raise
-
-        except asyncpg.PostgresError:
-            logger.exception("Query error [host=%s]", self.host)
-            raise
-
-        except Exception:
-            logger.exception("Unexpected query error [host=%s]", self.host)
-            raise
-
-    # ── Public query methods ────────────────────────────────────────────
-
-    async def execute(self, query: str, *args: Any, timeout: float | None = None) -> list[Any]:
-        """Execute SQL query and return all rows.
-
-        See _execute docstring for full parameter documentation.
-        """
-        result = await self._execute("fetch", query, args, timeout, use_lock=True)
-        return result
+            try:
+                rows = await asyncio.to_thread(self._bridge.execute, query)
+            except RuntimeError as exc:
+                text = str(exc)
+                if text.startswith("query_timeout:"):
+                    logger.error(f"Query timeout on {self.host}: {query[:100]}")
+                    raise TimeoutError(
+                        f"Query timeout on {self.host}"
+                    ) from exc
+                if text.startswith("closed:") or text.startswith("server:"):
+                    logger.exception("Query error [host=%s]", self.host)
+                    raise
+                logger.exception("Unexpected query error [host=%s]", self.host)
+                raise
+            logger.debug(f"Query completed on {self.host}: {len(rows)} rows")
+            return rows
 
     @property
     def is_connected(self) -> bool:
-        """Check if session is connected."""
-        return self._conn is not None and not self._conn.is_closed()
+        """Check if session is connected (honest kernel socket state)."""
+        return not self._closed and self._bridge.is_connected()
+
+    @property
+    def successful_password(self) -> str | None:
+        """Password that worked for the current connection."""
+        return self._successful_password
 
     def __repr__(self) -> str:
+        # Пароли в repr не попадают принципиально (сторож теста).
         status = "connected" if self.is_connected else "disconnected"
         return (
             f"<DBSession {self.login}@{self.host}:{self.port}/{self.database} "

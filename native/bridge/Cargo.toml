@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 cc-core = { path = "../core" }
 cc-crypto = { path = "../crypto" }
+cc-db = { path = "../db" }
 cc-ssh = { path = "../ssh" }
 async-trait = "0.1"
 pyo3 = { version = "0.24", features = ["extension-module"] }

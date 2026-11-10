@@ -1,73 +1,44 @@
-"""Волна 4: отказоустойчивость подсистемы PostgreSQL.
+"""Отказоустойчивость подсистемы PostgreSQL (срез 4: ядро tokio-postgres).
 
-Проверяется поведение, а не наличие вызовов: висящее закрытие, двойной
-connect, отмена во время запроса, повторное использование соединения
-после таймаута запроса, утилизация осиротевшей сессии при
-переподключении вкладки.
+Контракты фасада DBSession: двойной connect, запрет reconnect после
+teardown, гонка connect/teardown, живучесть после таймаута запроса,
+отмена во время запроса, abort_sync на уровне вкладки. Ядро (перебор
+паролей 28P01, cancel-запрос, честный is_closed) покрыто Rust-тестами
+cc-db; здесь мост подменён FakeDbBridge (tests/_db_fakes.py).
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
+from tests._db_fakes import FakeDbBridge
 
 from cashcontrol.core.db import DBConnectionError, DBSession
 
 
-def _db(timeout: float = 0.2) -> DBSession:
-    """DBSession без ConfigManager: настройки подменены заглушкой."""
+def _db(timeout: float = 0.2) -> tuple[DBSession, FakeDbBridge]:
+    """DBSession с фейковым мостом: без ConfigManager и сети."""
+
     db = DBSession.__new__(DBSession)
     db.host = "10.0.0.5"
     db.port = 5432
     db.login = "postgres"
     db.database = "catalog"
     db.timeout = timeout
-    db._conn = None
     db._closed = False
     db._successful_password = None
     db._lock = asyncio.Lock()
     db._connect_lock = asyncio.Lock()
+    db._bridge = FakeDbBridge()
     db._config = SimpleNamespace(settings=SimpleNamespace(connection=SimpleNamespace()))
     db._password_manager = SimpleNamespace(
         get_passwords_for_ip=lambda ip, ptype: iter(["pw1"]),
         cache_success=lambda *a, **kw: None,
     )
-    return db
-
-
-class _FakeConn:
-    """Подмена asyncpg.Connection: управляемое поведение close/fetch."""
-
-    def __init__(self, *, close_delay: float = 0.0, hang_close: bool = False,
-                 fetch_delay: float = 0.0):
-        self.close_delay = close_delay
-        self.hang_close = hang_close
-        self.fetch_delay = fetch_delay
-        self.closed = False
-        self.terminated = False
-        self.queries = 0
-
-    def is_closed(self):
-        return self.closed
-
-    async def close(self, **_kw):
-        if self.hang_close:
-            await asyncio.sleep(3600)
-        if self.close_delay:
-            await asyncio.sleep(self.close_delay)
-        self.closed = True
-
-    def terminate(self):
-        self.terminated = True
-        self.closed = True
-
-    async def fetch(self, query, *args):
-        self.queries += 1
-        if self.fetch_delay:
-            await asyncio.sleep(self.fetch_delay)
-        return [("v",)]
+    return db, db._bridge
 
 
 # ── Подключение ───────────────────────────────────────────────────────
@@ -75,156 +46,114 @@ class _FakeConn:
 async def test_concurrent_connect_creates_one_connection(monkeypatch):
     """Параллельные connect() не создают второе соединение.
 
-    Раньше self._conn перезаписывался, и первое соединение оставалось
-    открытым без владельца: Postgres без idle-таймаута держал бы его до
-    выхода из процесса.
+    Два одновременных connect() без замка создали бы два моста и два
+    соединения: Postgres без idle-таймаута держал бы второе до выхода
+    из процесса.
     """
-    import cashcontrol.core.db as db_mod
+    db, bridge = _db()
+    bridge.slow_connect = 0.05
 
-    created = []
-
-    async def _fake_connect(**_kw):
-        await asyncio.sleep(0.05)
-        conn = _FakeConn()
-        created.append(conn)
-        return conn
-
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _fake_connect)
-
-    db = _db()
     await asyncio.gather(db.connect(), db.connect(), db.connect())
 
-    assert len(created) == 1, (
-        f"создано соединений: {len(created)} — параллельный connect не "
-        "сериализован, лишнее соединение утекло"
+    assert len(bridge.connect_calls) == 1, (
+        f"мост вызван {len(bridge.connect_calls)} раз — параллельный "
+        "connect не сериализован _connect_lock"
     )
-    assert db._conn is created[0]
+    assert db.is_connected is True
 
 
 async def test_connect_failure_raises_and_leaves_no_connection(monkeypatch):
     """Недоступный сервер: DBConnectionError, соединения нет, повтор возможен."""
-    import cashcontrol.core.db as db_mod
+    db, bridge = _db()
+    bridge.connect_error = "auth_failed: Аутентификация не прошла после 2 попыток"
 
-    attempts = []
-
-    async def _fake_connect(**_kw):
-        attempts.append(True)
-        raise ConnectionRefusedError("refused")
-
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _fake_connect)
-
-    db = _db()
     with pytest.raises(DBConnectionError):
         await db.connect()
-    assert db._conn is None
     assert db.is_connected is False
+    assert bridge.connected is False
 
     # сервер вернулся: тот же объект сессии подключается заново
-    async def _ok_connect(**_kw):
-        conn = _FakeConn()
-        return conn
-
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _ok_connect)
+    bridge.connect_error = None
     await db.connect()
     assert db.is_connected is True
 
 
 async def test_connect_timeout_bounded(monkeypatch):
-    """Сервер принимает TCP, но не отвечает на handshake: connect не висит."""
-    import cashcontrol.core.db as db_mod
+    """Сервер принимает TCP, но не отвечает на handshake: connect не висит.
 
-    async def _hang_connect(**_kw):
-        await asyncio.sleep(3600)
+    Дедлайн живёт в ядре (connect_timeout_s); фасад возвращает
+    DBConnectionError сразу после ответа моста.
+    """
+    db, bridge = _db(timeout=0.1)
+    assert db.timeout == 0.1
+    bridge.connect_error = "connect_timeout: Таймаут подключения к БД 10.0.0.5:5432/catalog"
 
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _hang_connect)
-
-    db = _db(timeout=0.1)
     loop = asyncio.get_running_loop()
+    start = loop.time()
     with pytest.raises(DBConnectionError):
         await asyncio.wait_for(db.connect(), timeout=2.0)
-    assert loop.time() >= 0
+    assert loop.time() - start < 2.0
 
 
 # ── Закрытие ──────────────────────────────────────────────────────────
 
-async def test_disconnect_hung_close_terminates_and_raises():
-    """Молча пропавшая сеть: close висит — disconnect рвёт сокет terminate-ом.
-
-    Без потолка времени disconnect ждал бы graceful-ответ вечно, а
-   finally в визарде и teardown вкладки останавливался на нём.
-    """
-    conn = _FakeConn(hang_close=True)
-    db = _db()
-    db._conn = conn
-
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(db.disconnect(), timeout=2.0)
-
-    assert conn.terminated is True, (
-        "висящее закрытие не привело к terminate: сокет остался бы "
-        "открытым на кассе"
-    )
-
-
-async def test_disconnect_success_clears_reference():
-    conn = _FakeConn(close_delay=0.01)
-    db = _db()
-    db._conn = conn
+async def test_disconnect_marks_closed_and_disconnects_bridge():
+    """disconnect закрывает мост и запрещает reconnect (контракт _3)."""
+    db, bridge = _db()
+    await db.connect()
     await db.disconnect()
-    assert conn.closed is True
-    assert db._conn is None
-
-
-async def test_disconnect_retry_after_failed_close_succeeds():
-    """Висевшее закрытие не ломает повторный disconnect: ссылка сохранена
-    вызывающим (_close_db), второй вызов видит закрытое соединение."""
-    conn = _FakeConn(hang_close=True)
-    db = _db()
-    db._conn = conn
-
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(db.disconnect(), timeout=2.0)
-
-    assert conn.terminated is True
-    # _close_db оставила ссылку; terminate уже закрыл соединение
-    await db.disconnect()
+    assert bridge.disconnected_count == 1
     assert db.is_connected is False
-    assert conn.terminated is True
 
 
-async def test_disconnect_closed_connection_is_noop():
-    db = _db()
-    db._conn = _FakeConn()
-    db._conn.closed = True
+async def test_disconnect_idempotent():
+    db, bridge = _db()
+    await db.connect()
+    await db.disconnect()
     await db.disconnect()  # не падает
-    assert db._conn is not None  # ссылка не тронута, соединение уже закрыто
+    assert bridge.disconnected_count == 1
+
+
+async def test_terminate_is_sync_and_marks_closed():
+    """terminate из closeEvent: без await, сессия закрыта."""
+    db, bridge = _db()
+    await db.connect()
+    db.terminate()  # синхронный вызов, без цикла событий
+    assert bridge.terminated is True
+    assert db.is_connected is False
 
 
 # ── Запросы: таймаут и отмена ─────────────────────────────────────────
 
 async def test_query_timeout_raises_and_connection_stays_usable():
-    """Таймаут запроса: исключение наружу (без ложного успеха), соединение
-    не испорчено — asyncpg отменяет запрос отдельным CancelRequest и
-    соединение остаётся рабочим (protocol.pyx:650)."""
-    conn = _FakeConn(fetch_delay=5.0)
-    db = _db()
-    db._conn = conn
+    """Таймаут запроса: TimeoutError наружу (без ложного успеха),
+    соединение не испорчено — ядро гасит запрос CancelRequest-ом
+    (покрыто живым Rust-тестом query_timeout_cancels...)."""
+    db, bridge = _db()
+    await db.connect()
+    bridge.execute_errors.append("query_timeout: Таймаут запроса к БД")
 
-    with pytest.raises(asyncio.TimeoutError):
-        await db.execute("SELECT pg_sleep(100)", timeout=0.1)
+    with pytest.raises(TimeoutError):
+        await db.execute("SELECT pg_sleep(100)")
 
-    assert conn.is_closed() is False
-    conn.fetch_delay = 0.0
+    assert db.is_connected is True
     rows = await db.execute("SELECT 1")
-    assert rows == [("v",)]
+    assert rows == [[1]]
 
 
 async def test_query_cancelled_error_propagates_and_connection_usable():
     """Отмена задачи во время запроса: CancelledError пробрасывается,
     соединение остаётся рабочим для следующей операции."""
-    conn = _FakeConn(fetch_delay=5.0)
-    db = _db()
-    db._conn = conn
+    db, bridge = _db()
+    await db.connect()
+
+    release = threading.Event()
+
+    def _blocking_execute(sql: str) -> list[list]:
+        release.wait(timeout=5)
+        return [[1]]
+
+    bridge.execute = _blocking_execute
 
     task = asyncio.create_task(db.execute("SELECT pg_sleep(100)"))
     await asyncio.sleep(0.05)
@@ -232,71 +161,74 @@ async def test_query_cancelled_error_propagates_and_connection_usable():
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    conn.fetch_delay = 0.0
+    release.set()  # прибрать фоновый поток фейка
+
+    db._bridge = FakeDbBridge()
+    db._bridge.connected = True
     rows = await db.execute("SELECT 1")
-    assert rows == [("v",)]
+    assert rows == [[1]]
+
+
+async def test_execute_with_args_raises_typeerror():
+    """args≠0 — явная ошибка, не молчаливое игнорирование."""
+    db, bridge = _db()
+    await db.connect()
+    with pytest.raises(TypeError):
+        await db.execute("SELECT $1", 42)
+    assert bridge.execute_calls == []
 
 
 async def test_execute_not_connected_raises_without_query():
-    db = _db()
+    db, bridge = _db()
     with pytest.raises(DBConnectionError):
         await db.execute("SELECT 1")
+    assert bridge.execute_calls == []
 
 
-# ── Гонка connect/disconnect (доппроверка волны 4) ────────────────────
+# ── Гонка connect/disconnect ─────────────────────────────────────────
 
 async def test_late_connect_after_teardown_does_not_revive_session(monkeypatch):
-    """connect() висит внутри asyncpg.connect(), disconnect() завершается,
-    ПОТОМ connect получает соединение: оно не должно пережить teardown."""
-    import cashcontrol.core.db as db_mod
+    """connect() висит в ядре, disconnect() завершается, ПОТОМ connect
+    получает соединение: оно не должно пережить teardown."""
+    db, bridge = _db()
 
-    release = asyncio.Event()
-    fresh: list[_FakeConn] = []
+    release = threading.Event()
 
-    async def _controlled_connect(**_kw):
-        await release.wait()
-        conn = _FakeConn()
-        fresh.append(conn)
-        return conn
+    def _controlled_connect(passwords):
+        release.wait(timeout=5)
+        bridge.connected = True
+        return passwords[0] if passwords else ""
 
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _controlled_connect)
+    bridge.connect = _controlled_connect
 
-    db = _db()
     connect_task = asyncio.create_task(db.connect())
-    await asyncio.sleep(0.05)  # connect приостановлен внутри asyncpg.connect
+    await asyncio.sleep(0.05)  # connect приостановлен в мосту
 
-    await db.disconnect()  # teardown при пустом _conn: просто завершается
+    await db.disconnect()  # teardown при пустом мосте: просто завершается
 
     release.set()  # соединение возвращается ПОСЛЕ teardown
     with pytest.raises(DBConnectionError):
         await connect_task
 
-    assert db._conn is None, "запоздалый connect оживил погашенную сессию"
-    assert fresh and fresh[0].terminated, (
+    assert db.is_connected is False, "запоздалый connect оживил погашенную сессию"
+    assert bridge.disconnected_count >= 1, (
         "свежее соединение не закрыто: оно осталось бы открытым без владельца"
     )
-    assert db.is_connected is False
 
 
 async def test_connect_after_teardown_rejects_without_dial(monkeypatch):
     """disconnect() помечает сессию закрытой: новый connect не создаёт
     соединение — реконнект идёт через новый DBSession (setup_db)."""
-    import cashcontrol.core.db as db_mod
-
-    dialed = []
-
-    async def _fake_connect(**_kw):
-        dialed.append(True)
-        return _FakeConn()
-
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _fake_connect)
-
-    db = _db()
+    db, bridge = _db()
     await db.disconnect()
     with pytest.raises(DBConnectionError):
         await db.connect()
-    assert not dialed, "connect после teardown полез в сеть с мёртвой сессией"
+    assert not bridge.connect_calls, (
+        "connect после teardown полез в сеть с мёртвой сессией"
+    )
 
+
+# ── DB-03: abort_sync на уровне вкладки ───────────────────────────────
 
 def _session_with_db(db: DBSession):
     from cashcontrol.core.session import CashSession
@@ -314,54 +246,46 @@ def _session_with_db(db: DBSession):
     return s
 
 
-async def test_abort_sync_cancels_db_task_inside_asyncpg_connect(monkeypatch):
-    """DB-03, ветка «задача внутри asyncpg.connect»: abort_sync отменяет
-    db_connect_task до её пробуждения — _conn не появляется."""
-    import cashcontrol.core.db as db_mod
+async def test_abort_sync_cancels_db_task_inside_bridge_connect(monkeypatch):
+    """DB-03, ветка «задача внутри моста»: abort_sync отменяет
+    db_connect_task до её пробуждения — соединение не появляется."""
+    db, bridge = _db()
 
-    async def _hang_connect(**_kw):
-        await asyncio.sleep(3600)
+    release = threading.Event()
 
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _hang_connect)
+    def _hang_connect(passwords):
+        release.wait(timeout=5)
+        bridge.connected = True
+        return passwords[0] if passwords else ""
 
-    db = _db()
+    bridge.connect = _hang_connect
+
     session = _session_with_db(db)
     task = asyncio.create_task(db.connect())
     session.db_connect_task = task
-    await asyncio.sleep(0.05)  # задача висит внутри asyncpg.connect
+    await asyncio.sleep(0.05)  # задача висит в мосту
 
     session.abort_sync()
 
     await asyncio.sleep(0.05)
     assert task.cancelled()
-    assert db._conn is None
+    release.set()  # прибрать фоновый поток фейка
     assert db.is_connected is False
 
 
 async def test_abort_sync_closes_conn_that_completed_mid_race(monkeypatch):
     """DB-03, окно «отмена запрошена, но соединение успело вернуться»:
-    _cancel_db_task и terminate выполняются синхронно в одном такте цикла —
-    задача не может вклиниться между ними; terminate гасит то, что успело."""
-    import cashcontrol.core.db as db_mod
-
-    conn = _FakeConn()
-    created = []
-
-    async def _instant_connect(**_kw):
-        created.append(conn)
-        return conn
-
-    monkeypatch.setattr(db_mod.asyncpg, "connect", _instant_connect)
-
-    db = _db()
+    _cancel_db_task и terminate выполняются синхронно в одном такте
+    цикла — terminate гасит то, что успело."""
+    db, bridge = _db()
     session = _session_with_db(db)
     session.db_connect_task = asyncio.create_task(db.connect())
-    await asyncio.sleep(0.05)  # задача завершилась, _conn установлен
+    await asyncio.sleep(0.05)  # задача завершилась, мост подключён
 
     session.abort_sync()
 
-    assert conn.terminated, "установленное соединение не разорвано abort_sync"
-    assert db._conn is None
+    assert bridge.terminated, "установленное соединение не разорвано abort_sync"
+    assert db.is_connected is False
 
 
 # ── DB-06: фолбэк "sco_v3" заменён явным пропуском ────────────────────
@@ -414,10 +338,6 @@ def test_reconnect_disposes_stale_session(qapp):
         def abort_sync(self):
             disposed.append(True)
 
-    class _Label:
-        def setText(self, *_a):
-            ...
-
     w = CashSessionWidget.__new__(CashSessionWidget)
     QWidget.__init__(w)
     w._connect_task = None
@@ -445,10 +365,6 @@ def test_reconnect_without_old_session_is_safe(qapp):
     from PySide6.QtWidgets import QWidget
 
     from cashcontrol.gui.cash_session_widget import CashSessionWidget
-
-    class _Label:
-        def setText(self, *_a):
-            ...
 
     w = CashSessionWidget.__new__(CashSessionWidget)
     QWidget.__init__(w)

@@ -32,21 +32,17 @@ def _reset_task_runner():
 # ── DB: terminate закрывает установленное соединение синхронно ──────
 
 def test_db_terminate_closes_established_connection():
-    """Установленный asyncpg-conn не оставался без владельца."""
+    """Установленное соединение моста не остаётся без владельца."""
+    from tests._db_fakes import FakeDbBridge
+
     db = DBSession("10.0.0.5", port=5432, database="catalog")
-    closed = []
+    bridge = FakeDbBridge()
+    bridge.connected = True
+    db._bridge = bridge
 
-    class _FakeConn:
-        def is_closed(self):
-            return False
-
-        def terminate(self):
-            closed.append(True)
-
-    db._conn = _FakeConn()
     db.terminate()
-    assert closed == [True]
-    assert db._conn is None
+    assert bridge.terminated is True
+    assert db.is_connected is False
 
 
 def test_db_terminate_is_idempotent():
