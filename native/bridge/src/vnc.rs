@@ -4,24 +4,13 @@
 //! никаких колбэков через GIL. Runtime tokio — глобальный ленивый
 //! multi-thread; block_on допустим из любого потока Python.
 
-use std::sync::OnceLock;
-
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
 use cc_core::vnc::{Cmd, Depth, SessionHandle, VncEvent};
 
-fn runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("tokio runtime")
-    })
-}
+use crate::runtime;
 
 fn parse_depth(value: &str) -> PyResult<Depth> {
     match value {

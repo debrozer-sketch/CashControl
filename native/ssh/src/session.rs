@@ -436,6 +436,18 @@ impl SshSession {
         &self.host
     }
 
+    /// Список паролей для перебора — мост получает его от
+    /// PasswordManager в момент connect (ядру заранее не нужен).
+    pub fn set_passwords(&mut self, passwords: Vec<String>) {
+        self.passwords = passwords.into_iter().map(Zeroizing::new).collect();
+    }
+
+    /// Забыть ключ этого хоста — действие пользователя из диалога
+    /// «ключ изменился».
+    pub fn known_hosts_forget(&self) -> std::io::Result<usize> {
+        self.known_hosts.forget(&self.host, self.port)
+    }
+
     pub fn next_command_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }

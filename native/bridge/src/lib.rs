@@ -1,7 +1,24 @@
+use std::sync::OnceLock;
+
 use pyo3::prelude::*;
 
 mod crypto;
+mod ssh;
 mod vnc;
+
+/// Глобальный ленивый multi-thread runtime: block_on допустим из
+/// любого потока Python (кроме точек с вложенным GIL-диалогом — см.
+/// bridge/src/ssh.rs).
+pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
+}
 
 #[pyfunction]
 fn core_version() -> &'static str {
@@ -12,7 +29,9 @@ fn core_version() -> &'static str {
 fn cashcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core_version, m)?)?;
     m.add_class::<vnc::VncSession>()?;
+    m.add_class::<ssh::SshSession>()?;
     m.add_function(wrap_pyfunction!(crypto::dpapi_protect, m)?)?;
     m.add_function(wrap_pyfunction!(crypto::dpapi_unprotect, m)?)?;
     Ok(())
 }
+
