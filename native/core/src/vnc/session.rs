@@ -76,6 +76,12 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
             return;
         }
 
+        // Смена глубины применяется только на границе кадра: пока у сервера
+        // есть outstanding-запрос, ответ идёт в СТАРОМ формате — наивный
+        // SetPixelFormat посреди потока даёт мусорный кадр (как в vnc_worker
+        // CashControl_3, где этот порядок был вылизан).
+        let mut pending_depth: Option<Depth> = None;
+
         loop {
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
@@ -93,20 +99,23 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
                         }
                     }
                     Some(Cmd::SetDepth(new_depth)) => {
-                        if let Err(err) = client.set_depth(new_depth).await {
-                            let _ = event_tx.send(Err(err)).await;
-                            break;
-                        }
+                        pending_depth = Some(new_depth);
                     }
                 },
                 event = client.read_event() => match event {
                     Ok(Some(VncEvent::Frame { patches })) => {
-                        // После отрисованного кадра запросим инкремент.
+                        // После отрисованного кадра — инкремент, а при
+                        // отложенной смене глубины: формат + полный запрос.
                         let frame = VncEvent::Frame { patches };
                         if event_tx.send(Ok(frame)).await.is_err() {
                             break;
                         }
-                        if let Err(err) = client.request_update(true).await {
+                        let sent = if let Some(new_depth) = pending_depth.take() {
+                            client.set_depth(new_depth).await
+                        } else {
+                            client.request_update(true).await
+                        };
+                        if let Err(err) = sent {
                             let _ = event_tx.send(Err(err)).await;
                             break;
                         }

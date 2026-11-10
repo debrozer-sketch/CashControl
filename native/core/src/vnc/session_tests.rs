@@ -97,3 +97,75 @@ fn spawn_connects_and_delivers_frame_then_close() {
         assert!(matches!(closed, VncEvent::Closed));
     });
 }
+
+/// SetDepth, пришедший при outstanding-запросе, уходит сервером только
+/// после кадра: следующий клиентский пакет — SetPixelFormat (0), а не
+/// инкремент (3). Иначе ответ на outstanding идёт в новом формате
+/// и декодируется в мусор.
+#[test]
+fn set_depth_is_deferred_to_frame_boundary() {
+    let rt = handshake_test_init();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut buf = [0u8; 12];
+            sock.read_exact(&mut buf).await.unwrap();
+            sock.write_all(&[1, 1]).await.unwrap();
+            let mut choice = [0u8; 1];
+            sock.read_exact(&mut choice).await.unwrap();
+            sock.write_all(&[0, 0, 0, 0]).await.unwrap();
+            let mut init = [0u8; 1];
+            sock.read_exact(&mut init).await.unwrap();
+            sock.write_all(&[0, 4, 0, 2]).await.unwrap();
+            let fmt = Depth::Bpp32.wire();
+            sock.write_all(&fmt).await.unwrap();
+            sock.write_all(&4u32.to_be_bytes()).await.unwrap();
+            sock.write_all(b"mock").await.unwrap();
+
+            let mut msg = vec![0u8; 16]; // SetEncodings
+            sock.read_exact(&mut msg).await.unwrap();
+            let mut req = [0u8; 10]; // полный запрос
+            sock.read_exact(&mut req).await.unwrap();
+            let update = update_frame_4x2_bgrx32();
+            sock.write_all(&update).await.unwrap();
+
+            // Первый пакет ПОСЛЕ кадра обязан быть SetPixelFormat.
+            let mut first = [0u8; 1];
+            sock.read_exact(&mut first).await.unwrap();
+            assert_eq!(first[0], 0, "SetPixelFormat должен уйти первым");
+            let mut rest = vec![0u8; 19];
+            sock.read_exact(&mut rest).await.unwrap();
+        });
+
+        let mut handle = spawn("127.0.0.1", port, Depth::Bpp32).await.unwrap();
+        // Съесть Connected...
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap();
+        // ...заказать глубину ДО прихода кадра...
+        handle.command(Cmd::SetDepth(Depth::Bpp8)).await.unwrap();
+        // ...и дождаться Frame.
+        let frame = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(frame, VncEvent::Frame { .. }));
+        handle
+            .command(Cmd::Close)
+            .await
+            .unwrap();
+    });
+}
+
+fn update_frame_4x2_bgrx32() -> Vec<u8> {
+    let mut update = vec![0u8, 0u8];
+    update.extend_from_slice(&1u16.to_be_bytes());
+    update.extend_from_slice(&[0, 0, 0, 0, 0, 4, 0, 2]);
+    update.extend_from_slice(&0i32.to_be_bytes());
+    update.extend_from_slice(&[0xAAu8; 32]);
+    update
+}

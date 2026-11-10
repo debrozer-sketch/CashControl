@@ -343,7 +343,7 @@ class EmbeddedVNCWidget(QWidget):
         if kind == "connected":
             width, height = int(payload[0]), int(payload[1])
             self._fb_w, self._fb_h = width, height
-            self._fb = QImage(width, height, QImage.Format.Format_RGB32)
+            self._fb = QImage(width, height, QImage.Format.Format_RGBA8888)
             if self._fb.isNull():
                 self._state = _ConnState.ERROR
                 self.state_changed.emit("error", "⚠  Не удалось выделить буфер VNC")
@@ -382,7 +382,7 @@ class EmbeddedVNCWidget(QWidget):
         if kind == "resize":
             width, height = int(payload[0]), int(payload[1])
             self._fb_w, self._fb_h = width, height
-            self._fb = QImage(width, height, QImage.Format.Format_RGB32)
+            self._fb = QImage(width, height, QImage.Format.Format_RGBA8888)
             if self._fb.isNull():
                 self._state = _ConnState.ERROR
                 self.state_changed.emit("error", "⚠  Не удалось изменить размер буфера VNC")
@@ -449,7 +449,7 @@ class EmbeddedVNCWidget(QWidget):
                         width,
                         height,
                         width * 4,
-                        QImage.Format.Format_RGB32,
+                        QImage.Format.Format_RGBA8888,
                     )
                     if not source.isNull():
                         painter.drawImage(x, y, source)
@@ -1258,3 +1258,4 @@ class VncPreviewWidget(QWidget):
         self._vnc.cleanup()
         if self._client_window is not None:
             self._client_window.viewer.cleanup()
+

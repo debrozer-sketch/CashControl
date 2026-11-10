@@ -181,59 +181,61 @@ def has_binaries(path: Path) -> bool:
     return any(item.suffix.lower() in BIN_EXTS for item in path.rglob("*"))
 
 
-VNCPIX_CRATE = REPO_ROOT / "native" / "vncpix"
-VNCPIX_PYD = REPO_ROOT / "src" / "cashcontrol" / "builtin" / "vnc" / "vncpix.pyd"
+CASHCORE_CRATE = REPO_ROOT / "native"
+CASHCORE_PYD = REPO_ROOT / "src" / "cashcontrol" / "core" / "native" / "cashcore.pyd"
 # Шим-модули qframelesswindow: пакеты, не попадающие в дистрибутив при
-# собранном vncpix (Rust-конвертер заменяет numpy целиком)
+# собранном cashcore (Rust-ядро заменяет numpy и VNC-стек целиком)
 NUMERIC_PKGS = {"numpy", "numpy.libs"}
 
 
-def build_vncpix() -> bool:
-    """cargo build --release нативного конвертера; True при успехе.
+def build_cashcore() -> bool:
+    """cargo build --release моста; True при успехе.
 
-    Использует GNU-тулчейн: mingw-линковщик в комплекте rustup, MSVC
-    Windows SDK для сборки не требуется. Прежний .pyd пересобирается
-    только если исходники Rust новее.
+    GNU-тулчейн: mingw-линковщик из rustup + as.exe (binutils) в
+    self-contained тулчейна (нужен dlltool для windows-sys). Мост
+    пересобирается, если исходники Rust новее .pyd.
     """
-    if not (VNCPIX_CRATE / "Cargo.toml").is_file():
+    if not (CASHCORE_CRATE / "Cargo.toml").is_file():
         return False
-    sources = sorted((VNCPIX_CRATE / "src").rglob("*.rs"))
-    sources.append(VNCPIX_CRATE / "Cargo.toml")
+    sources: list[Path] = []
+    for crate_src in (CASHCORE_CRATE / "core" / "src", CASHCORE_CRATE / "bridge" / "src"):
+        sources.extend(crate_src.rglob("*.rs"))
+    sources.extend((CASHCORE_CRATE / "core" / "Cargo.toml", CASHCORE_CRATE / "bridge" / "Cargo.toml"))
     newest_src = max(s.stat().st_mtime for s in sources if s.exists())
-    if VNCPIX_PYD.exists() and VNCPIX_PYD.stat().st_mtime >= newest_src:
-        log("vncpix: .pyd актуален")
+    if CASHCORE_PYD.exists() and CASHCORE_PYD.stat().st_mtime >= newest_src:
+        log("cashcore: .pyd актуален")
         return True
 
-    vcvars = Path(
-        r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
-        r"\VC\Auxiliary\Build\vcvars64.bat"
-    )
     cargo = shutil.which("cargo")
     if cargo is None:
-        log("vncpix: cargo не найден — конвертер не собран")
+        log("cashcore: cargo не найден — мост не собран")
         return False
-    env_cmd = (
-        f'call "{vcvars}" >nul 2>&1 && ' if vcvars.is_file() else ""
-    ) + f'"{cargo}" +stable-x86_64-pc-windows-gnu build --release'
+    self_contained = Path.home() / (
+        ".rustup/toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/"
+        "x86_64-pc-windows-gnu/bin/self-contained"
+    )
+    env = {**os.environ, "PYO3_PYTHON": str(REPO_ROOT / ".venv" / "Scripts" / "python.exe")}
+    if self_contained.is_dir():
+        env["PATH"] = f"{self_contained};{os.environ.get('PATH', '')}"
     result = subprocess.run(
-        ["cmd", "/c", env_cmd],
-        cwd=VNCPIX_CRATE,
-        env={**os.environ, "PYO3_PYTHON": str(REPO_ROOT / ".venv" / "Scripts" / "python.exe")},
+        [cargo, "+stable-x86_64-pc-windows-gnu", "build", "--release", "-p", "cashcore"],
+        cwd=CASHCORE_CRATE,
+        env=env,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
-        log("vncpix: сборка не удалась")
+        log("cashcore: сборка не удалась")
         log(result.stdout[-2000:])
         log(result.stderr[-2000:])
         return False
-    built = VNCPIX_CRATE / "target" / "release" / "vncpix.dll"
+    built = CASHCORE_CRATE / "target" / "release" / "cashcore.dll"
     if not built.is_file():
-        log("vncpix: vncpix.dll не найден после сборки")
+        log("cashcore: cashcore.dll не найден после сборки")
         return False
-    VNCPIX_PYD.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built, VNCPIX_PYD)
-    log(f"vncpix: собран -> {VNCPIX_PYD}")
+    CASHCORE_PYD.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, CASHCORE_PYD)
+    log(f"cashcore: собран -> {CASHCORE_PYD}")
     return True
 
 
@@ -243,7 +245,7 @@ def install_deps(out: Path) -> tuple[list[str], list[str]]:
     zip_path = lib_dir / "site-packages.zip"
     binaries: list[str] = []
     pure: list[str] = []
-    native_vnc = VNCPIX_PYD.is_file()
+    native_vnc = CASHCORE_PYD.is_file()
     skip = set(SKIP_PKGS)
     if native_vnc:
         skip |= NUMERIC_PKGS
@@ -689,7 +691,7 @@ def main() -> int:
     log(f"building CashControl v{version} ({args.variant}) -> {output}")
     clean_out(output)
     install_runtime_python(output)
-    build_vncpix()
+    build_cashcore()
     install_deps(output)
     prune_runtime(output)
     copy_app_code(output, args.variant)
