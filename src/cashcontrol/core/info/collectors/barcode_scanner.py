@@ -19,6 +19,10 @@ from typing import TYPE_CHECKING
 from cashcontrol.core.aliases.alias_manager import AliasManager
 from cashcontrol.core.cash_types import has_feature
 from cashcontrol.core.info.collectors._db_task import wait_for_db_task
+from cashcontrol.core.info.collectors._hw_batch import (
+    read_hw_batch,
+    usb_ids_from_batch,
+)
 from cashcontrol.core.info.collectors._logging import log_collect_error, logger
 from cashcontrol.core.info.collectors._usb_mapper import (
     check_usb_connected,
@@ -69,10 +73,17 @@ class BarcodeScannerCollector:
         mapping = load_usb_mapping("scanner")
 
         try:
+            # Один execute на коллектор (кусок 6): XML и USB-дерево
+            # приходят одним батчем, листинг на кассе не повторяется
+            # при любом числе устройств.
+            sections = await read_hw_batch(session)
+            self._host_hint = getattr(session, "host", "?")
+            found_ids = usb_ids_from_batch(sections)
+
             if has_feature(session, "barcode_from_db"):
                 port_values = await self._collect_from_db(session)
             else:
-                port_values = await self._collect_from_xml(session)
+                port_values = self._ports_from_xml(sections.get("scanner", ""))
 
             from cashcontrol.core.info.info_manager import InfoField
 
@@ -80,7 +91,9 @@ class BarcodeScannerCollector:
             fields: list[InfoField] = []
             for port in port_values:
                 name, device_info = lookup_device_by_path(port, mapping)
-                connected = await check_usb_connected(session, device_info)
+                connected = await check_usb_connected(
+                    session, device_info, found_ids=found_ids
+                )
                 scanners.append(
                     {"name": name, "port": port, "connected": connected}
                 )
@@ -110,18 +123,17 @@ class BarcodeScannerCollector:
 
         return info
 
-    async def _collect_from_xml(self, session: CashSession) -> list[str]:
-        """Read port values from barcodeScanner-serial-config.xml."""
-        result = await session.ssh.execute(f"cat {XML_PATH}")
-        if not result.success:
+    def _ports_from_xml(self, xml: str) -> list[str]:
+        """Port values из секции scanner батча; пустая секция — нет файла."""
+        if not xml:
             logger.warning(
-                f"Cannot read scanner XML on {session.host}: {result.stderr}"
+                f"Cannot read scanner XML on {self._host_hint}: файл не найден"
             )
             return []
 
         ports = re.findall(
             r'<property\s+key\s*=\s*"port"\s+value\s*=\s*"([^"]*)"',
-            result.stdout,
+            xml,
         )
         # Deduplicate preserving order
         seen: set[str] = set()
