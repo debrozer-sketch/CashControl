@@ -37,6 +37,26 @@ class TestLifecycle:
         with pytest.raises(RuntimeError, match=r"closed|нет соединения"):
             session.execute("SELECT 1")
 
+    def test_viewer_methods_exported(self) -> None:
+        session = cashcore.DbSession("10.0.0.5", 5432, "postgres", "cards")
+        for name in ("query_full", "execute_params", "batch_execute", "cancel"):
+            assert hasattr(session, name), name
+
+    def test_query_full_before_connect_raises(self) -> None:
+        session = cashcore.DbSession("10.0.0.5", 5432, "postgres", "cards")
+        with pytest.raises(RuntimeError, match=r"closed|нет соединения"):
+            session.query_full("SELECT 1")
+
+    def test_execute_params_before_connect_raises(self) -> None:
+        session = cashcore.DbSession("10.0.0.5", 5432, "postgres", "cards")
+        with pytest.raises(RuntimeError, match=r"closed|нет соединения"):
+            session.execute_params("SELECT $1::text", ["x"])
+
+    def test_batch_execute_before_connect_raises(self) -> None:
+        session = cashcore.DbSession("10.0.0.5", 5432, "postgres", "cards")
+        with pytest.raises(RuntimeError, match=r"closed|нет соединения"):
+            session.batch_execute("SELECT 1")
+
     def test_disconnect_idempotent(self) -> None:
         session = cashcore.DbSession("10.0.0.5", 5432, "postgres", "cards")
         session.disconnect()
