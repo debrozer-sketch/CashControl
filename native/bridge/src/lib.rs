@@ -45,6 +45,9 @@ fn cashcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(info::psql_clean_error, m)?)?;
     m.add_function(wrap_pyfunction!(crypto::dpapi_protect, m)?)?;
     m.add_function(wrap_pyfunction!(crypto::dpapi_unprotect, m)?)?;
+    m.add_function(wrap_pyfunction!(crypto::fernet_generate_key, m)?)?;
+    m.add_function(wrap_pyfunction!(crypto::fernet_encrypt, m)?)?;
+    m.add_function(wrap_pyfunction!(crypto::fernet_decrypt, m)?)?;
     Ok(())
 }
 

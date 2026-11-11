@@ -7,6 +7,9 @@ data/.keystore: on Windows the Fernet key is sealed with DPAPI
 in the OS keyring (keyring/libsecret) with a fallback to a plaintext file
 (chmod 0600). A legacy plaintext base64 key found there is migrated on
 first load. On first use, master key is generated.
+
+Кусочек 9: сама криптография — ядро (cashcore.fernet_*); формат токена
+байт-в-байт совместим с cryptography.fernet (проверено тестами моста).
 """
 
 from __future__ import annotations
@@ -15,8 +18,7 @@ import os
 import platform
 from typing import TYPE_CHECKING
 
-from cryptography.fernet import Fernet, InvalidToken
-
+from cashcontrol.core.native import cashcore
 from cashcontrol.core.security.dpapi import (
     dpapi_available,
     dpapi_protect,
@@ -29,6 +31,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 logger = get_logger()
+
+
+class InvalidTokenError(Exception):
+    """Токен не расшифровывается этим ключом (бывший cryptography.InvalidToken)."""
 
 _KEYRING_SERVICE = "cashcontrol"
 _KEYRING_KEY = "master_key"
@@ -91,7 +97,7 @@ def _secure_store_key(key: bytes, path: Path) -> None:
 
 class EncryptionManager:
     """
-    Manages encryption/decryption of sensitive data using Fernet.
+    Manages encryption/decryption of sensitive data using Fernet (kernel).
 
     Singleton pattern — one master key per application instance.
     Master key is stored in data/.keystore file, optionally protected
@@ -99,7 +105,7 @@ class EncryptionManager:
     """
 
     _instance: EncryptionManager | None = None
-    _fernet: Fernet | None = None
+    _key_b64: str | None = None
     _keystore_path: Path
 
     def __new__(cls) -> EncryptionManager:
@@ -114,9 +120,9 @@ class EncryptionManager:
         self._initialized = True
         self._keystore_path = get_keystore_file()
         self._key_is_open = False
-        self._fernet = self._load_or_create_key()
+        self._key_b64 = self._load_or_create_key()
 
-    def _load_or_create_key(self) -> Fernet:
+    def _load_or_create_key(self) -> str:
         """
         Load master key from keystore or create new one.
 
@@ -129,13 +135,13 @@ class EncryptionManager:
         regenerating (which would make all stored passwords undecryptable).
 
         Returns:
-            Fernet instance with master key
+            urlsafe-base64 Fernet key (kernel-совместимый формат)
 
         Raises:
             RuntimeError: If an existing keystore cannot be decrypted
         """
         if self._keystore_path.exists():
-            return Fernet(self._load_key_bytes())
+            return self._validate_key(self._load_key_bytes())
 
         # Файла нет, но ключ мог остаться только в keyring: после
         # проверенной записи файловая копия удаляется. Без этого чтения
@@ -146,17 +152,24 @@ class EncryptionManager:
             kr_bytes = (
                 stored.encode("utf-8") if isinstance(stored, str) else stored
             )
-            try:
-                fernet = Fernet(kr_bytes)
-            except Exception as e:
-                raise RuntimeError(self._corrupt_message()) from e
             logger.debug("Master key loaded from OS keyring (keystore absent)")
-            return fernet
+            return self._validate_key(kr_bytes)
 
-        key = Fernet.generate_key()
-        self._write_key_bytes(key)
+        key = cashcore.fernet_generate_key()
+        self._write_key_bytes(key.encode("utf-8"))
         logger.info("New master key generated and stored")
-        return Fernet(key)
+        return key
+
+    @staticmethod
+    def _validate_key(key: bytes | str) -> str:
+        """Ключ обязан проходить инициализацию ядра — иначе кейс «битый
+        keystore» всплывает при генерации, а не при первом decrypt."""
+        key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+        try:
+            cashcore.fernet_encrypt(key_str, "probe")
+        except Exception as e:
+            raise RuntimeError(EncryptionManager._corrupt_message()) from e
+        return key_str
 
     def _load_key_bytes(self) -> bytes:
         raw = self._keystore_path.read_bytes()
@@ -165,10 +178,6 @@ class EncryptionManager:
         if dpapi_available():
             key = dpapi_unprotect(raw)
             if key is not None:
-                try:
-                    Fernet(key)
-                except Exception as e:
-                    raise RuntimeError(self._corrupt_message()) from e
                 logger.debug("Master key loaded from DPAPI-protected keystore")
                 return key
 
@@ -177,20 +186,11 @@ class EncryptionManager:
         if keyring_str is not None:
             keyring_bytes = keyring_str.encode("utf-8") if isinstance(
                 keyring_str, str) else keyring_str
-            try:
-                Fernet(keyring_bytes)
-            except Exception as e:
-                raise RuntimeError(self._corrupt_message()) from e
             logger.debug("Master key loaded from OS keyring")
             return keyring_bytes
 
-        # Legacy plaintext base64 key
-        try:
-            Fernet(raw)
-        except Exception as e:
-            raise RuntimeError(self._corrupt_message()) from e
-
-        # Migrate to OS keyring or secure file
+        # Legacy plaintext base64 key: валидность проверит _validate_key.
+        # Миграция в DPAPI/keyring или защищённый файл — ниже.
         if dpapi_available():
             logger.info("Migrating legacy plaintext keystore to DPAPI")
             self._write_key_bytes(raw)
@@ -284,8 +284,7 @@ class EncryptionManager:
         if not plaintext:
             return ""
         try:
-            encrypted_bytes = self._fernet.encrypt(plaintext.encode("utf-8"))
-            return encrypted_bytes.decode("ascii")
+            return cashcore.fernet_encrypt(self._key_b64, plaintext)
         except Exception as e:
             logger.error(f"Encryption failed: {e}")
             raise
@@ -295,10 +294,12 @@ class EncryptionManager:
         if not ciphertext:
             return ""
         try:
-            decrypted_bytes = self._fernet.decrypt(ciphertext.encode("ascii"))
-            return decrypted_bytes.decode("utf-8")
-        except InvalidToken:
-            logger.error("Decryption failed: invalid token or wrong key")
+            return cashcore.fernet_decrypt(self._key_b64, ciphertext)
+        except RuntimeError as e:
+            if "invalid_token" in str(e).split(":", 1)[0]:
+                logger.error("Decryption failed: invalid token or wrong key")
+                raise InvalidTokenError(str(e)) from e
+            logger.error(f"Decryption failed: {e}")
             raise
         except Exception as e:
             logger.error(f"Decryption failed: {e}")
@@ -316,7 +317,7 @@ class EncryptionManager:
                 continue
             try:
                 decrypted.append(self.decrypt(cipher))
-            except InvalidToken:
+            except InvalidTokenError:
                 logger.warning("Skipping invalid encrypted token")
                 continue
         return decrypted
