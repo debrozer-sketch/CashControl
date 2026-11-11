@@ -172,6 +172,7 @@ dependencies = [
  "cc-db",
  "cc-info",
  "cc-ssh",
+ "cc-vt100",
  "pyo3",
  "tokio",
  "tokio-util",
@@ -252,6 +253,14 @@ dependencies = [
  "tokio",
  "tokio-util",
  "zeroize",
+]
+
+[[package]]
+name = "cc-vt100"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

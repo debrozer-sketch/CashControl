@@ -9,6 +9,7 @@ mod pty;
 mod sftp;
 mod ssh;
 mod vnc;
+mod vt100;
 
 /// Глобальный ленивый multi-thread runtime: block_on допустим из
 /// любого потока Python (кроме точек с вложенным GIL-диалогом — см.
@@ -48,6 +49,7 @@ fn cashcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crypto::fernet_generate_key, m)?)?;
     m.add_function(wrap_pyfunction!(crypto::fernet_encrypt, m)?)?;
     m.add_function(wrap_pyfunction!(crypto::fernet_decrypt, m)?)?;
+    m.add_class::<vt100::Vt100>()?;
     Ok(())
 }
 
