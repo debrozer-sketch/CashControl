@@ -53,11 +53,16 @@ SKIP_PKGS = {
     "_pytest", "pytest", "pytest_asyncio", "pytestqt", "pytest_qt",
     "iniconfig", "pluggy", "colorama", "pygments", "packaging",
     # не используется ни одним импортом приложения и его зависимостей
-    "defusedxml", "cffi", "pycparser",
+    "defusedxml", "asyncpg", "ruff",
+    # cffi (чистый пакет) не нужен, но cryptography грузит
+    # _cffi_backend.pyd из-под rust-биндингов — pyd сохраняем
+    "cffi", "pycparser",
     # pywin32 заменён вызовами crypt32/shell32 через ctypes целиком
     "win32", "win32com", "win32comext", "pythonwin", "isapi", "adodbapi",
     "pywin32_system32", "win32ctypes",
 }
+# Справочный файл pywin32: попадает в zip как отдельный файл venv
+SKIP_FILES = {"PyWin32.chm"}
 BIN_EXTS = {".pyd", ".dll", ".so"}
 # win32com чисто питоновский, но его __init__ резолвит соседний
 # win32comext как "<путь пакета>\..\win32comext"; внутри site-packages.zip
@@ -253,7 +258,7 @@ def install_deps(out: Path) -> tuple[list[str], list[str]]:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for entry in sorted(VENV_SP.iterdir()):
             name = entry.name
-            if name.lower() in skip or name.endswith(".dist-info"):
+            if name.lower() in skip or name in SKIP_FILES or name.endswith(".dist-info"):
                 continue
             if has_binaries(entry) or name in FORCE_DIR_PKGS:
                 dest = lib_dir / name
