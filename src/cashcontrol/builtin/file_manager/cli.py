@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from cashcontrol.builtin.file_manager import __version__
-from cashcontrol.builtin.file_manager.backends import (
-    build_remote_backend,
-    connect_with_tofu,
-)
+from cashcontrol.builtin.file_manager.backends import build_remote_backend
+from cashcontrol.builtin.file_manager.known_hosts import default_known_hosts_path
 from cashcontrol.builtin.file_manager.models import (
     HostKeyMismatchError,
     OperationCancelledError,
@@ -29,9 +28,7 @@ from cashcontrol.builtin.file_manager.models import (
     basename_remote,
 )
 from cashcontrol.builtin.file_manager.service import RemoteFileService
-
-if TYPE_CHECKING:
-    import asyncssh
+from cashcontrol.core.sftp import make_kernel_session
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -111,28 +108,33 @@ def info_row(info: RemoteFileInfo) -> str:
     )
 
 
-async def _open_service(args: argparse.Namespace) -> tuple[RemoteFileService, asyncssh.SSHClientConnection]:
-    conn = await connect_with_tofu(
-        host=args.host,
-        port=args.port,
-        username=args.user,
-        password=args.password,
-        key_file=args.key_file,
-        known_hosts=args.known_hosts,
-        timeout=args.timeout,
+async def _open_service(args: argparse.Namespace) -> tuple[RemoteFileService, object]:
+    known_hosts = args.known_hosts or str(default_known_hosts_path())
+    conn = make_kernel_session(
+        args.host,
+        args.port,
+        args.user,
+        args.password,
+        known_hosts,
+        connect_timeout=args.timeout,
     )
+    try:
+        await asyncio.to_thread(
+            conn.connect, [args.password] if args.password else []
+        )
+    except RuntimeError as exc:
+        raise RemoteConnectionError(str(exc)) from exc
     if args.protocol in ("auto", "sftp"):
-        choice = await build_remote_backend(conn, timeout=args.timeout, own_connection=True)
+        choice = await build_remote_backend(conn, timeout=args.timeout)
         if args.protocol == "sftp" and not choice.used_sftp:
             raise RemoteConnectionError("SFTP-подсистема недоступна на удалённом хосте")
         return RemoteFileService(choice.backend, close_backend=choice.close_backend), conn
 
 
-async def _close(service: RemoteFileService, conn: asyncssh.SSHClientConnection) -> None:
+async def _close(service: RemoteFileService, conn: object) -> None:
     await service.close()
-    if not conn.is_closed():
-        conn.close()
-        await conn.wait_closed()
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(conn.disconnect)
 
 
 async def cmd_ls(args: argparse.Namespace) -> int:

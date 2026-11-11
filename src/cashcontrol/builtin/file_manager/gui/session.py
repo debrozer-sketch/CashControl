@@ -12,7 +12,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import asyncssh
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QLineEdit,
@@ -22,12 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from cashcontrol.builtin.file_manager.backends import (
-    SFTP_SUBSYSTEM_TIMEOUT,
     ScpShellBackend,
-    SftpBackend,
-    SSHScpProvider,
-    SSHShellRunner,
-    connect_with_tofu,
     default_known_hosts_path,
 )
 from cashcontrol.builtin.file_manager.gui.dialogs import (
@@ -54,6 +48,10 @@ from cashcontrol.builtin.file_manager.gui.runtime import (
     local_rename,
 )
 from cashcontrol.builtin.file_manager.gui.widgets import FilePanel, TransferWidget
+from cashcontrol.builtin.file_manager.kernel_transport import (
+    KernelScpProvider,
+    KernelShellRunner,
+)
 from cashcontrol.builtin.file_manager.models import (
     FileKind,
     RemoteFilesError,
@@ -66,7 +64,6 @@ from cashcontrol.builtin.file_manager.models import (
 from cashcontrol.builtin.file_manager.service import RemoteFileService, TransferQueue
 from cashcontrol.gui import feedback
 from cashcontrol.gui.notification_manager import Level
-from cashcontrol.infrastructure.config_manager import ConfigManager
 
 logger = logging.getLogger("cashcontrol.builtin.file_manager.gui")
 
@@ -83,7 +80,7 @@ class RemoteSession(QWidget):
         super().__init__(parent)
         self._host = host_window
         self._service: RemoteFileService | None = None
-        self._conn: asyncssh.SSHClientConnection | None = None
+        self._conn: object | None = None
         self._connected_host = ""
         self._connected_backend = ""
         self._display = ""
@@ -192,18 +189,17 @@ class RemoteSession(QWidget):
     async def _close_old(
         self,
         service: RemoteFileService | None,
-        conn: asyncssh.SSHClientConnection | None,
+        conn: object | None,
     ) -> None:
         if service is not None:
             try:
                 await service.close()
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("Не удалось закрыть прежнее подключение: %s", exc, exc_info=True)
-        if conn is not None and not conn.is_closed():
+        if conn is not None:
             try:
-                conn.close()
-                await conn.wait_closed()
-            except (OSError, asyncssh.Error) as exc:  # pragma: no cover - defensive
+                await asyncio.to_thread(conn.disconnect)
+            except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("Не удалось закрыть прежний SSH-канал: %s", exc)
 
     async def _connect_coro(
@@ -215,31 +211,36 @@ class RemoteSession(QWidget):
         start_dir: str,
         protocol: str,
     ):
+        from cashcontrol.core.sftp import make_kernel_session
+
         try:
-            conn = await connect_with_tofu(
-                host=host,
-                port=port,
-                username=username,
-                password=password or None,
-                known_hosts=default_known_hosts_path(),
-                timeout=15.0,
-                confirm_first_key=not ConfigManager().settings.connection.ssh_confirm_first_key,
+            conn = make_kernel_session(
+                host,
+                port,
+                username,
+                password or None,
+                str(default_known_hosts_path()),
+                connect_timeout=15.0,
             )
+            await asyncio.to_thread(conn.connect, [password] if password else [])
         except Exception as exc:
             return ("connect_error", self._diag(host, port, protocol, "SSH-соединение", exc))
 
         if protocol in ("auto", "sftp"):
             try:
-                probe = await asyncio.wait_for(conn.start_sftp_client(), SFTP_SUBSYSTEM_TIMEOUT)
-                probe.exit()
-            except (TimeoutError, OSError, asyncssh.Error) as exc:
+                from cashcontrol.core.sftp import KernelSftpBackend
+
+                sftp = await asyncio.to_thread(conn.open_sftp)
+            except Exception as exc:
                 if protocol == "sftp":
-                    await self._quiet_close(conn)
+                    await asyncio.to_thread(conn.disconnect)
                     return ("connect_error", self._diag(host, port, protocol, "SFTP-подсистема", exc))
                 logger.info("SFTP не стартует (%s), переходим на SCP/shell", exc)
             else:
                 service: RemoteFileService | None = RemoteFileService(
-                    SftpBackend(connection=conn, own_connection=True, host=host, port=port, username=username),
+                    KernelSftpBackend(
+                        sftp, ssh_session=conn, host=host, port=port, username=username
+                    ),
                     close_backend=True,
                 )
                 ok, error = await self._probe_service(service, start_dir)
@@ -250,30 +251,22 @@ class RemoteSession(QWidget):
                     logger.info("Подключение по SFTP установлено (каталог %s)", start_dir or "/")
                     return ("connected", start_dir, "sftp")
                 if protocol == "sftp":
-                    await self._quiet_close(conn)
+                    await asyncio.to_thread(conn.disconnect)
                     return ("connect_error", self._diag(host, port, protocol, f"Проверка SFTP {start_dir or '/'}", error))
                 logger.info("SFTP-проверка не прошла (%s), переходим на SCP/shell", error)
 
-        runner = SSHShellRunner(conn, timeout=15.0)
-        scp_connect_kwargs: dict[str, object] = {
-            "host": host,
-            "port": port,
-            "username": username,
-            "password": password or None,
-            "known_hosts": default_known_hosts_path(),
-            "timeout": 15.0,
-        }
+        runner = KernelShellRunner(conn, timeout=15.0)
         scp_service = RemoteFileService(
             ScpShellBackend(
                 runner,
-                SSHScpProvider(conn, connect_kwargs=scp_connect_kwargs),
+                KernelScpProvider(conn),
                 timeout=15.0,
             ),
             close_backend=False,
         )
         ok, error = await self._probe_service(scp_service, start_dir)
         if not ok:
-            await self._quiet_close(conn)
+            await asyncio.to_thread(conn.disconnect)
             return ("connect_error", self._diag(host, port, "scp", f"Проверка SCP/shell {start_dir or '/'}", error))
         self._service = scp_service
         self._conn = conn
@@ -290,13 +283,10 @@ class RemoteSession(QWidget):
             return False, exc
 
     @staticmethod
-    async def _quiet_close(conn: asyncssh.SSHClientConnection | None) -> None:
-        if conn is not None and not conn.is_closed():
-            try:
-                conn.close()
-                await conn.wait_closed()
-            except (OSError, asyncssh.Error):
-                pass
+    async def _quiet_close(conn: object | None) -> None:
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(conn.disconnect)
 
     def _diag(self, host: str, port: int, protocol: str, stage: str, exc: BaseException) -> dict[str, object]:
         logger.warning(

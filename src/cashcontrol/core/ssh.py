@@ -1,12 +1,11 @@
 """
-SSH client: transport on the Rust core (russh) + asyncssh for transfers.
+SSH client: transport entirely on the Rust core (russh).
 
 Slice 3a of the port: connect/auth (password brute-force), TOFU
 (hostkey dialog via gate), execute and execute_streaming go through the
-cashcore.SshSession bridge (poll event model). The file transfer
-(SCP from collect.py) so far raises its own asyncssh connection via
-_dial - the kernel and asyncssh share data/known_hosts (the key is
-written by the kernel at the TOFU stage, asyncssh verifies it).
+cashcore.SshSession bridge (poll event model). Slice 8: transfers are
+kernel SCP-1 (scp_upload/scp_download) and kernel SFTP where the
+subsystem exists; asyncssh is fully removed from this module.
 
 Usage:
     from cashcontrol.core.ssh import SSHSession
@@ -32,8 +31,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from pathlib import Path
-
-import asyncssh
 
 from cashcontrol.core import hostkey_confirm
 from cashcontrol.core.native import cashcore
@@ -67,14 +64,6 @@ def _known_hosts_file_lock(kh_path):
 
     return file_lock(kh_path.with_suffix(".lock"), timeout=_KH_LOCK_TIMEOUT)
 
-SERVER_HOST_KEY_ALGS = [
-    "ssh-ed25519",
-    "ecdsa-sha2-nistp256",
-    "rsa-sha2-512",
-    "rsa-sha2-256",
-    "ssh-rsa",
-]
-
 # Предел одновременных каналов на соединение — задел против
 # ChannelOpenError на TinyCore; живёт в ядре (semaphore), здесь —
 # константа для сверки с DEFAULT_PARALLEL_WORKERS сборщика.
@@ -93,14 +82,9 @@ _HOSTKEY_DIALOG_TIMEOUT = 300.0
 # для перевода в asyncio.TimeoutError (паритет поведения _3).
 _KERNEL_STREAM_TIMEOUT_TEXT = "таймаут выполнения команды"
 
-# Защита файловых передач от вечного зависания: при молчаливом обрыве
-# сети (keepalive у asyncssh отключён) scp не получает ни данных, ни
-# ошибки. Ограничивается не вся передача, а отсутствие прогресса:
-# большой архив по медленному каналу получает сколько угодно времени,
-# пока блоки реально идут. Значения подобраны по характеру передач
-# CashControl (архивы логов, конфиги, скрипты — блок прогресса приходит
-# каждые доли секунды на LAN; пауза в минуту означает мёртвый канал).
-TRANSFER_STALL_TIMEOUT = 60.0
+# Опрос живой передачи в _kernel_scp: интервал проверки дедлайна.
+# Сторож неактивности живёт в ядре (STEP_TIMEOUT на каждый шаг
+# SCP-протокола), общий таймаут проверяется здесь.
 TRANSFER_POLL_INTERVAL = 1.0
 
 
@@ -153,9 +137,6 @@ class HostKeyRejectedError(SSHConnectionError):
 _DROP_ERRORS = (
     SSHConnectionError,
     OSError,
-    asyncssh.ChannelOpenError,
-    asyncssh.ConnectionLost,
-    asyncssh.DisconnectError,
 )
 
 
@@ -189,11 +170,11 @@ def _make_bridge(
 
 class SSHSession:
     """
-    SSH-сессия к кассе: транспорт ядра (russh) + asyncssh для передач.
+    SSH-сессия к кассе: транспорт целиком в ядре (russh).
 
     Управляет жизненным циклом соединения, перебором паролей, TOFU,
-    исполнением команд. Передачи файлов ходят через собственное
-    asyncssh-соединение (ленивое), известный пароль уже получен ядром.
+    исполнением команд. Передачи файлов ходят через ядро: SFTP там,
+    где подсистема есть, иначе SCP-1 (кусочек 8).
     """
 
     def __init__(
@@ -219,9 +200,6 @@ class SSHSession:
         # True с момента закрытия вкладки/abort: ошибки дропа соединения
         # в полёте — штатное следствие, не сбой (логируются без стека)
         self._closing = False
-        # Ленивое asyncssh-соединение для SCP-передач (см.
-        # _ensure_transfer_conn); ядро команд его не использует.
-        self._conn: asyncssh.SSHClientConnection | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         # Ядро: handshake включает ожидание диалога TOFU при первом
         # контакте — ему даётся широкий outer-таймаут; известным
@@ -289,22 +267,6 @@ class SSHSession:
             if parts and parts[0] == host_expr:
                 return True
         return False
-
-    async def _dial(
-        self, password: str, verify_host_key: bool
-    ) -> asyncssh.SSHClientConnection:
-        kwargs: dict = {
-            "host": self.host,
-            "port": self.port,
-            "username": self.login,
-            "password": password,
-            "server_host_key_algs": SERVER_HOST_KEY_ALGS,
-        }
-        if verify_host_key:
-            kwargs["known_hosts"] = str(self._known_hosts_entry()[0])
-        else:
-            kwargs["known_hosts"] = None
-        return await asyncio.wait_for(asyncssh.connect(**kwargs), timeout=self.timeout)
 
 
     def _hostkey_gate(
@@ -471,14 +433,8 @@ class SSHSession:
         )
 
     async def disconnect(self) -> None:
-        """Close SSH connection gracefully (kernel transport + transfer conn)."""
+        """Close SSH connection gracefully (kernel transport)."""
         self._closing = True
-        if self._conn is not None:
-            with contextlib.suppress(Exception):
-                if not self._conn.is_closed():
-                    self._conn.close()
-                    await self._conn.wait_closed()
-            self._conn = None
         bridge = self._bridge
         if bridge is not None and bridge.is_connected():
             logger.debug(f"Disconnecting from {self.host}")
@@ -488,11 +444,6 @@ class SSHSession:
     def abort(self) -> None:
         """Hard-abort the transport without graceful teardown (sync, safe from GUI)."""
         self._closing = True
-        conn = self._conn
-        if conn is not None:
-            with contextlib.suppress(Exception):
-                conn.abort()
-            self._conn = None
         bridge = self._bridge
         if bridge is not None:
             with contextlib.suppress(Exception):
@@ -566,32 +517,33 @@ class SSHSession:
         )
         return cmd_result
 
-    async def _guarded_transfer(
+    async def _kernel_scp(
         self,
-        transfer_factory: Callable[[Callable[..., None]], asyncio.Future],
+        direction: str,
+        local_path: str,
+        remote_path: str,
+        preserve: bool,
         timeout: float | None,
-        stall_timeout: float | None,
-        caller_progress: Callable[[str, str, int, int], None] | None,
     ) -> None:
-        """Передача под двумя сторожами: общий таймаут и неактивность.
+        """SCP-передача через ядро (кусочек 8) под общим таймаутом.
 
-        Прогресс отслеживается через собственный progress_handler,
-        вживлённый в asyncssh.scp: он вызывается на каждый переданный
-        блок и сбрасывает счётчик неактивности, после чего зовёт
-        обработчик вызывающего кода. Зависшая передача (сеть умерла без
-        RST) ловится по stall_timeout, слишком долгая, но живая — не
-        ограничивается ничем, кроме явного timeout.
+        Сторожа неактивности нет: протокол ядра сам ограничивает каждый
+        шаг (STEP_TIMEOUT 60 c на подтверждение), повисший шаг умирает
+        внутри ядра. Прогресс не доставляется — протокол SCP-1 ядро
+        события прогресса не отдаёт (задел: кусочек про прогресс-события).
         """
-        import time as _time
-
-        last_activity = {"t": _time.monotonic()}
-
-        def _progress(src, dst, copied: int, total: int) -> None:
-            last_activity["t"] = _time.monotonic()
-            if caller_progress is not None:
-                caller_progress(src, dst, copied, total)
-
-        task = asyncio.ensure_future(transfer_factory(_progress))
+        bridge = self._bridge
+        if bridge is None or not bridge.is_connected():
+            raise SSHConnectionError(f"Not connected to {self.host}")
+        if direction == "upload":
+            call = lambda: bridge.scp_upload(  # noqa: E731
+                local_path, remote_path, preserve
+            )
+        else:
+            call = lambda: bridge.scp_download(  # noqa: E731
+                remote_path, local_path, preserve
+            )
+        task = asyncio.ensure_future(asyncio.to_thread(call))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout if timeout else None
         try:
@@ -606,98 +558,55 @@ class SSHSession:
                     wait_for = min(wait_for, remaining)
                 done, _ = await asyncio.wait({task}, timeout=wait_for)
                 if done:
-                    await task  # пробросить результат или исключение scp
+                    await task
                     return
-                now = loop.time()
-                if deadline is not None and now >= deadline:
+                if deadline is not None and loop.time() >= deadline:
                     raise TimeoutError(
                         f"Transfer to {self.host} exceeded {timeout}s"
                     )
-                if (
-                    stall_timeout is not None
-                    and now - last_activity["t"] > stall_timeout
-                ):
-                    raise TimeoutError(
-                        f"Transfer to {self.host} stalled: no progress "
-                        f"for {stall_timeout}s"
-                    )
         except BaseException:
-            # Таймаут, неактивность или внешняя отмена: отменяем задачу —
-            # asyncssh в scp закрывает канал в finally (scp.py:592)
             if not task.done():
                 task.cancel()
                 with contextlib.suppress(BaseException):
                     await asyncio.wait({task}, timeout=5.0)
             raise
 
-    async def _ensure_transfer_conn(self) -> asyncssh.SSHClientConnection:
-        """Ленивое asyncssh-соединение для SCP-передач.
-
-        Ядро команда/стриминг не отдаёт объект соединения, а передачи
-        (collect.py) идут через asyncssh.scp. Отдельный dial с проверкой
-        known_hosts: ключ уже записан ядром при TOFU, пароль — тот,
-        на котором вошло ядро (паттерн drop_upload из _3).
-        """
-        if self._conn is not None and not self._conn.is_closed():
-            return self._conn
-        password = self._successful_password
-        if not password:
-            raise SSHConnectionError(
-                f"Not connected to {self.host}: нет пароля для передачи"
-            )
-        conn = await self._dial(password, verify_host_key=True)
-        self._conn = conn
-        return conn
-
     async def upload_file(
         self, local_path: str, remote_path: str, preserve: bool = True,
         timeout: float | None = None,
-        stall_timeout: float | None = TRANSFER_STALL_TIMEOUT,
     ) -> None:
         """
-        Upload file to remote host via SCP.
+        Upload file to remote host via kernel SCP.
 
         Args:
             local_path: Local file path
             remote_path: Remote file path
             preserve: Preserve file attributes
             timeout: Whole-transfer deadline in seconds; None — без общего
-                лимита. Защиту от вечного зависания даёт stall_timeout.
-            stall_timeout: Максимум времени без прогресса (сек). None —
-                отключить сторожа неактивности (передача может зависнуть
-                навсегда при молчаливом обрыве сети).
+                лимита. Зависший шаг протокола умирает внутри ядра
+                (60 c на подтверждение).
+            stall_timeout: Принят для паритета сигнатуры; не используется —
+                сторож неактивности живёт в ядре.
 
         Raises:
             SSHConnectionError: If not connected
         """
-        conn = await self._ensure_transfer_conn()
         try:
             logger.info(f"Uploading to {self.host}: {local_path} -> {remote_path}")
-
-            def _factory(progress: Callable[..., None]) -> asyncio.Future:
-                return asyncio.ensure_future(
-                    asyncssh.scp(
-                        local_path,
-                        (conn, remote_path),
-                        preserve=preserve,
-                        progress_handler=progress,
-                    )
-                )
-
-            await self._guarded_transfer(_factory, timeout, stall_timeout, None)
-
+            await self._kernel_scp(
+                "upload", local_path, remote_path, preserve, timeout
+            )
             logger.info(f"Upload completed to {self.host}: {remote_path}")
-
         except Exception:
             logger.exception("Upload failed [host=%s]", self.host)
             raise
 
     async def _try_kernel_sftp(self):
-        """SFTP-канал ядра поверх основной сессии (срез 3в) или None.
+        """SFTP-канал ядра поверх основной сессии или None.
 
         Dropbear не отдаёт подсистему (мгновенный sftp_no_subsystem),
         занятый пул каналов тоже даёт быстрый отказ — в обоих случаях
-        вызывающий уходит в legacy-тракт (asyncssh dial).
+        вызывающий уходит в kernel-SCP (кусочек 8).
         """
         bridge = getattr(self, "_bridge", None)
         if self._closing or bridge is None or not bridge.is_connected():
@@ -715,10 +624,10 @@ class SSHSession:
         preserve: bool = True,
         progress_handler: Callable[[str, str, int, int], None] | None = None,
         timeout: float | None = None,
-        stall_timeout: float | None = TRANSFER_STALL_TIMEOUT,
+        stall_timeout: float | None = None,
     ) -> None:
         """
-        Download file from remote host: kernel SFTP, fallback SCP.
+        Download file from remote host: kernel SFTP, fallback kernel SCP.
 
         Args:
             remote_path: Remote file path
@@ -726,19 +635,23 @@ class SSHSession:
             preserve: Preserve file attributes
             progress_handler: Optional callback for progress reporting.
                 Called as (srcpath, dstpath, bytes_copied, total_bytes)
-                after each transferred block.
+                after each transferred block. На kernel-SCP-фолбэке не
+                вызывается (протокол не отдаёт прогресс).
             timeout: Whole-transfer deadline in seconds; None — без общего
                 лимита.
-            stall_timeout: Максимум времени без прогресса (сек). None —
+            stall_timeout: Принят для паритета сигнатуры; не используется —
                 отключить сторожа неактивности.
 
         Raises:
             SSHConnectionError: If not connected
         """
-        # Срез 3в: SFTP ядра (Ubuntu); dropbear/занятые каналы — legacy dial.
+        # SFTP ядра (Ubuntu); dropbear/занятые каналы — kernel-SCP.
         sftp = await self._try_kernel_sftp()
         if sftp is not None:
-            from cashcontrol.core.sftp import guarded_kernel_transfer
+            from cashcontrol.core.sftp import (
+                SFTP_STALL_TIMEOUT,
+                guarded_kernel_transfer,
+            )
 
             logger.info(
                 f"Downloading from {self.host} (kernel SFTP): "
@@ -756,7 +669,7 @@ class SSHSession:
                     stall_timeout=(
                         stall_timeout
                         if stall_timeout is not None
-                        else TRANSFER_STALL_TIMEOUT * 100
+                        else SFTP_STALL_TIMEOUT
                     ),
                 )
                 logger.info(f"Download completed from {self.host}: {local_path}")
@@ -765,26 +678,14 @@ class SSHSession:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(sftp.close)
 
-        conn = await self._ensure_transfer_conn()
+        # Нет SFTP-подсистемы (dropbear/TinyCore) или канал занят:
+        # SCP-1 ядра. Прогресс не доставляется (протокол его не отдаёт).
         try:
             logger.info(f"Downloading from {self.host}: {remote_path} -> {local_path}")
-
-            def _factory(progress: Callable[..., None]) -> asyncio.Future:
-                return asyncio.ensure_future(
-                    asyncssh.scp(
-                        (conn, remote_path),
-                        local_path,
-                        preserve=preserve,
-                        progress_handler=progress,
-                    )
-                )
-
-            await self._guarded_transfer(
-                _factory, timeout, stall_timeout, progress_handler
+            await self._kernel_scp(
+                "download", local_path, remote_path, preserve, timeout
             )
-
             logger.info(f"Download completed from {self.host}: {local_path}")
-
         except Exception:
             logger.exception(f"Download failed [host={self.host}]")
             raise

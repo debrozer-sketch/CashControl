@@ -85,11 +85,8 @@ async def test_execute_not_closing_drop_is_error(
 
 
 def test_is_connection_drop_classification() -> None:
-    # Классификатор остаётся для сборщиков: типы asyncssh и OSError.
-    import asyncssh
-
-    assert ssh_mod._is_connection_drop(asyncssh.ChannelOpenError(3, "closed", "en-US"))
-    assert ssh_mod._is_connection_drop(asyncssh.ConnectionLost("x"))
+    # Классификатор остаётся для сборщиков: ядро отдаёт RuntimeError с
+    # тегом, который SSHSession заворачивает в SSHConnectionError.
     assert ssh_mod._is_connection_drop(ssh_mod.SSHConnectionError("no conn"))
     assert ssh_mod._is_connection_drop(OSError("network down"))
     assert not ssh_mod._is_connection_drop(RuntimeError("bug"))
