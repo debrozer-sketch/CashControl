@@ -7,11 +7,10 @@ import re
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-from pydantic import BaseModel, Field
 
 from cashcontrol.builtin.file_manager.models import (
     ConflictAction,
@@ -39,7 +38,8 @@ if TYPE_CHECKING:
 ConfirmCallback = Callable[[list[str], bool], bool]
 
 
-class ConflictInfo(BaseModel):
+@dataclass
+class ConflictInfo:
     """Describes a file that already exists at the transfer destination."""
 
     source: str
@@ -382,12 +382,13 @@ JobRunner = Callable[["TransferJob"], Awaitable[TransferResult]]
 JobHandler = Callable[["TransferJob"], None]
 
 
-class TransferJob(BaseModel):
+@dataclass
+class TransferJob:
     """A queued operation with live progress and its final result."""
 
-    job_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     progress: TransferProgress
     result: TransferResult | None = None
+    job_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 class TransferQueue:

@@ -13,6 +13,7 @@ pywin32 установлен и обычный импорт всегда нах�
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -70,6 +71,10 @@ def test_monitor_roundtrip(shim_modules):
     assert len(info["Work"]) == 4
 
 
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_get_window_placement_and_rect(shim_modules, qtbot):
     from PySide6.QtWidgets import QWidget
 
@@ -88,6 +93,10 @@ def test_get_window_placement_and_rect(shim_modules, qtbot):
     assert rect[2] >= rect[0] and rect[3] >= rect[1]
 
 
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_get_device_caps(shim_modules, qtbot):
     from PySide6.QtWidgets import QWidget
 

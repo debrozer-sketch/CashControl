@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -115,6 +117,10 @@ def test_check_block_sits_directly_under_the_credentials(wizard):
     )
 
 
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_content_is_not_wider_than_the_window(wizard):
     """Ничего не уезжает вбок: раньше содержимое страниц было шире окна."""
     assert wizard.sizeHint().width() <= wizard.width(), (

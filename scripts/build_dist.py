@@ -61,6 +61,9 @@ SKIP_PKGS = {
     "cffi", "pycparser",
     # fernet в ядре (кусочек 9): cryptography+_cffi_backend сняты
     "cryptography", "_cffi_backend",
+    # настройки на dataclasses stdlib (кусочек 10): pydantic снят
+    "pydantic", "pydantic_core", "annotated_types", "typing_inspection",
+    "typing_extensions",
     # FM/передачи на kernel-shell/SCP (кусочек 8): asyncssh не нужен
     # (его deps — cryptography, остаётся до куска 9: fernet-блобы)
     "asyncssh",

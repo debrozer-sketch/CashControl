@@ -6,12 +6,10 @@ import enum
 import shlex
 import stat as _stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime  # noqa: TC003
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
-
-from pydantic import BaseModel, Field
 
 
 def normalize_remote(path: str) -> str:
@@ -116,7 +114,8 @@ class TransferStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
-class RemoteFileInfo(BaseModel):
+@dataclass
+class RemoteFileInfo:
     """Metadata about a single remote filesystem entry."""
 
     path: str
@@ -155,7 +154,8 @@ class RemoteFileInfo(BaseModel):
         return human_size(self.size) if self.size is not None else ""
 
 
-class TransferOptions(BaseModel):
+@dataclass
+class TransferOptions:
     """User-configurable behaviour for transfers and deletions."""
 
     recursive: bool = True
@@ -167,7 +167,8 @@ class TransferOptions(BaseModel):
     temp_suffix: str = ".remfiles-part"
 
 
-class TransferProgress(BaseModel):
+@dataclass
+class TransferProgress:
     """Live progress snapshot of a single transfer/delete job."""
 
     job_id: str
@@ -186,7 +187,8 @@ class TransferProgress(BaseModel):
     error: str | None = None
 
 
-class TransferResult(BaseModel):
+@dataclass
+class TransferResult:
     """Summary of files handled by a transfer/delete operation."""
 
     operation: str
@@ -195,7 +197,7 @@ class TransferResult(BaseModel):
     skipped_files: int = 0
     failed_files: int = 0
     transferred_bytes: int = 0
-    errors: list[str] = Field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 ConflictAction = Literal["overwrite", "skip", "rename", "abort"]

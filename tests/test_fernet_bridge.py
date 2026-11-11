@@ -1,14 +1,11 @@
 """Кусок 9: паритет kernel-fernet с cryptography.fernet в обе стороны."""
 
-import base64
-import hashlib
 
 import pytest
 from cryptography.fernet import Fernet as PyFernet
 from cryptography.fernet import InvalidToken
 
 from cashcontrol.core.native import cashcore
-
 
 KEY = "_1YZG5x-7qCmdXIx-0TGDtUSUQ5dtsnztqei3JeAmOk="
 TOKEN = "gAAAAABq8-A_amjockwl18p30hgkzfmAqwQYDxgrPC7NkmQTu5EL4_SIz6evX6_1ilILSwgnNyvm8sTVSVb64zY-XgHsJ8KTKrEz0Y3_QTGvlFpsWe1_nyI="

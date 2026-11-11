@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 
 import pytest
@@ -48,6 +49,10 @@ class TestDpapiCtypes:
 
 
 @pytest.mark.skipif(platform.system() != "Windows", reason="AUMID — только Windows")
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_set_window_aumid_returns_true(qtbot):
     from PySide6.QtWidgets import QWidget
 

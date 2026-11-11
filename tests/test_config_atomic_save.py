@@ -13,6 +13,7 @@ import pytest
 
 from cashcontrol.infrastructure import config_manager
 from cashcontrol.infrastructure.config_manager import ConfigManager, Settings
+from cashcontrol.infrastructure.dc_models import to_dict
 
 
 @pytest.fixture
@@ -49,10 +50,10 @@ def test_save_leaves_original_intact_when_serialization_fails(cfg, monkeypatch):
     mgr.save()
     original = cfg.read_text(encoding="utf-8")
 
-    def _broken(self, **kw):
+    def _broken(settings, **kw):
         raise RuntimeError("dump failed")
 
-    monkeypatch.setattr(config_manager.Settings, "model_dump_json", _broken)
+    monkeypatch.setattr(config_manager, "to_dict", _broken)
     with pytest.raises(RuntimeError):
         mgr.save()
     monkeypatch.undo()
@@ -95,7 +96,11 @@ def test_recovery_from_valid_backup(cfg, monkeypatch):
     cfg.write_text("ГАРБАЖ", encoding="utf-8")
     bak = cfg.with_suffix(".json.bak")
     bak.write_text(
-        Settings().model_dump_json(indent=2, exclude_none=True),
+        json.dumps(
+            to_dict(Settings(), mode="json", exclude_none=True),
+            indent=2,
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
     # отличим восстановление от дефолтов: меняем поле в бэкапе
