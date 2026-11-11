@@ -157,24 +157,13 @@ def test_fm_listing_cache_is_capped(qapp):
 # ── DB Viewer: «Все» усекается с явной пометкой ──────────────────────────────
 
 def _fake_db_conn(total_rows: int, batch: int = 200):
-    class _Cur:
-        def execute(self, *a, **k):
-            pass
+    class _Conn:
+        def query_full(self, sql, params=None):
+            rows = [(i, f"v{i}") for i in range(total_rows)]
+            return {'columns': ['id', 'v'], 'rows': rows,
+                    'affected': total_rows}
 
-        def fetchmany(self, size):
-            nonlocal served
-            if served >= total_rows:
-                return []
-            chunk = min(size, total_rows - served)
-            served += chunk
-            return [(i, f"v{i}") for i in range(served - chunk, served)]
-
-        def fetchone(self):
-            return (total_rows,)
-
-    served = 0
-    conn = types.SimpleNamespace(cursor=lambda: _Cur())
-    return conn
+    return _Conn()
 
 
 def _fake_meta():
@@ -521,7 +510,7 @@ def test_delete_on_close_flags_are_pinned():
 
     checks = {
         "src/cashcontrol/builtin/db_viewer/data_grid.py": 239,
-        "src/cashcontrol/builtin/db_viewer/sql_console.py": 491,
+        "src/cashcontrol/builtin/db_viewer/sql_console.py": 541,
         "src/cashcontrol/builtin/db_viewer/data_panel.py": 676,
         "src/cashcontrol/gui/widgets/virtual_keyboard.py": 620,
         "src/cashcontrol/gui/feedback.py": 478,

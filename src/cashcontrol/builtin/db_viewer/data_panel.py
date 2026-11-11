@@ -4,8 +4,6 @@ from __future__ import annotations
 import contextlib
 import csv
 
-from psycopg2 import extras as pgextras
-from psycopg2 import sql as pgsql
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
     QKeySequence,
@@ -36,7 +34,11 @@ from cashcontrol.builtin.db_viewer.sql import (
     _QUICK_FILTERS,
     _build_where,
     _export_rows,
+    _ident,
+    _insert_batch,
     _load_page,
+    _pg_type,
+    _py_to_param,
     _search_where,
 )
 from cashcontrol.builtin.db_viewer.storage import _DbError, _icon
@@ -556,33 +558,31 @@ class _DataPanel(QWidget):  # Открытая таблица: фильтр-ст
         pk = list(self._meta['pk'])
 
         def job(conn, worker):
-            t = pgsql.SQL('{}.{}').format(pgsql.Identifier(schema),
-                                          pgsql.Identifier(table))
-            cur = conn.cursor()
+            qtable = _ident(schema) + '.' + _ident(table)
+            types = {c['name']: _pg_type(c['type']) for c in columns}
             n = 0
             if kind == 'update':
                 for key, cells in payload.items():
-                    sets = pgsql.SQL(', ').join(
-                        pgsql.SQL('{} = %s').format(
-                            pgsql.Identifier(columns[c]['name']))
-                        for c, v in cells)
-                    cond = pgsql.SQL(' AND ').join(
-                        pgsql.SQL('{} = %s').format(pgsql.Identifier(p))
-                        for p in pk)
-                    cur.execute(pgsql.SQL(
-                        'UPDATE {t} SET {sets} WHERE {cond}')
-                        .format(t=t, sets=sets, cond=cond),
-                        [v for c, v in cells] + list(key))
-                    n += cur.rowcount
+                    sets = ', '.join(
+                        f'{_ident(columns[c]["name"])} '
+                        f'= ((${i + 1}::text)::{types[columns[c]["name"]]})'
+                        for i, (c, v) in enumerate(cells))
+                    cond = ' AND '.join(
+                        f'{_ident(p)} '
+                        f'= ((${len(cells) + j + 1}::text)::{types[p]})'
+                        for j, p in enumerate(pk))
+                    params = [_py_to_param(v) for c, v in cells] \
+                        + [_py_to_param(k) for k in key]
+                    n += conn.execute_params(
+                        f'UPDATE {qtable} SET {sets} WHERE {cond}', params)
             else:
                 for key in payload:
-                    cond = pgsql.SQL(' AND ').join(
-                        pgsql.SQL('{} = %s').format(pgsql.Identifier(p))
-                        for p in pk)
-                    cur.execute(pgsql.SQL('DELETE FROM {t} WHERE {cond}')
-                                .format(t=t, cond=cond), list(key))
-                    n += cur.rowcount
-            conn.commit()
+                    cond = ' AND '.join(
+                        f'{_ident(p)} = ((${j + 1}::text)::{types[p]})'
+                        for j, p in enumerate(pk))
+                    n += conn.execute_params(
+                        f'DELETE FROM {qtable} WHERE {cond}',
+                        [_py_to_param(k) for k in key])
             return n
 
         self._busy(True)
@@ -650,7 +650,7 @@ class _DataPanel(QWidget):  # Открытая таблица: фильтр-ст
             quick_where = builder(self._meta['columns'], self._search_column)
             if quick_where is not None:
                 clauses.append(quick_where)
-        where = pgsql.SQL(' AND ').join(clauses) if clauses else None
+        where = ' AND '.join(clauses) if clauses else None
         columns = self._meta['columns']
 
         def job(conn, worker):
@@ -681,13 +681,9 @@ class _DataPanel(QWidget):  # Открытая таблица: фильтр-ст
         def job(conn, worker):
             mapped = [(j, t) for j, t in enumerate(opts['mapping'])
                       if t is not None]
-            ins = pgsql.SQL('INSERT INTO {t} ({cols}) VALUES %s').format(
-                t=pgsql.SQL('{}.{}').format(pgsql.Identifier(self.schema),
-                                            pgsql.Identifier(self.table)),
-                cols=pgsql.SQL(', ').join(
-                    pgsql.Identifier(self._meta['columns'][t]['name'])
-                    for j, t in mapped))
-            cur = conn.cursor()
+            qtable = _ident(self.schema) + '.' + _ident(self.table)
+            cols = ', '.join(_ident(self._meta['columns'][t]['name'])
+                             for j, t in mapped)
             rows = []
             inserted = 0
             with open(opts['path'], encoding=opts['encoding'], newline='') as f:
@@ -698,15 +694,14 @@ class _DataPanel(QWidget):  # Открытая таблица: фильтр-ст
                     rows.append(tuple(None if j >= len(line) or line[j].strip() == ''
                                       else line[j] for j, t in mapped))
                     if len(rows) >= 500:
-                        pgextras.execute_values(cur, ins, rows)
-                        inserted += cur.rowcount
+                        inserted += _insert_batch(conn, qtable, cols, rows,
+                                                  self._meta, mapped)
                         rows = []
                         if worker is not None and worker.isInterruptionRequested():
                             raise _DbError('отменено')
             if rows:
-                pgextras.execute_values(cur, ins, rows)
-                inserted += cur.rowcount
-            conn.commit()
+                inserted += _insert_batch(conn, qtable, cols, rows,
+                                          self._meta, mapped)
             return inserted
         self._busy(True)
         w = _Worker(self._factory, job, database=self.database, parent=self)

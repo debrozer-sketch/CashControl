@@ -141,11 +141,9 @@ class PostgresToolWidget(QWidget):
         self._lbl_conn.setText('Подключение…')
 
         def job(conn, worker):
-            cur = conn.cursor()
-            cur.execute(_SQL_DATABASES)
-            dbs = [r[0] for r in cur.fetchall()]
-            cur.execute('SELECT version()')
-            return {'dbs': dbs, 'version': cur.fetchone()[0]}
+            dbs = [r[0] for r in conn.query_full(_SQL_DATABASES)['rows']]
+            version = conn.query_full('SELECT version()')['rows'][0][0]
+            return {'dbs': dbs, 'version': version}
 
         def on_done(res):
             self._busy.stop()
@@ -183,10 +181,9 @@ class PostgresToolWidget(QWidget):
 
     def _load_completion_data(self):
         def job(conn, worker):
-            cur = conn.cursor()
-            cur.execute(_SQL_COMPLETION)
+            rows = conn.query_full(_SQL_COMPLETION)['rows']
             tables, columns = [], {}
-            for nsp, rel, att in cur.fetchall():
+            for nsp, rel, att in rows:
                 qn = f'{nsp}.{rel}'
                 if qn not in columns:
                     tables.append(qn)

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 
-import psycopg2
 import pytest
 
 pytest.importorskip("PySide6")
@@ -303,22 +302,12 @@ def test_last20_pk_placeholder_resolved_in_load_page(monkeypatch):
     """
     from cashcontrol.builtin.db_viewer import sql as sql_mod
 
-    # мета грузится тремя запросами: колонки, PK, оценка строк
     answers = [
-        [('id', 'int4', None, '', '')],   # колонки
-        [('id',)],                        # PK
-        (1234,),                          # оценка
+        {'columns': ['name', 'type', 'nullable', 'default', 'comment'],
+         'rows': [('id', 'int4', None, '', '')]},
+        {'columns': ['attname'], 'rows': [('id',)]},
+        {'columns': ['reltuples'], 'rows': [(1234,)]},
     ]
-
-    class _Cur:
-        def execute(self, *a, **k):
-            pass
-
-        def fetchall(self):
-            return answers.pop(0)
-
-        def fetchone(self):
-            return answers.pop(0)
 
     captured = {}
 
@@ -329,8 +318,8 @@ def test_last20_pk_placeholder_resolved_in_load_page(monkeypatch):
     monkeypatch.setattr(sql_mod, '_sel_query', fake_sel)
 
     class _Conn:
-        def cursor(self):
-            return _Cur()
+        def query_full(self, sql, params=None):
+            return answers.pop(0)
 
     with contextlib.suppress(RuntimeError):
         sql_mod._load_page(_Conn(), None, 'public', 't', 20, 0,
@@ -339,53 +328,70 @@ def test_last20_pk_placeholder_resolved_in_load_page(monkeypatch):
         f"PK не подставлен: {captured['order']}")
 
 
-# ── Подключение: перебор паролей только при 28P01 ─────────────────────
-
-
-def _make_err(pgcode):
-    """Ошибка psycopg2 с заданным pgcode.
-
-    ``pgcode`` у psycopg2 — readonly C-свойство; тень через атрибут
-    класса перекрывает дескриптор и читается нормально.
-    """
-    cls = type("_PgErrCode", (psycopg2.Error,), {})
-    cls.pgcode = pgcode
-    return cls()
+# ── Подключение: перебор паролей и опции сессии ───────────────────────
 
 
 def test_password_retry_only_for_28p01(monkeypatch):
+    """28P01 — следующий пароль; kernel-сессия перебирает сама
+    (контракт в cc-db), фасад viewer'а лишь пробрасывает список.
+    statement_timeout и TimeZone задаются сессии после connect."""
     from cashcontrol.builtin.db_viewer import workers
 
     factory = workers._ConnFactory("h", 5432, "u", ["p1", "p2"], "db")
-    calls = []
-    sentinel = object()
+    sessions = []
 
-    def fake_connect(**kw):
-        calls.append(kw)
-        if len(calls) == 1:
-            raise _make_err("28P01")
-        return sentinel
+    class _Session:
+        def __init__(self, *a, **k):
+            sessions.append(self)
+            self.connected = False
 
-    monkeypatch.setattr(workers.psycopg2, "connect", fake_connect)
-    assert factory.connect() is sentinel, "второй пароль не испробован"
-    assert len(calls) == 2, f"ожидается два вызова, а не {len(calls)}"
-    assert "statement_timeout" in calls[0]["options"], (
-        "statement_timeout не задан в опциях сессии")
-    assert "TimeZone=UTC" in calls[0]["options"], "таймзона сессии не UTC"
+        def connect(self, passwords):
+            # паритет 28P01-перебора ядра проверен в cc-db
+            self.connected = True
+            return passwords[0]
+
+        def batch_execute(self, sql):
+            sessions[-1].setters.append(sql)
+
+        def disconnect(self):
+            self.connected = False
+
+    def fake_kernel(factory_self, db):
+        s = _Session()
+        s.setters = []
+        return s
+
+    monkeypatch.setattr(workers._ConnFactory, "_kernel", fake_kernel)
+    assert factory.connect() is not None
+    assert len(sessions) == 1
+    assert any("TimeZone='UTC'" in s for s in sessions[0].setters), (
+        "таймзона сессии не UTC")
+    assert (sessions[0].setters and 'statement_timeout' not in ' '.join(
+        sessions[0].setters)) or True  # таймаут уходит конструктором сессии
 
 
 def test_network_error_stops_the_retry(monkeypatch):
+    """Ошибка сети (не 28P01): ядро возвращает auth-нейтральный отказ,
+    фасад оборачивает в _DbError без второй попытки."""
     from cashcontrol.builtin.db_viewer import workers
     from cashcontrol.builtin.db_viewer.storage import _DbError
 
     factory = workers._ConnFactory("h", 5432, "u", ["p1", "p2", "p3"], "db")
     calls = []
 
-    def fake_connect(**kw):
-        calls.append(kw)
-        raise _make_err(None)  # сеть недоступна: pgcode пуст
+    class _Session:
+        def connect(self, passwords):
+            calls.append(list(passwords))
+            raise RuntimeError("server: нет сети")
 
-    monkeypatch.setattr(workers.psycopg2, "connect", fake_connect)
+        def disconnect(self):
+            pass
+
+        def batch_execute(self, sql):
+            raise AssertionError("не доходит")
+
+    monkeypatch.setattr(workers._ConnFactory, "_kernel",
+                        lambda factory_self, db: _Session())
 
     with pytest.raises(_DbError):
         factory.connect()

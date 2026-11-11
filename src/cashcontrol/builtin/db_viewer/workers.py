@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 
-import psycopg2
 from PySide6.QtCore import QThread, Signal
 
 from cashcontrol.builtin.db_viewer.formatting import _human
@@ -11,7 +10,8 @@ from cashcontrol.builtin.db_viewer.storage import _DbError
 
 # Сервер снимает запрос, работающий дольше этого лимита (миллисекунды).
 # Без него зависший SELECT жил бы вечно: воркер нельзя прервать посреди
-# cur.execute(), и единственным средством был terminate() потока.
+# execute, и единственным средством был terminate() потока.
+# Kernel-сессия гасит запрос CancelRequest'ом, соединение живёт.
 STATEMENT_TIMEOUT_MS = 120_000
 
 # Часовой пояс сессии. timestamptz иначе читается и пишется в разных зонах:
@@ -21,7 +21,7 @@ STATEMENT_TIMEOUT_MS = 120_000
 SESSION_TIMEZONE = 'UTC'
 
 
-class _ConnFactory:  # Соединение psycopg2; пароли перебираются до первого успеха.
+class _ConnFactory:  # Соединение ядра (cashcore.DbSession); пароли перебираются до первого успеха.
 
     def __init__(self, host, port, user, passwords, database):
         self.host, self.port, self.user = host, int(port), user
@@ -30,32 +30,30 @@ class _ConnFactory:  # Соединение psycopg2; пароли переби�
 
     def connect(self, database=None):
         db = database or self.database
-        last = None
-        for pw in self.passwords:
-            try:
-                conn = psycopg2.connect(
-                    host=self.host, port=self.port,
-                    user=self.user, password=pw, dbname=db,
-                    connect_timeout=5,
-                    application_name='CashControl',
-                    client_encoding='UTF8',
-                    # statement_timeout спасает от вечного SELECT,
-                    # TimeZone — от сдвига timestamptz при сохранении.
-                    options=f'-c statement_timeout={STATEMENT_TIMEOUT_MS} '
-                            f'-c TimeZone={SESSION_TIMEZONE}')
-                with contextlib.suppress(Exception):
-                    conn.autocommit = False
-                return conn
-            except psycopg2.Error as e:
-                last = e
-                if getattr(e, 'pgcode', None) != '28P01':
-                    # 28P01 — неверный пароль, есть смысл пробовать следующий.
-                    # Любая другая ошибка (сеть, отсутствие базы, права)
-                    # воспроизводится со всеми паролями: перебор просто
-                    # умножал паузу на N паролей.
-                    break
-        raise _DbError(f'Нет соединения с {self.user}@{self.host}:{self.port}/{db}: '
-                       + (_human(last) if last else 'нет паролей'))
+        conn = self._kernel(db)
+        try:
+            conn.connect(self.passwords)
+        except Exception as e:
+            conn.disconnect()
+            raise _DbError(f'Нет соединения с {self.user}@{self.host}:{self.port}/{db}: '
+                           + _human(e)) from e
+        try:
+            # TimeZone/UTC — паритет options psycopg2-версии: timestamptz
+            # читается и пишется в одной зоне (см. SESSION_TIMEZONE).
+            conn.batch_execute(f"SET TimeZone='{SESSION_TIMEZONE}'")
+        except Exception as e:
+            conn.disconnect()
+            raise _DbError(f'Нет соединения с {self.user}@{self.host}:{self.port}/{db}: '
+                           + _human(e)) from e
+        return conn
+
+    def _kernel(self, db):
+        from cashcontrol.core.native import cashcore
+
+        return cashcore.DbSession(
+            self.host, self.port, self.user, db,
+            connect_timeout_s=5.0,
+            query_timeout_s=STATEMENT_TIMEOUT_MS / 1000.0)
 
 
 class _Worker(QThread):  # Выполняет fn(conn, worker) в отдельном потоке; отменяем при закрытии.
@@ -82,16 +80,17 @@ class _Worker(QThread):  # Выполняет fn(conn, worker) в отдельн
             self._conn = None
             if conn is not None:
                 with contextlib.suppress(Exception):
-                    conn.close()
+                    conn.disconnect()
 
     def cancel(self, wait_ms=1500):
         self.requestInterruption()
         if self.isRunning():
-            # conn.cancel() асинхронно снимает текущий запрос: сервер шлёт
-            # ошибку, поток сам выходит через finally и закрывает соединение.
-            # terminate() рвал поток посреди чего угодно — finally не
-            # выполнялся, соединение с открытой транзакцией оставалось
-            # висеть на кассе, а при записи в БД батч обрывался без rollback.
+            # cancel() гасит текущий запрос CancelRequest'ом: сервер шлёт
+            # ошибку, поток сам выходит через finally и закрывает
+            # соединение. terminate() рвал поток посреди чего угодно —
+            # finally не выполнялся, соединение с открытой транзакцией
+            # оставалось висеть на кассе, а при записи в БД батч обрывался
+            # без rollback.
             conn = self._conn
             if conn is not None:
                 with contextlib.suppress(Exception):

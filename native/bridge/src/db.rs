@@ -115,6 +115,7 @@ impl DbSession {
         })?;
         let result = pyo3::types::PyDict::new(py);
         result.set_item("columns", full.columns)?;
+        result.set_item("affected", full.affected)?;
         let rows: Vec<Vec<PyObject>> = full
             .rows
             .into_iter()
