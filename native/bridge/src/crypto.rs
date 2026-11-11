@@ -44,3 +44,37 @@ pub(crate) fn dpapi_unprotect<'a>(
     Some(PyBytes::new(py, &opened))
 }
 
+// --- Fernet (кусочек 9) ---
+
+#[pyfunction]
+pub(crate) fn fernet_generate_key(py: Python<'_>) -> PyResult<String> {
+    py.allow_threads(|| Ok(cc_crypto::fernet::generate_key()))
+}
+
+#[pyfunction]
+pub(crate) fn fernet_encrypt(
+    py: Python<'_>,
+    key: &str,
+    plaintext: &str,
+) -> PyResult<String> {
+    let f = cc_crypto::fernet::Fernet::new(key)
+        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    let token = py.allow_threads(|| f.encrypt(plaintext.as_bytes()));
+    Ok(token)
+}
+
+#[pyfunction]
+pub(crate) fn fernet_decrypt(
+    py: Python<'_>,
+    key: &str,
+    token: &str,
+) -> PyResult<String> {
+    let f = cc_crypto::fernet::Fernet::new(key)
+        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    let plain = py
+        .allow_threads(|| f.decrypt(token))
+        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    String::from_utf8(plain)
+        .map_err(|err| PyRuntimeError::new_err("invalid_token: не utf-8"))
+}
+

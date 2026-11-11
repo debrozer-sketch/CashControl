@@ -103,5 +103,7 @@ fn take_blob(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     }
 }
 
+pub mod fernet;
+
 #[cfg(test)]
 mod tests;

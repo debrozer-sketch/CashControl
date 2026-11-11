@@ -59,6 +59,8 @@ SKIP_PKGS = {
     # cffi (чистый пакет) не нужен, но cryptography грузит
     # _cffi_backend.pyd из-под rust-биндингов — pyd сохраняем
     "cffi", "pycparser",
+    # fernet в ядре (кусочек 9): cryptography+_cffi_backend сняты
+    "cryptography", "_cffi_backend",
     # FM/передачи на kernel-shell/SCP (кусочек 8): asyncssh не нужен
     # (его deps — cryptography, остаётся до куска 9: fernet-блобы)
     "asyncssh",
