@@ -17,6 +17,7 @@ import re
 from typing import TYPE_CHECKING
 
 from cashcontrol.core.cash_types import has_feature
+from cashcontrol.core.info.collectors._hw_batch import read_hw_batch
 from cashcontrol.core.info.collectors._logging import log_collect_error, logger
 
 if TYPE_CHECKING:
@@ -61,15 +62,16 @@ class CustomerDisplayCollector:
             return info
 
         try:
-            result = await session.ssh.execute(f"cat {XML_PATH}")
-            if not result.success:
+            sections = await read_hw_batch(session)
+            xml = sections.get("display", "")
+            if not xml:
                 info["display_error"] = "Файл конфигурации не найден"
                 return info
 
             # Find port property via regex (more robust than full XML parse)
             match = re.search(
                 r'<property\s+key\s*=\s*"port"\s+value\s*=\s*"([^"]*)"',
-                result.stdout,
+                xml,
             )
             if not match:
                 info["display_error"] = "Параметр port не найден"

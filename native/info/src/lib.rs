@@ -4,6 +4,7 @@
 //! и psql-чтение (guard read-only на уровне ядра). Без сети, без
 //! async, без зависимостей — std only.
 
+pub mod batch;
 pub mod probe;
 pub mod psql;
 

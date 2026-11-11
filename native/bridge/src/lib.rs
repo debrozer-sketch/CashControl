@@ -37,6 +37,8 @@ fn cashcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<db::DbSession>()?;
     m.add_function(wrap_pyfunction!(info::info_build_probe, m)?)?;
     m.add_function(wrap_pyfunction!(info::info_parse_probe, m)?)?;
+    m.add_function(wrap_pyfunction!(info::info_build_hw_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(info::info_parse_hw_batch, m)?)?;
     m.add_function(wrap_pyfunction!(info::psql_build_read_command, m)?)?;
     m.add_function(wrap_pyfunction!(info::psql_read_only_violation, m)?)?;
     m.add_function(wrap_pyfunction!(info::psql_interpret, m)?)?;

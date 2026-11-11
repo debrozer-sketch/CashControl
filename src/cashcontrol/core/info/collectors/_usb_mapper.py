@@ -147,7 +147,9 @@ def lookup_device_by_path(
 
 
 async def check_usb_connected(
-    session: CashSession, device_info: dict | None
+    session: CashSession,
+    device_info: dict | None,
+    found_ids: set[str] | None = None,
 ) -> bool | None:
     """
     Check if USB device is physically connected via /sys/bus/usb/devices.
@@ -155,6 +157,9 @@ async def check_usb_connected(
     Args:
         session:     Connected CashSession (SSH)
         device_info: Device info dict with "usb_ids" list, or None
+        found_ids:   Предзаполненное множество vendor:product (из
+            kernel-батча, кусок 6). None — листинг отдельным execute
+            (обратная совместимость).
 
     Returns:
         True  — device found in USB tree
@@ -169,22 +174,23 @@ async def check_usb_connected(
         return None
 
     try:
-        cmd = (
-            'for dev in /sys/bus/usb/devices/*; do '
-            '[ -f "$dev/idVendor" -a -f "$dev/idProduct" ] && '
-            'echo "$(cat $dev/idVendor):$(cat $dev/idProduct)"; '
-            'done'
-        )
-        result = await session.ssh.execute(cmd)
-        if not result.success:
-            return None
+        if found_ids is None:
+            cmd = (
+                'for dev in /sys/bus/usb/devices/*; do '
+                '[ -f "$dev/idVendor" -a -f "$dev/idProduct" ] && '
+                'echo "$(cat $dev/idVendor):$(cat $dev/idProduct)"; '
+                'done'
+            )
+            result = await session.ssh.execute(cmd)
+            if not result.success:
+                return None
 
-        # Build set of found vendor:product IDs (lowercase, no 0x prefix)
-        found_ids: set[str] = set()
-        for line in result.stdout.splitlines():
-            line = line.strip().lower()
-            if ":" in line:
-                found_ids.add(line)
+            # Build set of found vendor:product IDs (lowercase, no 0x prefix)
+            found_ids = set()
+            for line in result.stdout.splitlines():
+                line = line.strip().lower()
+                if ":" in line:
+                    found_ids.add(line)
 
         for expected in expected_ids:
             # Normalise: "05e0:1701" or "SV05e0P1701" → "05e0:1701"

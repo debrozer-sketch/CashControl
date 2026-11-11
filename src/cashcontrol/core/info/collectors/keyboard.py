@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING
 
 from cashcontrol.core.cash_types import has_feature
+from cashcontrol.core.info.collectors._hw_batch import read_hw_batch
 from cashcontrol.core.info.collectors._logging import log_collect_error
 
 if TYPE_CHECKING:
@@ -52,13 +53,14 @@ class KeyboardCollector:
             return info
 
         try:
-            result = await session.ssh.execute(f"cat {XML_PATH}")
-            if not result.success:
+            sections = await read_hw_batch(session)
+            xml = sections.get("keyboard", "")
+            if not xml:
                 info["keyboard_error"] = "Файл конфигурации не найден"
                 return info
 
             try:
-                root = ET.fromstring(result.stdout)
+                root = ET.fromstring(xml)
 
                 # Try with namespace first
                 model_elem = root.find(
