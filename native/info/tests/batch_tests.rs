@@ -84,3 +84,16 @@ fn parse_ignores_unknown_markers() {
     assert!(sections.contains_key("usb"));
     assert!(!sections.contains_key("future"));
 }
+
+#[test]
+fn parse_survives_separator_blanks_and_no_newline_files() {
+    // Реальный кейс .97: файл без завершающего '\n' — скрипт ставит
+    // пустую строку-разделитель перед каждым маркером.
+    let stdout = "\n===CC4HW:keyboard===\n</moduleConfig>\n\
+                  \n===CC4HW:display===\n<display/>\n\
+                  \n===CC4HW:usb===\n05e0:1701\n";
+    let sections = batch::parse_sections(stdout);
+    assert_eq!(sections.get("keyboard").map(String::as_str), Some("</moduleConfig>"));
+    assert_eq!(sections.get("display").map(String::as_str), Some("<display/>"));
+    assert_eq!(sections.get("usb").map(String::as_str), Some("05e0:1701"));
+}

@@ -24,7 +24,9 @@ const BASE: &str = "/home/tc/storage/crystal-cash/config";
 pub fn hw_script() -> String {
     let mut s = String::new();
     let mut section = |key: &str, cmd: &str| {
-        s.push_str(&format!("echo {SECTION_PREFIX}{key}===\n{cmd}\n"));
+        // echo "" перед маркером: файл без завершающего перевода
+        // строки склеил бы маркер с последней строкой содержимого.
+        s.push_str(&format!("echo \"\"\necho {SECTION_PREFIX}{key}===\n{cmd}\n"));
     };
     section(
         "keyboard",
@@ -79,14 +81,29 @@ pub fn parse_sections(stdout: &str) -> HashMap<&'static str, String> {
     ];
     let mut sections: HashMap<&'static str, String> = HashMap::new();
     let mut current: Option<&'static str> = None;
+    let mut close = |sections: &mut HashMap<&'static str, String>,
+                     current: &Option<&'static str>| {
+        // Пустая строка-разделитель скрипта осела в секции хвостовым
+        // '\n' — срезаем (сам файл хвостового '\n' в cat-выводе не
+        // даёт: lines() его не порождает).
+        if let Some(k) = current {
+            if let Some(e) = sections.get_mut(k) {
+                while e.ends_with('\n') {
+                    e.pop();
+                }
+            }
+        }
+    };
     for line in stdout.lines() {
         let line = line.trim_end_matches('\r');
         if line == SECTION_END {
+            close(&mut sections, &current);
             current = None;
             continue;
         }
         if let Some(rest) = line.strip_prefix(SECTION_PREFIX) {
             if let Some(key) = rest.strip_suffix("===") {
+                close(&mut sections, &current);
                 current = KNOWN.iter().copied().find(|k| *k == key);
                 if let Some(key) = current {
                     sections.entry(key).or_default();
@@ -102,5 +119,6 @@ pub fn parse_sections(stdout: &str) -> HashMap<&'static str, String> {
             entry.push_str(line);
         }
     }
+    close(&mut sections, &current);
     sections
 }
