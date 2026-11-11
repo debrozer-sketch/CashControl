@@ -13,8 +13,7 @@ dependencies = [
     "qasync>=0.27",
     "PySide6-Fluent-Widgets>=1.7",
     # Core / Network
-    # Data / Config
-    "pydantic>=2.9",
+    # Data / Config: настройки на dataclasses stdlib (кусочек 10)
     # Security: fernet живёт в ядре (cashcore.fernet_*, кусочек 9);
     # cryptography в venv нужна только тестам моста (dev)
     # VNC pixel conversion

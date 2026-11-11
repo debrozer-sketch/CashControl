@@ -10,9 +10,14 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-from pydantic import BaseModel, Field
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from cashcontrol.infrastructure.audit_logger import get_logger
+from cashcontrol.infrastructure.dc_models import from_dict, to_dict
 
 logger = get_logger()
 
@@ -24,12 +29,13 @@ VNC_CLIENT_NAMES = ("vncviewer_new", "vncviewer")
 WINSCP_CLIENT_NAMES = ("WinSCP",)
 
 
-class ConnectionSettings(BaseModel):
+@dataclass
+class ConnectionSettings:
     ssh_login: str = "tc"
-    ssh_passwords_encrypted: list[str] = Field(default_factory=list)
+    ssh_passwords_encrypted: list[str] = field(default_factory=list)
     ssh_port: int = 22
     db_login: str = "postgres"
-    db_passwords_encrypted: list[str] = Field(default_factory=list)
+    db_passwords_encrypted: list[str] = field(default_factory=list)
     db_port: int = 5432
     vnc_port: int = 5900
     timeout: float = 10.0
@@ -42,7 +48,8 @@ class ConnectionSettings(BaseModel):
     ssh_confirm_first_key: bool = True
 
 
-class ProgramsSettings(BaseModel):
+@dataclass
+class ProgramsSettings:
     ssh_client_path: str | None = None
     vnc_client_path: str | None = None
     winscp_path: str | None = None
@@ -76,12 +83,13 @@ class ProgramsSettings(BaseModel):
         return self._default_client(self.winscp_path, WINSCP_CLIENT_NAMES)
 
 
-class GeneralSettings(BaseModel):
+@dataclass
+class GeneralSettings:
     max_tabs: int = 10
     info_cache_ttl: int = 300
     # Сколько секций информации собирается одновременно. Живёт рядом с
     # info_cache_ttl, потому что оба параметра задают поведение сбора, а не
-    # подключения. Границы намеренно без Field(...): значения из правильно
+    # подключения. Границы намеренно без field(...): значения из правильно
     # написанного settings.json всегда нормальны, а неверное значение из
     # правки рукой не должно обнулять весь файл — ConfigManager._load при
     # ошибке валидации возвращает настройки по умолчанию целиком. Предел
@@ -92,23 +100,26 @@ class GeneralSettings(BaseModel):
     setup_completed: bool = False
 
 
-class VncPreviewSettings(BaseModel):
+@dataclass
+class VncPreviewSettings:
     quality: str = "Auto"
     color_level: str = "rgb222"
 
 
-class BuiltinSettings(BaseModel):
+@dataclass
+class BuiltinSettings:
     file_manager_start_dir: str = "/home/tc/storage"
     vnc_start_mode: str = "window"
     vnc_default_depth: int = 32
 
 
-class Settings(BaseModel):
-    connection: ConnectionSettings = Field(default_factory=ConnectionSettings)
-    programs: ProgramsSettings = Field(default_factory=ProgramsSettings)
-    general: GeneralSettings = Field(default_factory=GeneralSettings)
-    vnc_preview: VncPreviewSettings = Field(default_factory=VncPreviewSettings)
-    builtin: BuiltinSettings = Field(default_factory=BuiltinSettings)
+@dataclass
+class Settings:
+    connection: ConnectionSettings = field(default_factory=ConnectionSettings)
+    programs: ProgramsSettings = field(default_factory=ProgramsSettings)
+    general: GeneralSettings = field(default_factory=GeneralSettings)
+    vnc_preview: VncPreviewSettings = field(default_factory=VncPreviewSettings)
+    builtin: BuiltinSettings = field(default_factory=BuiltinSettings)
 
 
 class ConfigManager:
@@ -157,7 +168,7 @@ class ConfigManager:
         try:
             text = self._path.read_text(encoding="utf-8")
             data = json.loads(text)
-            settings = Settings.model_validate(data)
+            settings = from_dict(Settings, data)
         except Exception as e:
             return self._recover_after_corruption(e)
         self._last_good_text = text
@@ -194,7 +205,7 @@ class ConfigManager:
             try:
                 backup_text = backup.read_text(encoding="utf-8")
                 data = json.loads(backup_text)
-                settings = Settings.model_validate(data)
+                settings = from_dict(Settings, data)
             except Exception as backup_error:
                 logger.warning(
                     f"Резервная копия тоже повреждена ({backup_error}), "
@@ -267,7 +278,11 @@ class ConfigManager:
         он повреждён (rename в .corrupt не удался), повреждение
         перезаписало бы единственную хорошую копию.
         """
-        data = self._settings.model_dump_json(indent=2, exclude_none=True)
+        data = json.dumps(
+            to_dict(self._settings, mode="json", exclude_none=True),
+            indent=2,
+            ensure_ascii=False,
+        )
         json.loads(data)  # валидация
         self._path.parent.mkdir(parents=True, exist_ok=True)
         if self._last_good_text is not None:

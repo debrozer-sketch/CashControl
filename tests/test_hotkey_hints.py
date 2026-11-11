@@ -5,6 +5,9 @@
 кегль, ничего не перекрывается.
 """
 
+import os
+
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMainWindow
@@ -63,6 +66,10 @@ def test_controller_tracks_shift_state(qapp):
     assert got == [(True, False), (True, True), (True, False), (False, False)], got
 
 
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_legend_show_under_positions_below_anchor(qapp):
     """Шпаргалка появляется под панелью и не вылезает за окно."""
     from cashcontrol.gui.hotkey_hints import HotkeyHintLegend

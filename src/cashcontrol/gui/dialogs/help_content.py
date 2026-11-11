@@ -463,7 +463,7 @@ def _page_about() -> str:
   <tr><td>SSH</td><td>asyncssh</td></tr>
   <tr><td>PostgreSQL</td><td>asyncpg + psycopg2</td></tr>
   <tr><td>Шифрование</td><td>cryptography (Fernet)</td></tr>
-  <tr><td>Настройки</td><td>pydantic</td></tr>
+  <tr><td>Настройки</td><td>dataclasses (python stdlib)</td></tr>
 </table>
 
 <h2>Добавление скриншотов в справочник</h2>

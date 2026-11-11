@@ -29,6 +29,7 @@ from cashcontrol.builtin.file_manager.models import (
 )
 from cashcontrol.builtin.file_manager.service import RemoteFileService
 from cashcontrol.core.sftp import make_kernel_session
+from cashcontrol.infrastructure.dc_models import to_dict
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -142,7 +143,7 @@ async def cmd_ls(args: argparse.Namespace) -> int:
     try:
         items = await service.list_dir(args.path or "/")
         if args.json:
-            print(_json([item.model_dump(mode="json") for item in items]))
+            print(_json([to_dict(item, mode="json") for item in items]))
         else:
             items.sort(key=lambda item: (not item.is_dir, item.name.lower()))
             for item in items:
@@ -157,7 +158,7 @@ async def cmd_stat(args: argparse.Namespace) -> int:
     try:
         info = await service.stat(args.path)
         if args.json:
-            print(_json(info.model_dump(mode="json")))
+            print(_json(to_dict(info, mode="json")))
         else:
             print(info_row(info))
         return EXIT_OK

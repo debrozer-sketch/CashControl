@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from cashcontrol.core.cash_types.models import CashTypeDefinition
+from cashcontrol.infrastructure.dc_models import from_dict
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -49,7 +50,7 @@ def resolve_extends(raw: dict[str, CashTypeDefinition]) -> dict[str, CashTypeDef
         else:
             features |= node.features
         merged["features"] = features
-        child = CashTypeDefinition(**merged)
+        child = from_dict(CashTypeDefinition, merged)
         resolved[type_id] = child
         return child
 

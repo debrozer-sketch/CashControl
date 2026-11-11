@@ -19,9 +19,15 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
+
+# Окна Qt-тестов не должны появляться на рабочем столе: виджеты
+# (например, превью VNC) без этого рисуются поверх GUI и при сбое
+# теста зависают поверх всех окон без возможности закрыть.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 

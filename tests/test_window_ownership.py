@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -52,6 +53,10 @@ def test_vnc_client_window_is_independent(qapp):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="только Windows")
+@pytest.mark.skipif(
+    os.environ.get("QT_QPA_PLATFORM") == "offscreen",
+    reason="тесту нужен реальный оконный сервер (win32-свойства окна)",
+)
 def test_set_window_aumid_writes_the_property(qapp):
     """AUMID окна записывается реально, а не молча проглатывается.
 
