@@ -2,25 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
+from data.profiles import ProfileStore
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
     QFontComboBox,
+    QFormLayout,
     QSpinBox,
     QVBoxLayout,
 )
 
-from data.profiles import ProfileStore
-
 
 class SettingsDialog(QDialog):
-    def __init__(self, store: ProfileStore, parent: Optional[QDialog] = None) -> None:
+    def __init__(self, store: ProfileStore, parent: QDialog | None = None) -> None:
         super().__init__(parent)
         self._store = store
         self.setWindowTitle("Настройки")

@@ -9,15 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Optional
 
+from data.profiles import HostProfile, ProfileStore
 from PySide6.QtCore import QObject, Signal
-
+from terminal.emulator import TerminalEmulator
 
 from core.connection import SSHConnection
 from core.pty import PtyStream
-from data.profiles import HostProfile, ProfileStore
-from terminal.emulator import TerminalEmulator
 
 _LOG = logging.getLogger("ssh_term.core.session")
 
@@ -52,8 +50,8 @@ class TerminalSession(QObject):
         self,
         profile: HostProfile,
         store: ProfileStore,
-        emulator: Optional[TerminalEmulator] = None,
-        parent: Optional[QObject] = None,
+        emulator: TerminalEmulator | None = None,
+        parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.profile = profile
@@ -66,9 +64,9 @@ class TerminalSession(QObject):
             on_title=self._handle_title,
         )
 
-        self._conn: Optional[SSHConnection] = None
-        self._pty: Optional[PtyStream] = None
-        self._connect_task: Optional[asyncio.Task] = None
+        self._conn: SSHConnection | None = None
+        self._pty: PtyStream | None = None
+        self._connect_task: asyncio.Task | None = None
 
         self._output_buffer: list[str] = []
         self.stream_dump = None  # file handle сырого дампа (диагностика)
@@ -101,7 +99,7 @@ class TerminalSession(QObject):
             _LOG.info("connecting to %s:%s as %s …", self.profile.host, self.profile.port, self.profile.username)
             await self._conn.connect()
             _LOG.info("connected in %.2fs", asyncio.get_running_loop().time() - t0)
-        except Exception as exc:  # noqa: BLE001 - в UI показываем любую ошибку
+        except Exception as exc:
             _LOG.error("connect failed after %.2fs: %s", asyncio.get_running_loop().time() - t0, exc)
             self.connectionFailed.emit(str(exc))
             return
@@ -123,7 +121,7 @@ class TerminalSession(QObject):
         )
         try:
             self._pty.start()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _LOG.error("pty start failed: %s", exc)
             self.connectionFailed.emit(f"PTY: {exc}")
 
@@ -134,11 +132,11 @@ class TerminalSession(QObject):
         if self.stream_dump is not None:
             try:
                 self.stream_dump.write(text)
-            except Exception:  # noqa: BLE001 - дамп не должен ломать сессию
+            except Exception:
                 self.stream_dump = None
         try:
             self.emulator.feed(text)
-        except Exception:  # noqa: BLE001 - рендер/эмуляция не должны убивать PTY
+        except Exception:
             _LOG.exception("emulator feed failed (chunk skipped)")
         self.outputReceived.emit()
 
@@ -154,7 +152,7 @@ class TerminalSession(QObject):
             _LOG.warning("cannot open stream dump %s: %s", path, exc)
             self.stream_dump = None
 
-    def stop_stream_dump(self) -> Optional[Path]:
+    def stop_stream_dump(self) -> Path | None:
         f, self.stream_dump = self.stream_dump, None
         path = getattr(self, "_stream_dump_path", None)
         if f is not None:
@@ -180,7 +178,7 @@ class TerminalSession(QObject):
     def _handle_title(self, title: str) -> None:
         self.statusChanged.emit(title)
 
-    def _on_pty_closed(self, exit_status: Optional[int]) -> None:
+    def _on_pty_closed(self, exit_status: int | None) -> None:
         try:
             self.disconnected.emit(f"Сессия завершена (код {exit_status})")
         except RuntimeError:
@@ -211,5 +209,5 @@ class TerminalSession(QObject):
     async def _close_quietly(conn: SSHConnection) -> None:
         try:
             await asyncio.wait_for(conn.close(), timeout=3.0)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass

@@ -8,7 +8,6 @@ Tab/Enter — применить, ↑↓ — выбор, Esc — закрыть.
 from __future__ import annotations
 
 import html
-from typing import Optional
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFont, QKeyEvent
@@ -31,7 +30,7 @@ class SnippetPopup(QFrame):
     MAX_ITEMS = 8
     MAX_WIDTH = 420
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         # Qt.Tool: получает mouse events (в отличие от ToolTip) и не крадёт
         # фокус у терминала при show с WA_ShowWithoutActivating
         super().__init__(
@@ -41,7 +40,7 @@ class SnippetPopup(QFrame):
             | Qt.WindowType.WindowStaysOnTopHint,
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)  # noqa: B104 — macOS
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self._items: list = []  # Snippet-объекты
@@ -196,7 +195,7 @@ class SnippetPopup(QFrame):
         self._selected_index = self.list_widget.row(item)
         self._emit_selected()
 
-    def mouseMoveEvent(self, event: QEvent) -> None:  # noqa: N802
+    def mouseMoveEvent(self, event: QEvent) -> None:
         # hover мышью: подсветить пункт под курсором
         pos = self.list_widget.viewport().mapFromGlobal(event.globalPosition().toPoint())
         item = self.list_widget.itemAt(pos)
@@ -207,7 +206,7 @@ class SnippetPopup(QFrame):
                 self._apply_selection()
         super().mouseMoveEvent(event)
 
-    def mousePressEvent(self, event: QEvent) -> None:  # noqa: N802
+    def mousePressEvent(self, event: QEvent) -> None:
         # клик мимо пунктов — закрыть
         pos = self.list_widget.viewport().mapFromGlobal(event.globalPosition().toPoint())
         if self.list_widget.itemAt(pos) is None:

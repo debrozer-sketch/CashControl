@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
+from data.snippets import Snippet, SnippetStore
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -19,13 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from data.snippets import Snippet, SnippetStore
-
 
 class _SnippetEditDialog(QDialog):
     """Диалог добавления/правки одного сниппета."""
 
-    def __init__(self, snippet: Optional[Snippet] = None, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, snippet: Snippet | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Сниппет" if snippet else "Новый сниппет")
         self.setMinimumWidth(440)
@@ -63,7 +60,7 @@ class _SnippetEditDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def result_snippet(self) -> Optional[Snippet]:
+    def result_snippet(self) -> Snippet | None:
         name = self.edit_name.text().strip()
         command = self.edit_command.toPlainText().strip()
         if not name or not command:
@@ -79,7 +76,7 @@ class _SnippetEditDialog(QDialog):
 
 
 class SnippetManagerDialog(QDialog):
-    def __init__(self, store: SnippetStore, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, store: SnippetStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._store = store
         self.setWindowTitle("Сниппеты")

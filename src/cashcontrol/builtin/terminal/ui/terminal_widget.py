@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QActionGroup,
     QColor,
     QFont,
     QFontDatabase,
@@ -16,11 +17,9 @@ from PySide6.QtGui import (
     QKeyEvent,
     QPainter,
     QPaintEvent,
-    QActionGroup,
     QResizeEvent,
 )
 from PySide6.QtWidgets import QWidget
-
 from terminal.emulator import MouseEvent, TerminalEmulator, color_to_hex
 
 if TYPE_CHECKING:
@@ -84,7 +83,7 @@ class TerminalWidget(QWidget):
     bellRung = Signal()
     cursorModeChanged = Signal(str)  # "auto" | "normal" | "app"
 
-    def __init__(self, parent: Optional[QWidget] = None, emulator: Optional[TerminalEmulator] = None) -> None:
+    def __init__(self, parent: QWidget | None = None, emulator: TerminalEmulator | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -95,9 +94,9 @@ class TerminalWidget(QWidget):
             self.emulator = emulator
             self._own_emulator = False
             # подключаем колбэки виджета к чужому эмулятору
-            emulator._on_title = self._on_title  # noqa: SLF001
-            emulator._on_bell = self._on_bell  # noqa: SLF001
-            emulator._on_write_process = self._on_host_request  # noqa: SLF001
+            emulator._on_title = self._on_title
+            emulator._on_bell = self._on_bell
+            emulator._on_write_process = self._on_host_request
         else:
             self.emulator = TerminalEmulator(
                 cols=80,
@@ -112,13 +111,13 @@ class TerminalWidget(QWidget):
 
         # выделение
         self._selection_active = False
-        self._selection_start: Optional[tuple[int, int]] = None  # (глобальная строка, колка)
-        self._selection_end: Optional[tuple[int, int]] = None
-        self._pending_selection: Optional[tuple[int, int]] = None  # правый клик — позиция
+        self._selection_start: tuple[int, int] | None = None  # (глобальная строка, колка)
+        self._selection_end: tuple[int, int] | None = None
+        self._pending_selection: tuple[int, int] | None = None  # правый клик — позиция
 
         # мышь
-        self._mouse_button_down: Optional[Qt.MouseButton] = None
-        self._mouse_last_cell: Optional[tuple[int, int]] = None
+        self._mouse_button_down: Qt.MouseButton | None = None
+        self._mouse_last_cell: tuple[int, int] | None = None
 
         # перерисовка пачками: 30 fps, только если были данные (dirty).
         # _delayed_repaint сам снимает флаг, дублируя логику MainWindow._poll_sessions —
@@ -133,12 +132,12 @@ class TerminalWidget(QWidget):
         self._cursor_blink_visible = True
 
         # URL-детект (упрощённый)
-        self._url_at_cursor: Optional[str] = None
+        self._url_at_cursor: str | None = None
 
         # поведение (настраивается снаружи)
         self.copy_on_select = True
         # режим стрелок: None=авто (по DECCKM), "normal"=ESC[A, "app"=ESCOA
-        self.forced_cursor_mode: Optional[str] = None
+        self.forced_cursor_mode: str | None = None
         # лог ввода для диагностики (Ctrl+Alt+L toggle)
         self.input_log_enabled = False
         self._input_log: list[str] = []
@@ -173,9 +172,7 @@ class TerminalWidget(QWidget):
         # Backspace: убрать последний символ из накопленного слова
         if key == Qt.Key.Key_Backspace:
             self._typed_word = self._typed_word[:-1]
-        elif text and len(text) == 1 and text.isprintable() and not (
-            key in (Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape)
-        ):
+        elif text and len(text) == 1 and text.isprintable() and key not in (Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
             # одиночный печатаемый символ: дополняем слово.
             # Пробел = конец слова (команда ушла — сброс, кроме первого слова
             # строки, где фильтр по подстроке продолжаем)
@@ -248,10 +245,10 @@ class TerminalWidget(QWidget):
         font.setPointSizeF(point_size)
         self.set_font(font)
 
-    def _cols_px(self, cols: Optional[int] = None) -> int:
+    def _cols_px(self, cols: int | None = None) -> int:
         return self._cell_width * (cols or self.emulator.cols)
 
-    def _rows_px(self, rows: Optional[int] = None) -> int:
+    def _rows_px(self, rows: int | None = None) -> int:
         return self._cell_height * (rows or self.emulator.rows)
 
     def _recompute_grid(self) -> None:
@@ -276,7 +273,7 @@ class TerminalWidget(QWidget):
         self._dirty = True
         self._schedule_repaint()
 
-    def mark_closed(self, exit_status: Optional[int]) -> None:
+    def mark_closed(self, exit_status: int | None) -> None:
         self.closed.emit(exit_status if exit_status is not None else 0)
 
     # ==================== ВВОД С КЛАВИАТУРЫ ====================
@@ -335,7 +332,7 @@ class TerminalWidget(QWidget):
         else:
             super().keyPressEvent(event)
 
-    def _encode_key(self, key: int, text: str, modifiers: Qt.KeyboardModifiers) -> Optional[str]:
+    def _encode_key(self, key: int, text: str, modifiers: Qt.KeyboardModifiers) -> str | None:
         """Клавиша -> байты для PTY. None = не терминальная клавиша."""
         ctrl = modifiers & Qt.KeyboardModifier.ControlModifier
         alt = modifiers & Qt.KeyboardModifier.AltModifier
@@ -466,7 +463,7 @@ class TerminalWidget(QWidget):
             parts.append(chunk.rstrip())
         return "\n".join(parts)
 
-    def _normalized_selection(self) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+    def _normalized_selection(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
         if self._selection_start is None or self._selection_end is None:
             return None
         p1, p2 = self._selection_start, self._selection_end
@@ -482,7 +479,7 @@ class TerminalWidget(QWidget):
         chosen = menu.exec(global_pos)
         self._apply_context_choice(menu, chosen)
 
-    def _build_context_menu(self) -> "QMenu":
+    def _build_context_menu(self) -> QMenu:
         from PySide6.QtWidgets import QMenu
 
         menu = QMenu(self)
@@ -747,7 +744,7 @@ class TerminalWidget(QWidget):
         painter = QPainter(self)
         try:
             self._paint_contents(painter)
-        except Exception:  # noqa: BLE001 - рендер не должен уходить в спам-цикл
+        except Exception:
             import logging
 
             logging.getLogger("ssh_term.ui.terminal_widget").exception("paint failed")
@@ -871,7 +868,7 @@ class TerminalWidget(QWidget):
         cache[style] = result
         return result
 
-    def _hex_cached(self, color_attr: str) -> Optional[str]:
+    def _hex_cached(self, color_attr: str) -> str | None:
         """hex от pyte-цвета с кешем (палитра считается один раз)."""
         hex_cache = getattr(self, "_hex_cache", None)
         if hex_cache is None:
@@ -900,7 +897,7 @@ class TerminalWidget(QWidget):
         """Совместимость: (fg, bg) ячейки. bg всегда валиден."""
         return self._style_colors(self._style_key(ch, row, x))
 
-    def _qcolor(self, hex_str: Optional[str]) -> Optional[QColor]:
+    def _qcolor(self, hex_str: str | None) -> QColor | None:
         if not hex_str:
             return None
         return QColor(hex_str)
@@ -991,7 +988,7 @@ class TerminalWidget(QWidget):
             else:
                 self.setCursor(Qt.CursorShape.IBeamCursor)
 
-    def _url_under(self, pos: QPointF) -> Optional[str]:
+    def _url_under(self, pos: QPointF) -> str | None:
         row, col = self._global_cell_at(pos)
         line = self.emulator.line_at(row)
         if line is None:

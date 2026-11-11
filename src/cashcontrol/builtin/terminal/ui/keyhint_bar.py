@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontMetrics, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
@@ -15,11 +13,11 @@ class KeyHintBar(QWidget):
     STYLE_FLAT = "flat"      # просто текст
     STYLE_KEYS = "keys"      # ^N-стиль: ^N Подключить
 
-    def __init__(self, parent: Optional[QWidget] = None, style: str = STYLE_KEYS) -> None:
+    def __init__(self, parent: QWidget | None = None, style: str = STYLE_KEYS) -> None:
         super().__init__(parent)
         self._items: list[tuple[str, str]] = []
         self._style = style
-        self._hover_index: Optional[int] = None
+        self._hover_index: int | None = None
         self._click_handlers: list = []
 
         font = QFont()
@@ -107,7 +105,7 @@ class KeyHintBar(QWidget):
         if idx is not None and self._click_handlers[idx] is not None:
             self._click_handlers[idx]()
 
-    def _item_at(self, x_pos: float) -> Optional[int]:
+    def _item_at(self, x_pos: float) -> int | None:
         fm = QFontMetrics(self._font)
         x = 8
         for i, (key, label) in enumerate(self._items):

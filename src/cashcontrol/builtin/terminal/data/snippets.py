@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Optional
 
 from data.profiles import _JsonStore
 
@@ -47,7 +46,7 @@ class SnippetStore:
         items = [s for s in self._items if s.get("name") != name]
         self._store.set("snippets", items)
 
-    def search(self, query: str, scope: Optional[str] = None) -> list[Snippet]:
+    def search(self, query: str, scope: str | None = None) -> list[Snippet]:
         """Поиск по подстроке: имя > теги > тело команды."""
         q = query.lower().strip()
         result_name: list[Snippet] = []
@@ -56,9 +55,7 @@ class SnippetStore:
         for s in self.all():
             if scope is not None and s.scope not in ("global", scope):
                 continue
-            if not q:
-                result_name.append(s)
-            elif q in s.name.lower():
+            if not q or q in s.name.lower():
                 result_name.append(s)
             elif any(q in t.lower() for t in s.tags):
                 result_tag.append(s)

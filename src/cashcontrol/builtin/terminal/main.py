@@ -19,16 +19,31 @@ from datetime import date, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import qasync
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
-
-import qasync
 
 _RUNTIME_ROOT = Path(__file__).resolve().parent
 if str(_RUNTIME_ROOT) not in sys.path:
     sys.path.insert(0, str(_RUNTIME_ROOT))
 
-from ui.main_window import MainWindow
+# Шим pywin32 до любых импортов qfluentwidgets -> qframelesswindow
+# (его win32_utils ждёт модуль win32api; в dist pywin32 снят, реальную
+# реализацию даёт cashcontrol.infrastructure.pywin32_shim).
+# Шим pywin32 до любых импортов qfluentwidgets -> qframelesswindow
+# (его win32_utils ждёт модуль win32api; в dist pywin32 снят, реальную
+# реализацию даёт cashcontrol.infrastructure.pywin32_shim).
+# terminal/main.py -> _RUNTIME_ROOT=builtin/terminal; три уровня вверх —
+# корень пакета-обёртки (dev: src/, dist: runtime/app/).
+_app_root = _RUNTIME_ROOT.parent.parent.parent
+if (_app_root / "cashcontrol" / "infrastructure" / "pywin32_shim.py").is_file():
+    if str(_app_root) not in sys.path:
+        sys.path.insert(0, str(_app_root))
+    from cashcontrol.infrastructure.pywin32_shim import install
+
+    install()
+
+from ui.main_window import MainWindow  # noqa: E402 — путь собирается выше
 
 _LOG = logging.getLogger("ssh_term.main")
 

@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import logging
 from collections import namedtuple
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from cashcontrol.core.native import cashcore
 
@@ -38,7 +38,7 @@ _BASE16 = (
 )
 
 
-def color_to_hex(color: str, palette: tuple[str, ...] = _BASE16) -> Optional[str]:
+def color_to_hex(color: str, palette: tuple[str, ...] = _BASE16) -> str | None:
     """fg/bg из Char -> '#rrggbb'. None = системный (default)."""
     if color == "default":
         return None
@@ -72,6 +72,17 @@ class MouseEvent:
     action: str  # "press" | "drag" | "release"
 
 
+class _ScrollbackView:
+    """Тонкая обёртка над scrollback ядра: только len() — рендер
+    пользуется исключительно длиной, содержимое берёт через line_at."""
+
+    def __init__(self, vt: object) -> None:
+        self._vt = vt
+
+    def __len__(self) -> int:
+        return self._vt.total_lines() - self._vt.rows
+
+
 class TerminalEmulator:
     """VT100/xterm-256color эмулятор с scrollback, мышью и alt-screen.
 
@@ -85,9 +96,9 @@ class TerminalEmulator:
         cols: int = 80,
         rows: int = 24,
         scrollback_lines: int = _SCROLLBACK_DEFAULT,
-        on_title: Optional[Callable[[str], None]] = None,
-        on_bell: Optional[Callable[[], None]] = None,
-        on_write_process: Optional[Callable[[str], None]] = None,
+        on_title: Callable[[str], None] | None = None,
+        on_bell: Callable[[], None] | None = None,
+        on_write_process: Callable[[str], None] | None = None,
     ) -> None:
         self.cols = cols
         self.rows = rows
@@ -115,7 +126,7 @@ class TerminalEmulator:
         разбираются здесь и раздаются колбэкам."""
         try:
             self._vt.feed(text)
-        except Exception:  # noqa: BLE001
+        except Exception:
             _LOG.exception("kernel feed failed on chunk (%d chars)", len(text))
             return
         for kind, payload in self._vt.drain_events():
@@ -167,7 +178,7 @@ class TerminalEmulator:
 
     # ==================== РЕНДЕРУ ====================
 
-    def line_at(self, index: int) -> Optional[list[Char]]:
+    def line_at(self, index: int) -> list[Char] | None:
         """Строка экрана. В alt-режиме index = строка экрана (0..rows-1),
         иначе — глобальная: [scrollback ... | primary]. None — за пределами."""
         if index < 0:
@@ -190,6 +201,12 @@ class TerminalEmulator:
     def in_alternate(self) -> bool:
         return self._vt.in_alternate()
 
+    @property
+    def scrollback(self) -> _ScrollbackView:
+        """len()-совместимое представление scrollback для рендера
+        (раньше это был pyte-deque; ядро хранит строки у себя)."""
+        return _ScrollbackView(self._vt)
+
     # ==================== SCROLLBACK ====================
 
     def scroll_view(self, delta: int) -> None:
@@ -203,7 +220,7 @@ class TerminalEmulator:
 
     # ==================== МЫШЬ ====================
 
-    def mouse_bytes(self, ev: MouseEvent) -> Optional[str]:
+    def mouse_bytes(self, ev: MouseEvent) -> str | None:
         """Событие мыши -> escape-строка для хоста. None = не отправлять."""
         mode = self.mouse_mode
         if mode == 0:

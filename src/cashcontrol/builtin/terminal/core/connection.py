@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Optional
 
 from cashcontrol.core import hostkey_confirm
 from cashcontrol.core.native import cashcore
@@ -51,9 +50,9 @@ class SSHConnection:
         host: str,
         username: str,
         port: int = 22,
-        password: Optional[str] = None,
-        client_keys: Optional[list[str]] = None,
-        known_hosts_path: Optional[Path] = None,
+        password: str | None = None,
+        client_keys: list[str] | None = None,
+        known_hosts_path: Path | None = None,
         connect_timeout: float = 15.0,
         keepalive_interval: float = 15.0,
     ) -> None:
@@ -73,11 +72,11 @@ class SSHConnection:
             connect_timeout,
             keepalive_interval,
         )
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
 
         # заполняется после успешного коннекта
-        self.successful_password: Optional[str] = None
+        self.successful_password: str | None = None
         # врата отвергли decision="changed" (для текста ошибки host_key_mismatch)
         self._hostkey_changed = False
 
@@ -138,7 +137,7 @@ class SSHConnection:
                 await asyncio.wait_for(
                     asyncio.to_thread(self._bridge.disconnect), timeout=5.0
                 )
-            except (asyncio.TimeoutError, OSError):
+            except (TimeoutError, OSError):
                 pass
 
     def open_pty(self, cols: int, rows: int, term_type: str):
@@ -152,7 +151,7 @@ class SSHConnection:
     def _hostkey_gate(
         self,
         decision: str,
-        expected: Optional[str],
+        expected: str | None,
         algorithm: str,
         bits: int,
         fingerprint: str,
@@ -186,7 +185,7 @@ class SSHConnection:
         future = asyncio.run_coroutine_threadsafe(_ask(), self._loop)
         try:
             trusted = bool(future.result(timeout=_HOSTKEY_DIALOG_TIMEOUT))
-        except Exception:  # noqa: BLE001 - отказ безопаснее автодоверия
+        except Exception:
             _LOG.exception("TOFU dialog failed [host=%s]", self.host)
             trusted = False
         audit_log(

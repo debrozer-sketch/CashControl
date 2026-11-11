@@ -10,7 +10,6 @@ import asyncio
 import logging
 import platform
 from collections import deque
-from typing import Optional
 
 from PySide6.QtCore import QKeyCombination, QPoint, Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
@@ -51,6 +50,9 @@ def _to_key_combo(key_str: str) -> QKeyCombination:
     }
     qt_key = key_map.get(key, getattr(Qt, f"Key_{key}", Qt.Key_unknown))
     return QKeyCombination(mods, qt_key)
+from core.session import TerminalSession
+from data.profiles import HostProfile, ProfileStore
+from data.snippets import SnippetStore
 from PySide6.QtWidgets import (
     QInputDialog,
     QMainWindow,
@@ -59,17 +61,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-
 # Терминал живёт отдельным процессом (см. ssh_terminal_launcher.py), но
 # запускается тем же интерпретатором, поэтому cashcontrol в нём импортируется
 # так же, как в data/profiles.py. Обратная связь идёт через тот же API:
 # полоса встаёт над окном терминала.
 from cashcontrol.gui import feedback
 from cashcontrol.gui.notification_manager import Level
-
-from core.session import TerminalSession
-from data.profiles import HostProfile, ProfileStore
-from data.snippets import SnippetStore
 from ui.connect_dialog import ConnectDialog
 from ui.settings_dialog import SettingsDialog
 from ui.snippet_manager import SnippetManagerDialog
@@ -83,7 +80,7 @@ _SYS_MENU_MARKER = 0x0F00  # диапазон id для пунктов сист�
 class _TabBarWithMenu(QTabWidget):
     """Вкладки с контекстным меню (переименовать/дублировать/закрыть)."""
 
-    def __init__(self, main: "MainWindow") -> None:
+    def __init__(self, main: MainWindow) -> None:
         super().__init__()
         self._main = main
         self.setTabsClosable(True)
@@ -127,7 +124,8 @@ class MainWindow(QMainWindow):
         self.tabs = _TabBarWithMenu(self)
 
         # центральный виджет: вкладки + тонкая полоса подсказок внизу
-        from PySide6.QtWidgets import QVBoxLayout, QWidget as _QW
+        from PySide6.QtWidgets import QVBoxLayout
+        from PySide6.QtWidgets import QWidget as _QW
 
         from ui.keyhint_bar import KeyHintBar
 
@@ -290,7 +288,7 @@ class MainWindow(QMainWindow):
 
     # ==================== ПОДКЛЮЧЕНИЕ / ВКЛАДКИ ====================
 
-    def new_connection(self, profile: Optional[HostProfile] = None) -> None:
+    def new_connection(self, profile: HostProfile | None = None) -> None:
         if profile is None:
             dlg = ConnectDialog(self.store, self)
             if dlg.exec() != ConnectDialog.DialogCode.Accepted or dlg.profile is None:
@@ -520,7 +518,7 @@ class MainWindow(QMainWindow):
             if not isinstance(w, TerminalWidget):
                 continue
             font = QFont()
-            font.setFamily(s.font_family or w._font.family())  # noqa: SLF001
+            font.setFamily(s.font_family or w._font.family())
             font.setPointSizeF(s.font_size)
             w.set_font(font)
             w.copy_on_select = s.copy_on_select
@@ -547,7 +545,7 @@ class MainWindow(QMainWindow):
             text += "\r"
         w.paste_text(text)
 
-    def _show_snippet_search(self, widget: Optional[TerminalWidget] = None) -> None:
+    def _show_snippet_search(self, widget: TerminalWidget | None = None) -> None:
         """Быстрый выбор сниппета: список с фильтром (Ctrl+Space / ПКМ)."""
         items = self.snippets.all()
         if not items:
@@ -576,7 +574,7 @@ class MainWindow(QMainWindow):
         sc = QShortcut(QKeySequence(key), widget)
         sc.activated.connect(handler)
 
-    def _current_terminal(self) -> Optional[TerminalWidget]:
+    def _current_terminal(self) -> TerminalWidget | None:
         w = self.tabs.currentWidget()
         return w if isinstance(w, TerminalWidget) else None
 

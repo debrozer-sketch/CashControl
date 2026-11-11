@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
+from data.profiles import HostProfile, ProfileStore
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -16,16 +15,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from data.profiles import HostProfile, ProfileStore
-
 
 class ConnectDialog(QDialog):
     """Простой PuTTY-подобный диалог входа."""
 
-    def __init__(self, store: ProfileStore, parent: Optional[QDialog] = None) -> None:
+    def __init__(self, store: ProfileStore, parent: QDialog | None = None) -> None:
         super().__init__(parent)
         self._store = store
-        self.profile: Optional[HostProfile] = None
+        self.profile: HostProfile | None = None
 
         self.setWindowTitle("Новое подключение")
         self.setMinimumWidth(420)
@@ -83,7 +80,7 @@ class ConnectDialog(QDialog):
         self.edit_host.setFocus()
 
     def _on_profile_selected(self, index: int) -> None:
-        p: Optional[HostProfile] = self.combo_profiles.itemData(index)
+        p: HostProfile | None = self.combo_profiles.itemData(index)
         if p is None:
             return
         self.edit_host.setText(p.host)

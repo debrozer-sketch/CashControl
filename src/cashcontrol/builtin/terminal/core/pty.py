@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import gc
 import logging
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from PySide6.QtCore import QTimer
 
@@ -52,8 +52,8 @@ class PtyStream:
         rows: int = 24,
         cols: int = 80,
         term_type: str = "xterm-256color",
-        on_output: Optional[Callable[[str], None]] = None,
-        on_closed: Optional[Callable[[Optional[int]], None]] = None,
+        on_output: Callable[[str], None] | None = None,
+        on_closed: Callable[[int | None], None] | None = None,
     ) -> None:
         self._conn = conn
         self._rows = rows
@@ -63,7 +63,7 @@ class PtyStream:
         self._on_closed = on_closed
 
         self._pty = None  # cashcore.PtyBridge после start()
-        self._timer: Optional[QTimer] = None
+        self._timer: QTimer | None = None
         self._closed_fired = False
 
     # ---- properties ----
@@ -136,11 +136,11 @@ class PtyStream:
                         if self._on_closed is not None:
                             self._on_closed(event.get("exit_code"))
                     return
-        except Exception:  # noqa: BLE001 - мост/канал умер: гасим канал
+        except Exception:
             _LOG.exception("pty poll failed")
             self._fire_closed(None)
 
-    def _fire_closed(self, exit_code: Optional[int]) -> None:
+    def _fire_closed(self, exit_code: int | None) -> None:
         if self._closed_fired:
             return
         self._closed_fired = True
