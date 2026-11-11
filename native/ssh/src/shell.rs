@@ -103,6 +103,10 @@ impl ShellSession {
         let opened = tokio::time::timeout(self.default_timeout, handle.channel_open_session())
             .await
             .map_err(|_| SshError::Disconnected("таймаут открытия shell-канала".into()))??;
+        // Канал без программы: просим shell (паритет create_process _3).
+        // want_reply=false — как в pty.rs; реплай Success иначе вязнет
+        // во внутренней очереди канала и первый data() молчит.
+        opened.request_shell(false).await?;
         Ok(opened)
     }
 
@@ -122,7 +126,11 @@ impl ShellSession {
         let mut channel = self.ensure_channel().await?;
 
         let frame = ShellFrame::build(&token, command);
-        if tokio::time::timeout(effective, channel.data(frame.as_bytes()))
+        // Хвостовой '\n' ОБЯЗАТЕЛЕН: shell читает построчно, без него
+        // команда не отправляется (молчание до таймаута).
+        let mut line = frame.into_bytes();
+        line.push(b'\n');
+        if tokio::time::timeout(effective, channel.data(line.as_slice()))
             .await
             .is_err()
         {
