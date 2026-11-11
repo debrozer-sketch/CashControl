@@ -502,6 +502,35 @@ impl SshSession {
         self.shell.run(command, timeout).await
     }
 
+    /// SCP-загрузка на кассу (кусочек 8): протокол SCP-1, канал
+    /// `scp -t <path>`. Параллельные переносы одной сессии
+    /// сериализует вызывающий (transfer_section на Python-стороне).
+    pub async fn scp_upload(
+        &self,
+        local: &std::path::Path,
+        remote: &str,
+        preserve: bool,
+    ) -> Result<(), SshError> {
+        let _permit = self.acquire_permit().await?;
+        crate::scp::ScpTransfer::new(&self.shared)
+            .upload(local, remote, preserve)
+            .await
+    }
+
+    /// SCP-скачивание с кассы: канал `scp -f <path>`, возвращает
+    /// локальный путь результата (имя сервера при local-каталоге).
+    pub async fn scp_download(
+        &self,
+        remote: &str,
+        local: &std::path::Path,
+        preserve: bool,
+    ) -> Result<std::path::PathBuf, SshError> {
+        let _permit = self.acquire_permit().await?;
+        crate::scp::ScpTransfer::new(&self.shared)
+            .download(remote, local, preserve)
+            .await
+    }
+
     /// Подключение: handshake с TOFU, перебор паролей. Возвращает
     /// пароль, на котором вошли. Сериализовано (второй connect ждёт
     /// первый — паритет _connect_lock _3).

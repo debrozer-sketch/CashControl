@@ -7,6 +7,7 @@
 pub mod known_hosts;
 pub mod pty;
 pub mod pty_decoder;
+pub mod scp;
 pub mod session;
 pub mod shell;
 pub mod sftp;
