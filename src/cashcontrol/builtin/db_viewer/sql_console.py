@@ -39,10 +39,62 @@ from cashcontrol.builtin.db_viewer.constants import _HISTORY_LIMIT, _MAX_CONSOLE
 from cashcontrol.builtin.db_viewer.data_grid import _DataGrid
 from cashcontrol.builtin.db_viewer.formatting import _c, _mono
 from cashcontrol.builtin.db_viewer.sql import _csv_cell, _json_value
-from cashcontrol.builtin.db_viewer.storage import _DbError, _icon, _load_json, _save_json
+from cashcontrol.builtin.db_viewer.storage import _icon, _load_json, _save_json
 from cashcontrol.builtin.db_viewer.workers import _Worker
 from cashcontrol.gui import feedback
 from cashcontrol.gui.notification_manager import Level
+
+
+def _multi_statement(sql):
+    """True, если в тексте больше одной команды (';' вне строк и
+    комментариев, хвостовой не считается). Prepare ядра принимает
+    только одиночные команды."""
+    in_s = in_d = in_lc = in_bc = False
+    stmts = 0
+    cur = ''
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        nxt = sql[i + 1] if i + 1 < n else ''
+        if in_lc:
+            if ch == '\n':
+                in_lc = False
+        elif in_bc:
+            if ch == '*' and nxt == '/':
+                in_bc = False
+                i += 1
+        elif in_s:
+            if ch == "'":
+                if nxt == "'":
+                    i += 1
+                else:
+                    in_s = False
+        elif in_d:
+            if ch == '"':
+                in_d = False
+        elif ch == '-' and nxt == '-':
+            in_lc = True
+            i += 1
+        elif ch == '/' and nxt == '*':
+            in_bc = True
+            i += 1
+        elif ch == "'":
+            in_s = True
+        elif ch == '"':
+            in_d = True
+        elif ch == ';':
+            if cur.strip():
+                stmts += 1
+                cur = ''
+            i += 1
+            continue
+        cur += ch
+        i += 1
+    if cur.strip():
+        stmts += 1
+    return stmts > 1
+
 
 _SQL_KEYWORDS = ['SELECT', 'FROM', 'WHERE', 'GROUP', 'BY', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS', 'ON', 'AND', 'OR', 'NOT', 'NULL', 'AS', 'DISTINCT', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'INDEX', 'VIEW', 'DROP', 'ALTER', 'BEGIN', 'COMMIT', 'ROLLBACK', 'TRANSACTION', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'UNION', 'ALL', 'EXISTS', 'IN', 'LIKE', 'ILIKE', 'BETWEEN', 'IS', 'TRUE', 'FALSE', 'CAST', 'RETURNING', 'WITH', 'RECURSIVE', 'ASC', 'DESC', 'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'UNIQUE', 'CHECK', 'DEFAULT', 'USING', 'INTERSECT', 'EXCEPT', 'OVER', 'PARTITION', 'FILTER']
 _SQL_TYPES = ['INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'SERIAL', 'TEXT', 'VARCHAR', 'CHAR', 'BOOLEAN', 'BOOL', 'NUMERIC', 'DECIMAL', 'REAL', 'DOUBLE', 'FLOAT', 'DATE', 'TIME', 'TIMESTAMP', 'UUID', 'JSON', 'JSONB', 'BYTEA', 'MONEY', 'INET', 'INTERVAL']
@@ -377,28 +429,26 @@ class _SqlConsole(QWidget):  # Выдвижная консоль: редакто
 
         def job(conn, worker):
             t0 = time.monotonic()
-            cur = conn.cursor()
-            cur.execute(sql)
-            if cur.description is None:
-                conn.commit()
-                return {'kind': 'ok', 'rowcount': cur.rowcount,
+            if _multi_statement(sql):
+                # Несколько команд в одном тексте: prepare ядра такое не
+                # принимает — простой протокол без результатов (как
+                # psycopg2: description был бы None, rowcount неизвестен).
+                conn.batch_execute(sql)
+                return {'kind': 'ok', 'rowcount': 0,
                         'duration': time.monotonic() - t0}
-            rows = []
-            while len(rows) < _MAX_CONSOLE_ROWS:
-                batch = cur.fetchmany(200)
-                if not batch:
-                    break
-                rows.extend(batch)
-                if worker is not None and worker.isInterruptionRequested():
-                    raise _DbError('отменено')
+            # Один prepare-запрос: пустые колонки — запись (affected),
+            # иначе чтение (rows). Количество строк у чтения приходит
+            # целиком, усечение локальное.
+            full = conn.query_full(sql)
+            duration = time.monotonic() - t0
+            if not full['columns']:
+                return {'kind': 'ok', 'rowcount': full['affected'],
+                        'duration': duration}
+            rows = full['rows']
             total = len(rows)
-            if total == _MAX_CONSOLE_ROWS:
-                cur.fetchall()
-                total = cur.rowcount if cur.rowcount and cur.rowcount > total \
-                    else total
-            return {'kind': 'rows', 'columns': [d[0] for d in cur.description],
-                    'rows': rows, 'total': total,
-                    'duration': time.monotonic() - t0}
+            return {'kind': 'rows', 'columns': full['columns'],
+                    'rows': rows[:_MAX_CONSOLE_ROWS], 'total': total,
+                    'duration': duration}
 
         self._worker = _Worker(self._factory, job, database=self._database,
                                parent=self)

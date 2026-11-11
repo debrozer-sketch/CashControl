@@ -48,6 +48,23 @@ async fn disconnect_is_idempotent() {
     assert!(!session.is_connected());
 }
 
+#[tokio::test]
+async fn query_full_before_connect_is_closed_error() {
+    let session = DbSession::new("10.0.0.5", 5432, "postgres", "catalog", Duration::from_secs(10), Duration::from_secs(10));
+    let err = session.query_full("SELECT 1", &[]).await.unwrap_err();
+    assert!(matches!(err, DbError::Closed(_)));
+}
+
+#[tokio::test]
+async fn execute_params_before_connect_is_closed_error() {
+    let session = DbSession::new("10.0.0.5", 5432, "postgres", "catalog", Duration::from_secs(10), Duration::from_secs(10));
+    let err = session
+        .execute_params("SELECT $1::text", &[Some("x".into())])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DbError::Closed(_)));
+}
+
 /// Контракт ячеек проверяется через реальный сервер в интеграционных
 /// тестах; здесь — только то, что конверсия доступна как функция
 /// (Row-конструктор вне крейта не собрать).

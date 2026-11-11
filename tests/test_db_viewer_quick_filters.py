@@ -24,25 +24,9 @@ from cashcontrol.builtin.db_viewer.sql import (
 
 
 def _sql_text(composed) -> str:
-    """Разобрать Composable в читаемый SQL.
-
-    Та же схема, что в test_db_viewer_search: ``as_string`` требует живого
-    соединения, а условие проверяется без базы.
-
-    Листья psycopg2 различаются по типу ``_wrapped``: у ``SQL('(')`` это
-    строка, у ``Identifier('id')`` — кортеж из имени. Строка отдаётся как
-    есть, поэтому скобки и операторы видны в проверках буквально, а не как
-    ``SQL('(')``.
-    """
-    def walk(node):
-        inner = getattr(node, "_wrapped", None)
-        if isinstance(inner, str):
-            return inner
-        if not isinstance(inner, (tuple, list)):
-            return str(node)
-        return "".join(walk(piece) for piece in inner)
-
-    return walk(composed)
+    """Условия sql.py возвращают готовый SQL-текст (мост ядра не
+    понимает Composable) — строка отдаётся как есть."""
+    return composed if isinstance(composed, str) else str(composed)
 
 
 _COLS = [{"name": "id"}, {"name": "name"}, {"name": "note"}]
@@ -122,10 +106,8 @@ def test_filled_wraps_each_column_in_parentheses():
 
 def test_three_conditions_survive_and_joining():
     """Фильтр, поиск и быстрый фильтр — три независимых ограничения."""
-    from psycopg2 import sql as pgsql
-
-    combined = pgsql.SQL(" AND ").join([
-        pgsql.SQL("{} > 10").format(pgsql.Identifier("id")),
+    combined = ' AND '.join([
+        '"id" > 10',
         _search_where("DNS1", _COLS),
         _quick_empty_where(_COLS),
     ])
@@ -143,20 +125,11 @@ def test_quick_condition_reaches_the_query(monkeypatch):
 
     seen = []
 
-    class _Cursor:
-        def execute(self, query, *args, **kwargs):
-            if not isinstance(query, str):
-                seen.append(_sql_text(query))
-
-        def fetchmany(self, n):
-            return []
-
-        def fetchone(self):
-            return (0,)
-
     class _Conn:
-        def cursor(self):
-            return _Cursor()
+        def query_full(self, query, params=None):
+            seen.append(query)
+            rows = [(0,)] if "count(*)" in query else []
+            return {'columns': [], 'rows': rows, 'affected': 0}
 
     monkeypatch.setattr(sqlmod, "_load_meta", lambda *a, **k: {
         "columns": _COLS, "pk": ["id"], "estimated": 5})
@@ -174,20 +147,10 @@ def test_no_quick_condition_without_a_choice(monkeypatch):
 
     seen = []
 
-    class _Cursor:
-        def execute(self, query, *args, **kwargs):
-            if not isinstance(query, str):
-                seen.append(_sql_text(query))
-
-        def fetchmany(self, n):
-            return []
-
-        def fetchone(self):
-            return (0,)
-
     class _Conn:
-        def cursor(self):
-            return _Cursor()
+        def query_full(self, query, params=None):
+            seen.append(query)
+            return {'columns': [], 'rows': [], 'affected': 0}
 
     monkeypatch.setattr(sqlmod, "_load_meta", lambda *a, **k: {
         "columns": _COLS, "pk": ["id"], "estimated": 5})

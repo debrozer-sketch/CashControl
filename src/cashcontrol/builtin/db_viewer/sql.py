@@ -1,14 +1,12 @@
 """CashControl DB viewer: sql."""
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import re
 from datetime import date, datetime
 from datetime import time as dtime
-from decimal import Decimal
-
-from psycopg2 import sql as pgsql
 
 from cashcontrol.builtin.db_viewer.constants import _MAX_TABLE_ROWS
 from cashcontrol.builtin.db_viewer.formatting import _fmt, _qtable
@@ -19,18 +17,18 @@ _LIKE_ESCAPE_RE = re.compile(r'([\\%_])')
 _SQL_DATABASES = "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"
 _SQL_TABLES = """SELECT c.relname AS name, c.relkind AS kind, c.reltuples::bigint AS est
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m') ORDER BY c.relname"""
+    WHERE n.nspname=($1::text)::name AND c.relkind IN ('r','p','v','m') ORDER BY c.relname"""
 _SQL_COLUMNS = """SELECT a.attname AS name, format_type(a.atttypid,a.atttypmod) AS type,
     NOT a.attnotnull AS nullable, COALESCE(pg_get_expr(ad.adbin,ad.adrelid),'') AS default_value,
     COALESCE(col_description(a.attrelid,a.attnum),'') AS comment
     FROM pg_attribute a LEFT JOIN pg_attrdef ad ON a.attrelid=ad.adrelid AND a.attnum=ad.adnum
-    WHERE a.attrelid=%s::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum"""
+    WHERE a.attrelid=($1::text)::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum"""
 _SQL_PK = """SELECT a.attname FROM pg_index i
     JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey)
-    WHERE i.indrelid=%s::regclass AND i.indisprimary
+    WHERE i.indrelid=($1::text)::regclass AND i.indisprimary
     ORDER BY array_position(i.indkey,a.attnum)"""
 _SQL_ESTIMATED = """SELECT reltuples::bigint FROM pg_class c
-    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname=%s"""
+    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=($1::text)::name AND c.relname=($2::text)::name"""
 _SQL_COMPLETION = """SELECT n.nspname,c.relname,a.attname FROM pg_class c
     JOIN pg_namespace n ON n.oid=c.relnamespace
     JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
@@ -38,18 +36,78 @@ _SQL_COMPLETION = """SELECT n.nspname,c.relname,a.attname FROM pg_class c
       AND c.relkind IN ('r','p','v','m') ORDER BY 1,2,a.attnum"""
 
 
+def _ident(name):
+    """Идентификатор в SQL: квотирование двойными кавычками."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _pg_type(type_name):
+    """format_type-строка ('integer', 'character varying(50)') как цель
+    явного каста ($n::text)::T. Внутренние скобки и пробелы валидны."""
+    return type_name
+
+
+def _py_to_param(v):
+    """Значение ячейки -> строковый параметр моста (None -> NULL).
+    Kernel возвращает значения как int/str/bool; строка — универсальная
+    форма для (($n::text)::type)."""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    return str(v)
+
+
+def _insert_batch(conn, qtable, cols, rows, meta, mapped):
+    """Батч многострочного INSERT одним execute (порции по 500 строк).
+
+    execute_values psycopg2 заменён транзакцией BEGIN/INSERT/COMMIT:
+    ядро не держит транзакцию между вызовами моста, поэтому порция
+    идёт одним batch_execute (simple protocol) — либо вся, либо никак,
+    паритет атомарности psycopg2-порции. Значения инлайнются через
+    _literal (удвоение кавычек); CSV-значения — всегда строки, поэтому
+    правило простое и безопасное."""
+    casts = []
+    values_sql = []
+    for row in rows:
+        casts = [f"('{_literal(v)}')::{_pg_type(meta['columns'][t]['type'])}"
+                 if v is not None else 'NULL' for v, (j, t) in zip(row, mapped, strict=True)]
+        values_sql.append('(' + ', '.join(casts) + ')')
+    sql = (f'BEGIN; INSERT INTO {qtable} ({cols}) VALUES '
+           + ', '.join(values_sql) + '; COMMIT;')
+    try:
+        conn.batch_execute(sql)
+    except Exception:
+        # Отмена на дедлайне оставляет транзакцию открытой — гасим.
+        with contextlib.suppress(Exception):
+            conn.batch_execute('ROLLBACK')
+        raise
+    return len(rows)
+
+
+def _literal(v):
+    """Литерал в SQL: NULL/bool/числа как есть, остальное — строка
+    с удвоением кавычек (данные пользователя: инъекции исключены).
+    Паритет pgsql.Literal psycopg2."""
+    if v is None:
+        return 'NULL'
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    if isinstance(v, (int, float)):
+        return str(v)
+    return "'" + str(v).replace("'", "''") + "'"
+
+
 def _load_meta(conn, worker, schema, table):
     if worker is not None and worker.isInterruptionRequested():
         raise _DbError('отменено')
     qname = _qtable(schema, table)
-    cur = conn.cursor()
-    cur.execute(_SQL_COLUMNS, (qname,))
+    columns_rows = conn.query_full(
+        _SQL_COLUMNS, [qname])['rows']
     columns = [dict(zip(('name', 'type', 'nullable', 'default', 'comment'), r, strict=False))
-               for r in cur.fetchall()]
-    cur.execute(_SQL_PK, (qname,))
-    pk = [r[0] for r in cur.fetchall()]
-    cur.execute(_SQL_ESTIMATED, (schema, table))
-    estimated = cur.fetchone()[0] or 0
+               for r in columns_rows]
+    pk = [r[0] for r in conn.query_full(_SQL_PK, [qname])['rows']]
+    estimated = conn.query_full(_SQL_ESTIMATED, [schema, table])['rows'][0][0] or 0
     return {'columns': columns, 'pk': pk, 'estimated': max(0, int(estimated))}
 
 
@@ -113,7 +171,7 @@ def _build_where(filter_text, columns):
             raise ValueError(f'Колонка «{col}» не найдена в таблице')
         rest = s[m.end():].strip()
         if rest.upper() == 'IS NULL':
-            parts.append(pgsql.SQL('{} IS NULL').format(pgsql.Identifier(col)))
+            parts.append(f'{_ident(col)} IS NULL')
             continue
         opm = re.match(r'^(<=|>=|!=|<>|=|>|<|LIKE|ILIKE|IN)(.*)$', rest,
                        re.I | re.S)
@@ -121,25 +179,23 @@ def _build_where(filter_text, columns):
             raise ValueError(f'Неизвестный оператор в «{raw}» (разрешены: '
                              '= != > < >= <= LIKE ILIKE IN IS NULL)')
         op, val = opm.group(1).upper(), opm.group(2).strip()
-        ident = pgsql.Identifier(col)
         if op == 'IN':
             if not (val.startswith('(') and val.endswith(')')):
                 raise ValueError(f'IN требует список в скобках: «{raw}»')
             items = [_parse_literal(x) for x in _split(val[1:-1])]
             if not items:
                 raise ValueError(f'Пустой список IN: «{raw}»')
-            parts.append(pgsql.SQL('{} IN ({})').format(
-                ident, pgsql.SQL(', ').join(pgsql.Literal(v) for v in items)))
+            parts.append(f'{_ident(col)} IN ('
+                         + ', '.join(_literal(v) for v in items) + ')')
         elif op in ('LIKE', 'ILIKE'):
-            parts.append(pgsql.SQL('{} {} {}').format(
-                ident, pgsql.SQL(op), pgsql.Literal(_parse_literal(val))))
+            parts.append(f'{_ident(col)} {op} {_literal(_parse_literal(val))}')
         else:
-            parts.append(pgsql.SQL('{} {} {}').format(
-                ident, pgsql.SQL('!=' if op == '<>' else op),
-                pgsql.Literal(_parse_literal(val))))
+            parts.append(f'{_ident(col)} '
+                         + ('!=' if op == '<>' else op)
+                         + ' ' + _literal(_parse_literal(val)))
     if not parts:
         raise ValueError('пустой фильтр')
-    return pgsql.SQL(' AND ').join(parts)
+    return ' AND '.join(parts)
 
 
 def _search_where(text, columns, only_col=None):
@@ -165,13 +221,12 @@ def _search_where(text, columns, only_col=None):
     if not names:
         return None
     pattern = '%' + _LIKE_ESCAPE_RE.sub(r'\\\1', text) + '%'
-    literal = pgsql.Literal(pattern)
+    literal = _literal(pattern)
     parts = [
-        pgsql.SQL('{}::text ILIKE {} ESCAPE {}').format(
-            pgsql.Identifier(name), literal, pgsql.Literal('\\'))
+        f'{_ident(name)}::text ILIKE {literal} ESCAPE {_literal(chr(92))}'
         for name in names
     ]
-    return pgsql.SQL('({})').format(pgsql.SQL(' OR ').join(parts))
+    return '(' + ' OR '.join(parts) + ')'
 
 
 # # Быстрые фильтры: готовые условия без написания SQL вручную
@@ -197,10 +252,10 @@ def _quick_empty_where(columns, only_col=None):
         return None
     parts = []
     for name in names:
-        ident = pgsql.Identifier(name)
-        parts.append(pgsql.SQL('{} IS NULL').format(ident))
-        parts.append(pgsql.SQL("{}::text = ''").format(ident))
-    return pgsql.SQL('({})').format(pgsql.SQL(' OR ').join(parts))
+        ident = _ident(name)
+        parts.append(f'{ident} IS NULL')
+        parts.append(f"{ident}::text = ''")
+    return '(' + ' OR '.join(parts) + ')'
 
 
 def _quick_filled_where(columns, only_col=None):
@@ -214,10 +269,9 @@ def _quick_filled_where(columns, only_col=None):
         return None
     parts = []
     for name in names:
-        ident = pgsql.Identifier(name)
-        parts.append(pgsql.SQL('({} IS NOT NULL AND {}::text <> \'\')').format(
-            ident, ident))
-    return pgsql.SQL('({})').format(pgsql.SQL(' AND ').join(parts))
+        ident = _ident(name)
+        parts.append(f"({ident} IS NOT NULL AND {ident}::text <> '')")
+    return '(' + ' AND '.join(parts) + ')'
 
 
 _QUICK_FILTERS = {
@@ -227,24 +281,16 @@ _QUICK_FILTERS = {
 
 
 def _sel_query(schema, table, columns, where, order, limit=None, offset=None):
-    cols = pgsql.SQL(', ').join(pgsql.Identifier(c['name']) for c in columns)
-    q = pgsql.SQL('SELECT {cols} FROM {t}').format(
-        cols=cols, t=pgsql.SQL('{}.{}').format(pgsql.Identifier(schema),
-                                               pgsql.Identifier(table)))
+    cols = ', '.join(_ident(c['name']) for c in columns)
+    q = f'SELECT {cols} FROM {_ident(schema)}.{_ident(table)}'
     if where is not None:
-        q = q + pgsql.SQL(' WHERE ') + where
+        q += ' WHERE ' + where
     if order is not None:
-        q = q + pgsql.SQL(' ORDER BY {} {}').format(
-            pgsql.Identifier(order[0]), pgsql.SQL(order[1]))
+        q += f' ORDER BY {_ident(order[0])} {order[1]}'
     if limit is not None:
-        # LIMIT и OFFSET уходят литералами, а не плейсхолдерами %s.
-        # psycopg2 при передаче params прогоняет собранный текст через
-        # %-подстановку, и любой «%» из данных пользователя становился бы
-        # спецсимволом формата: поиск «DNS1» давал «%DNS1%» и запрос падал
-        # с «tuple index out of range». С литералами подстановки нет вовсе,
-        # и данные оператора не могут быть прочитаны как формат.
-        q = q + pgsql.SQL(' LIMIT {} OFFSET {}').format(
-            pgsql.Literal(limit), pgsql.Literal(offset))
+        # LIMIT и OFFSET — целые из кода, не из данных пользователя:
+        # int() здесь страховка, литералы psycopg2-версии заменены им.
+        q += f' LIMIT {int(limit)} OFFSET {int(offset)}'
     return q
 
 
@@ -274,33 +320,23 @@ def _load_page(conn, worker, schema, table, limit, offset, order, filter_text,
         quick_where = builder(meta['columns'], search_col)
         if quick_where is not None:
             clauses.append(quick_where)
-    where = pgsql.SQL(' AND ').join(clauses) if clauses else None
-    cur = conn.cursor()
-    # params не передаются: все значения, включая LIMIT/OFFSET, уходят
-    # литералами. См. комментарий в _sel_query про %-подстановку psycopg2.
-    cur.execute(_sel_query(schema, table, meta['columns'], where, order,
-                           limit, offset))
-    rows = []
+    where = ' AND '.join(clauses) if clauses else None
+    # Один execute: все строки приходят списком (psycopg2 буферизовал
+    # их так же — fetchmany лишь нарезал готовый буфер).
+    full = conn.query_full(
+        _sel_query(schema, table, meta['columns'], where, order, limit, offset))
+    rows = full['rows']
     truncated = False
-    while True:
-        batch = cur.fetchmany(200)
-        if not batch:
-            break
-        rows.extend(batch)
-        if limit is None and len(rows) >= _MAX_TABLE_ROWS:
-            # «Все» на большой таблице не обязано строить миллион ячеек
-            # в QTableWidget: показываем начало, честно помечаем усечение.
-            # Экспорт идёт отдельным воркером без этого потолка.
-            truncated = True
-            break
-        if worker is not None and worker.isInterruptionRequested():
-            raise _DbError('отменено')
+    if limit is None and len(rows) >= _MAX_TABLE_ROWS:
+        # «Все» на большой таблице не обязано строить миллион ячеек
+        # в QTableWidget: показываем начало, честно помечаем усечение.
+        # Экспорт идёт отдельным воркером без этого потолка.
+        rows = rows[:_MAX_TABLE_ROWS]
+        truncated = True
     if where is not None:
-        cur.execute(pgsql.SQL('SELECT count(*) FROM {t}').format(
-            t = pgsql.SQL('{}.{}').format(pgsql.Identifier(schema),
-                                          pgsql.Identifier(table)))
-            + pgsql.SQL(' WHERE ') + where)
-        count = int(cur.fetchone()[0])
+        count = int(conn.query_full(
+            f'SELECT count(*) FROM {_ident(schema)}.{_ident(table)}'
+            f' WHERE {where}')['rows'][0][0])
     else:
         count = meta['estimated']
     return {'meta': meta, 'rows': rows, 'count': count,
@@ -333,11 +369,6 @@ def _csv_cell(v, safe=False):
 
 
 def _json_value(v):
-    if isinstance(v, Decimal):
-        try:
-            return float(v)
-        except Exception:
-            return str(v)
     if isinstance(v, (bytes, bytearray, memoryview)):
         return '\\x' + bytes(v).hex()
     if isinstance(v, (datetime, date, dtime)):
@@ -346,40 +377,30 @@ def _json_value(v):
 
 
 def _export_rows(conn, worker, schema, table, columns, where, order, path, fmt):
-    cur = conn.cursor()
-    cur.execute(_sel_query(schema, table, columns, where, order))
+    # Отмена запроса — CancelRequest из worker.cancel() (GUI-поток):
+    # между батчами проверять нечего, результат приходит целиком.
+    rows = conn.query_full(
+        _sel_query(schema, table, columns, where, order))['rows']
     n = 0
     if fmt == 'csv':
         with open(path, 'w', newline='', encoding='utf-8-sig') as f:
             w = csv.writer(f, delimiter=';')
             w.writerow([c['name'] for c in columns])
-            while True:
-                batch = cur.fetchmany(1000)
-                if not batch:
-                    break
-                for r in batch:
-                    w.writerow([_csv_cell(v, safe=True) for v in r])
-                n += len(batch)
-                if worker is not None and worker.isInterruptionRequested():
-                    raise _DbError('отменено')
+            for r in rows:
+                w.writerow([_csv_cell(v, safe=True) for v in r])
+            n = len(rows)
     else:
         names = [c['name'] for c in columns]
         with open(path, 'w', encoding='utf-8') as f:
             f.write('[')
             first = True
-            while True:
-                batch = cur.fetchmany(1000)
-                if not batch:
-                    break
-                for r in batch:
-                    f.write(('' if first else ',\n') + json.dumps(
-                        {nm: _json_value(v) for nm, v in zip(names, r, strict=False)},
-                        ensure_ascii=False))
-                    first = False
-                n += len(batch)
-                if worker is not None and worker.isInterruptionRequested():
-                    raise _DbError('отменено')
+            for r in rows:
+                f.write(('' if first else ',\n') + json.dumps(
+                    {nm: _json_value(v) for nm, v in zip(names, r, strict=False)},
+                    ensure_ascii=False))
+                first = False
             f.write(']')
+            n = len(rows)
     return n
 
 

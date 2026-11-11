@@ -18,19 +18,9 @@ from cashcontrol.builtin.db_viewer.sql import _LIKE_ESCAPE_RE, _search_where
 
 
 def _sql_text(composed) -> str:
-    """Разобрать Composable в читаемый SQL.
-
-    ``as_string`` требует живого соединения, а условие проверяется без базы,
-    поэтому строка собирается из тех же кусков вручную. Значения литералов
-    подставляются как есть — важна структура, а не значения.
-    """
-    def walk(node):
-        inner = getattr(node, "_wrapped", None)
-        if not isinstance(inner, (tuple, list)):
-            return str(node)
-        return "".join(walk(piece) for piece in inner)
-
-    return walk(composed)
+    """Условия sql.py возвращают готовый SQL-текст (мост ядра не
+    понимает Composable) — строка отдаётся как есть."""
+    return composed if isinstance(composed, str) else str(composed)
 
 
 def test_search_covers_every_column():
@@ -66,17 +56,16 @@ def test_blank_search_builds_no_condition():
     assert _search_where("   ", [{"name": "key"}]) is None
 
 
-# ── конфликт «%» с подстановкой psycopg2 ────────────────────────────
+# ── конфликт «%» с подстановкой ─────────────────────────────────────
 
 
 def test_query_with_search_keeps_no_placeholders():
     """В собранном запросе не должно остаться ``%s``.
 
-    psycopg2, получив ``params``, прогоняет собранный текст через
-    %-подстановку. Рукописный «%» из условия поиска становился спецсимволом
-    формата, и загрузка падала: поиск «DNS1» даёт «%DNS1%», а «%D» —
-    недопустимый спецсимвол. Проверено: ``q % (...)`` даёт ``ValueError:
-    unsupported format character 'D'``.
+    Psycopg2-версия при передаче params прогоняла текст через
+    %-подстановку: рукописный «%» из условия поиска становился
+    спецсимволом формата. Теперь подстановок нет вовсе, но страж
+    остаётся — условие собирается литералами.
     """
     from cashcontrol.builtin.db_viewer.sql import _search_where, _sel_query
 
@@ -89,27 +78,16 @@ def test_query_with_search_keeps_no_placeholders():
 
 
 def test_page_is_loaded_without_params(monkeypatch):
-    """Загрузка страницы идёт без params — подстановки не происходит вовсе."""
+    """Загрузка страницы идёт одним запросом без параметров."""
     from cashcontrol.builtin.db_viewer import sql as sqlmod
 
     seen = {}
 
-    class _Cursor:
-        def execute(self, *args, **kwargs):
-            # Пишем все вызовы, а не последний: при активном поиске их два
-            # (сама страница и счётчик), и проверка одного последнего
-            # пропустила бы params на первом запросе.
-            seen.setdefault("calls", []).append((args, kwargs))
-
-        def fetchmany(self, n):
-            return []
-
-        def fetchone(self):
-            return (0,)
-
     class _Conn:
-        def cursor(self):
-            return _Cursor()
+        def query_full(self, query, params=None):
+            seen.setdefault("calls", []).append((query, params))
+            rows = [(0,)] if "count(*)" in query else []
+            return {'columns': [], 'rows': rows, 'affected': 0}
 
     monkeypatch.setattr(sqlmod, "_load_meta", lambda *a, **k: {
         "columns": [{"name": "key"}], "pk": ["key"], "estimated": 5})
@@ -118,9 +96,8 @@ def test_page_is_loaded_without_params(monkeypatch):
                       "", "DNS1", None)
 
     assert seen["calls"], "запрос не выполнен"
-    for args, kwargs in seen["calls"]:
-        assert len(args) == 1, f"запрос ушёл с параметрами: {args!r}"
-        assert kwargs in (None, {}), f"запрос ушёл с параметрами: {kwargs!r}"
+    for query, params in seen["calls"]:
+        assert params is None, f"запрос ушёл с параметрами: {query!r} {params!r}"
 
 
 def test_page_load_passes_search_to_the_database(monkeypatch):
@@ -129,22 +106,11 @@ def test_page_load_passes_search_to_the_database(monkeypatch):
 
     captured = {}
 
-    class _Cursor:
-        def execute(self, *args, **kwargs):
-            if not isinstance(args[0], str):
-                captured.setdefault("queries", []).append(args[0])
-                return
-            captured.setdefault("count_query", args[0])
-
-        def fetchmany(self, n):
-            return []
-
-        def fetchone(self):
-            return (0,)
-
     class _Conn:
-        def cursor(self):
-            return _Cursor()
+        def query_full(self, query, params=None):
+            captured.setdefault("queries", []).append(query)
+            rows = [(0,)] if "count(*)" in query else []
+            return {'columns': [], 'rows': rows, 'affected': 0}
 
     monkeypatch.setattr(sqlmod, "_load_meta", lambda *a, **k: {
         "columns": [{"name": "key"}], "pk": ["key"], "estimated": 5})

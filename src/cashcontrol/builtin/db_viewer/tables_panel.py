@@ -132,9 +132,8 @@ class _TablesPanel(QWidget):
         schema = self._schema
 
         def job(conn, worker):
-            cur = conn.cursor()
-            cur.execute(_SQL_TABLES, (schema,))
-            return [(r[0], r[1]) for r in cur.fetchall()]
+            rows = conn.query_full(_SQL_TABLES, [schema])['rows']
+            return [(r[0], r[1]) for r in rows]
 
         def on_done(items):
             self._tables = items
@@ -215,23 +214,20 @@ class _TablesPanel(QWidget):
         schema = self._schema
 
         def job(conn, worker):
-            cur = conn.cursor()
-            cur.execute(
+            row = conn.query_full(
                 "SELECT c.reltuples::bigint,"
                 " pg_size_pretty(pg_total_relation_size(c.oid)),"
                 " COALESCE(obj_description(c.oid, 'pg_class'), '')"
                 " FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace"
-                " WHERE n.nspname=%s AND c.relname=%s",
-                (schema, name))
-            row = cur.fetchone()
-            if row is None:
+                " WHERE n.nspname=($1::text)::name AND c.relname=($2::text)::name",
+                [schema, name])['rows']
+            if not row:
                 raise _DbError(f'{schema}.{name} не найдена в pg_class')
-            est, size, comment = row
-            cur.execute(
+            est, size, comment = row[0]
+            ncols = conn.query_full(
                 "SELECT count(*) FROM information_schema.columns"
-                " WHERE table_schema=%s AND table_name=%s",
-                (schema, name))
-            ncols = cur.fetchone()[0]
+                " WHERE table_schema=($1::text) AND table_name=($2::text)",
+                [schema, name])['rows'][0][0]
             return est, size, ncols, comment
 
         def on_done(res):

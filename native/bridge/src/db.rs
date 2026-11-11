@@ -101,6 +101,66 @@ impl DbSession {
         Ok(list.into_py(py))
     }
 
+    /// Запрос с именами колонок (db_viewer, кусок 7): dict с
+    /// "columns" (список имён) и "rows" (списки значений по индексу).
+    /// Параметры — строки (None → NULL); типизация — явными кастами
+    /// в SQL (`($1::text)::int8`, составляет Python-сторона).
+    #[pyo3(signature = (sql, params = None))]
+    fn query_full(&self, py: Python<'_>, sql: &str, params: Option<Vec<Option<String>>>) -> PyResult<PyObject> {
+        let inner = self.inner.clone();
+        let full = py.allow_threads(|| {
+            runtime()
+                .block_on(inner.query_full(sql, &params.unwrap_or_default()))
+                .map_err(db_error)
+        })?;
+        let result = pyo3::types::PyDict::new(py);
+        result.set_item("columns", full.columns)?;
+        result.set_item("affected", full.affected)?;
+        let rows: Vec<Vec<PyObject>> = full
+            .rows
+            .into_iter()
+            .map(|row| row.into_iter().map(|cell| cell_to_py(py, cell)).collect())
+            .collect();
+        result.set_item("rows", rows)?;
+        Ok(result.into_any().unbind())
+    }
+
+    /// Параметризованная запись: rows affected.
+    #[pyo3(signature = (sql, params = None))]
+    fn execute_params(
+        &self,
+        py: Python<'_>,
+        sql: &str,
+        params: Option<Vec<Option<String>>>,
+    ) -> PyResult<u64> {
+        let inner = self.inner.clone();
+        py.allow_threads(|| {
+            runtime()
+                .block_on(inner.execute_params(sql, &params.unwrap_or_default()))
+                .map_err(db_error)
+        })
+    }
+
+    /// Multi-statement скрипт (BEGIN; ...; COMMIT;) без параметров.
+    fn batch_execute(&self, py: Python<'_>, sql: &str) -> PyResult<()> {
+        let inner = self.inner.clone();
+        py.allow_threads(|| {
+            runtime()
+                .block_on(inner.batch_execute(sql))
+                .map_err(db_error)
+        })
+    }
+
+    /// Ручная отмена текущего запроса (worker.cancel viewer'а).
+    fn cancel(&self, py: Python<'_>) -> PyResult<()> {
+        let inner = self.inner.clone();
+        py.allow_threads(|| {
+            runtime()
+                .block_on(inner.cancel_running())
+                .map_err(db_error)
+        })
+    }
+
     fn is_connected(&self) -> bool {
         self.inner.is_connected()
     }
