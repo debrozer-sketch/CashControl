@@ -1,10 +1,11 @@
-"""Жизненный цикл каналов: оркестрация Python, таймауты scp.
+"""Жизненный цикл каналов: оркестрация Python, таймауты передач.
 
 Кусок 3а: terminate по таймауту, сериализация connect и лимит каналов
-живут в ядре cc-ssh (Rust-тесты). Здесь остаются:
+живут в ядре cc-ssh (Rust-тесты). Кусок 8: передачи — kernel SCP,
+сторож шага протокола тоже в ядре (STEP_TIMEOUT). Здесь остаются:
 - перевод command_timeout моста в TimeoutError;
 - отказ execute при неактивном мосте;
-- сторожа передач (stall/deadline/прогресс) — unchanged, asyncssh.
+- общий дедлайн и отмена передачи (_kernel_scp).
 """
 
 from __future__ import annotations
@@ -68,23 +69,13 @@ async def test_execute_after_disconnect_raises(monkeypatch) -> None:
     assert bridge.execute_calls == []
 
 
-async def test_disconnect_closes_transfer_conn_and_bridge(monkeypatch) -> None:
+async def test_disconnect_closes_bridge(monkeypatch) -> None:
     bridge = install(monkeypatch, ssh_mod)
     s = SSHSession(host="10.0.0.5")
     bridge.connected = True
-    closed: list[bool] = []
-
-    async def _wait_closed():
-        return None
-
-    s._conn = SimpleNamespace(
-        is_closed=lambda: False, close=lambda: closed.append(True),
-        wait_closed=_wait_closed, abort=lambda: closed.append(True),
-    )
 
     await s.disconnect()
 
-    assert closed == [True]
     assert bridge.disconnected_count == 1
     assert s.is_connected is False
 
@@ -94,94 +85,72 @@ async def test_abort_is_sync_and_hard(monkeypatch) -> None:
     bridge = install(monkeypatch, ssh_mod)
     s = SSHSession(host="10.0.0.5")
     bridge.connected = True
-    s._conn = SimpleNamespace(is_closed=lambda: False, abort=lambda: None)
 
     s.abort()
 
     assert bridge.aborted is True
     assert s.is_closing is True
-    assert s._conn is None
 
 
 def _transfer_session() -> tuple[SSHSession, dict]:
-    """SSHSession для передач: пароль есть, conn подменяется тестом."""
+    """SSHSession для передач: мост подменяется тестом."""
     sess = SSHSession.__new__(SSHSession)
     sess.host = "10.0.0.5"
     sess.port = 22
     sess.login = "tc"
     sess.timeout = 5.0
-    sess._conn = None
     sess._successful_password = "pass"
     sess._closing = False
     sess._loop = None
-    sess._bridge = None
-    counters: dict = {"dial": 0}
+    counters: dict = {"calls": []}
+    sess._bridge = SimpleNamespace(
+        is_connected=lambda: True,
+        scp_upload=lambda *a, **kw: counters["calls"].append(("upload", *a)),
+        scp_download=lambda *a, **kw: counters["calls"].append(("download", *a)),
+    )
     return sess, counters
 
 
-# --- Сторожа передач (unchanged, asyncssh + _guarded_transfer) ---
+# --- Передачи (kernel SCP, кусочек 8) ---
 
 @pytest.mark.asyncio
-async def test_transfer_stall_timeout_kills_silent_transfer(monkeypatch, tmp_path):
-    from cashcontrol.core.ssh import TRANSFER_STALL_TIMEOUT
+async def test_upload_goes_to_kernel_scp(tmp_path):
+    sess, counters = _transfer_session()
+    local = tmp_path / "local.bin"
+    local.write_bytes(b"data")
 
-    sess, _ = _transfer_session()
-    sess._conn = SimpleNamespace(is_closed=lambda: False)
+    await sess.upload_file(str(local), "/tmp/remote.bin", preserve=False)
 
-    async def _silent_scp(*args, **kwargs):
-        await asyncio.sleep(3600)
-
-    monkeypatch.setattr("asyncssh.scp", _silent_scp)
-    monkeypatch.setattr("cashcontrol.core.ssh.TRANSFER_POLL_INTERVAL", 0.05)
-
-    with pytest.raises(TimeoutError, match="stalled"):
-        await sess.upload_file(
-            str(tmp_path / "local.bin"), "/tmp/remote.bin",
-            timeout=None, stall_timeout=0.2,
-        )
-    assert TRANSFER_STALL_TIMEOUT == 60.0
+    assert counters["calls"] == [("upload", str(local), "/tmp/remote.bin", False)]
 
 
 @pytest.mark.asyncio
-async def test_transfer_with_progress_is_not_stalled(monkeypatch, tmp_path):
-    sess, _ = _transfer_session()
-    sess._conn = SimpleNamespace(is_closed=lambda: False)
-    progress_seen: list[int] = []
-
-    async def _slow_scp(*args, **kwargs):
-        handler = kwargs["progress_handler"]
-        for step in range(6):
-            await asyncio.sleep(0.08)
-            handler("src", "dst", (step + 1) * 100, 600)
-        return None
-
-    monkeypatch.setattr("asyncssh.scp", _slow_scp)
-    monkeypatch.setattr("cashcontrol.core.ssh.TRANSFER_POLL_INTERVAL", 0.02)
-
-    await sess.download_file(
-        "/tmp/remote.bin", str(tmp_path / "local.bin"),
-        timeout=None, stall_timeout=1.0,
-        progress_handler=lambda s, d, c, t: progress_seen.append(c),
+async def test_download_without_sftp_goes_to_kernel_scp(monkeypatch, tmp_path):
+    sess, counters = _transfer_session()
+    monkeypatch.setattr(
+        SSHSession, "_try_kernel_sftp", lambda self: asyncio.sleep(0, result=None)
     )
-    assert progress_seen[-1] == 600
+
+    await sess.download_file("/tmp/remote.bin", str(tmp_path / "local.bin"))
+
+    assert counters["calls"] == [("download", "/tmp/remote.bin", str(tmp_path / "local.bin"), True)]
 
 
 @pytest.mark.asyncio
-async def test_transfer_cancel_closes_transfer_task(monkeypatch, tmp_path):
+async def test_transfer_cancel_closes_transfer_task(tmp_path):
     sess, _ = _transfer_session()
-    sess._conn = SimpleNamespace(is_closed=lambda: False)
 
-    async def _hung_scp(*args, **kwargs):
-        await asyncio.sleep(3600)
+    def _hung_upload(*args, **kwargs):
+        import time as _time
 
-    monkeypatch.setattr("asyncssh.scp", _hung_scp)
-    monkeypatch.setattr("cashcontrol.core.ssh.TRANSFER_POLL_INTERVAL", 0.02)
+        _time.sleep(3600)
+
+    sess._bridge = SimpleNamespace(
+        is_connected=lambda: True, scp_upload=_hung_upload
+    )
 
     task = asyncio.ensure_future(
-        sess.upload_file(
-            str(tmp_path / "local.bin"), "/tmp/remote.bin",
-            timeout=None, stall_timeout=None,
-        )
+        sess.upload_file(str(tmp_path / "local.bin"), "/tmp/remote.bin")
     )
     await asyncio.sleep(0.1)
     task.cancel()
@@ -192,39 +161,25 @@ async def test_transfer_cancel_closes_transfer_task(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_total_timeout_bounds_live_transfer(monkeypatch, tmp_path):
     sess, _ = _transfer_session()
-    sess._conn = SimpleNamespace(is_closed=lambda: False)
 
-    async def _endless_progress_scp(*args, **kwargs):
-        handler = kwargs["progress_handler"]
-        for step in range(1000):  # прогресс идёт — stall не сработает
-            await asyncio.sleep(0.02)
-            handler("src", "dst", step, 1_000_000)
-        return None
+    def _endless_upload(*args, **kwargs):
+        import time as _time
 
-    monkeypatch.setattr("asyncssh.scp", _endless_progress_scp)
+        _time.sleep(3600)
+
+    sess._bridge = SimpleNamespace(is_connected=lambda: True, scp_upload=_endless_upload)
     monkeypatch.setattr("cashcontrol.core.ssh.TRANSFER_POLL_INTERVAL", 0.02)
 
     with pytest.raises(TimeoutError, match="exceeded"):
-        await sess.download_file(
-            "/tmp/remote.bin", str(tmp_path / "local.bin"),
-            timeout=0.5, stall_timeout=None,
+        await sess.upload_file(
+            str(tmp_path / "local.bin"), "/tmp/remote.bin", timeout=0.5
         )
 
 
 @pytest.mark.asyncio
-async def test_progress_handler_still_called_for_caller(monkeypatch, tmp_path):
+async def test_transfer_without_connection_raises():
     sess, _ = _transfer_session()
-    sess._conn = SimpleNamespace(is_closed=lambda: False)
-    caller_progress: list[tuple] = []
+    sess._bridge = SimpleNamespace(is_connected=lambda: False)
 
-    async def _scp_once(*args, **kwargs):
-        kwargs["progress_handler"]("src", "dst", 100, 100)
-        return None
-
-    monkeypatch.setattr("asyncssh.scp", _scp_once)
-
-    await sess.download_file(
-        "/tmp/remote.bin", str(tmp_path / "local.bin"),
-        timeout=5, progress_handler=lambda s, d, c, t: caller_progress.append((c, t)),
-    )
-    assert caller_progress == [(100, 100)]
+    with pytest.raises(SSHConnectionError):
+        await sess.upload_file("local.bin", "/tmp/remote.bin")

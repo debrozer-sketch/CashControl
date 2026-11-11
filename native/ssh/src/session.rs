@@ -393,6 +393,8 @@ pub struct SshSession {
     exec_timeout: Duration,
     /// Сериализация connect — паритет `_connect_lock` из _3.
     connect_lock: Arc<Mutex<()>>,
+    /// Persist-shell для FM (кусочек 8): команды через один канал.
+    shell: crate::shell::ShellSession,
     next_id: AtomicU64,
     /// Пауза между попытками пароля (риск fail2ban на Ubuntu).
     auth_pause: Duration,
@@ -417,6 +419,15 @@ impl SshSession {
         keepalive_max: usize,
         auth_pause: Duration,
     ) -> Self {
+        let shared = Arc::new(Shared {
+            token: CancellationToken::new(),
+            handle: Mutex::new(None),
+            has_handle: AtomicBool::new(false),
+            disconnected: AtomicBool::new(false),
+            events,
+            pty_slots: crate::pty::PtySlots::default(),
+            sftp_slots: crate::sftp::SftpSlots::default(),
+        });
         Self {
             host: host.into(),
             port,
@@ -425,19 +436,16 @@ impl SshSession {
             successful_password: Mutex::new(None),
             known_hosts: KnownHosts::new(known_hosts_path),
             gate,
-            shared: Arc::new(Shared {
-                token: CancellationToken::new(),
-                handle: Mutex::new(None),
-                has_handle: AtomicBool::new(false),
-                disconnected: AtomicBool::new(false),
-                events,
-                pty_slots: crate::pty::PtySlots::default(),
-                sftp_slots: crate::sftp::SftpSlots::default(),
-            }),
+            shared: shared.clone(),
             channel_limit: Arc::new(Semaphore::new(channel_limit.max(1))),
             connect_timeout,
             exec_timeout,
             connect_lock: Arc::new(Mutex::new(())),
+            shell: crate::shell::ShellSession::new(
+                shared,
+                Arc::new(Semaphore::new(channel_limit.max(1))),
+                exec_timeout,
+            ),
             next_id: AtomicU64::new(1),
             auth_pause,
             keepalive_interval,
@@ -480,6 +488,47 @@ impl SshSession {
             .blocking_lock()
             .as_ref()
             .map(|s| s.as_str().to_string())
+    }
+
+    /// Команда через persist-shell (кусочек 8): один канал `shell`,
+    /// маркерная рамка, stderr слит в stdout. Обход каприза dropbear
+    /// «перестаёт открывать каналы после нескольких exec». Сериализовано
+    /// внутренним мьютексом ShellSession.
+    pub async fn shell_run(
+        &self,
+        command: &str,
+        timeout: Option<Duration>,
+    ) -> Result<crate::shell::ShellRunResult, SshError> {
+        self.shell.run(command, timeout).await
+    }
+
+    /// SCP-загрузка на кассу (кусочек 8): протокол SCP-1, канал
+    /// `scp -t <path>`. Параллельные переносы одной сессии
+    /// сериализует вызывающий (transfer_section на Python-стороне).
+    pub async fn scp_upload(
+        &self,
+        local: &std::path::Path,
+        remote: &str,
+        preserve: bool,
+    ) -> Result<(), SshError> {
+        let _permit = self.acquire_permit().await?;
+        crate::scp::ScpTransfer::new(&self.shared)
+            .upload(local, remote, preserve)
+            .await
+    }
+
+    /// SCP-скачивание с кассы: канал `scp -f <path>`, возвращает
+    /// локальный путь результата (имя сервера при local-каталоге).
+    pub async fn scp_download(
+        &self,
+        remote: &str,
+        local: &std::path::Path,
+        preserve: bool,
+    ) -> Result<std::path::PathBuf, SshError> {
+        let _permit = self.acquire_permit().await?;
+        crate::scp::ScpTransfer::new(&self.shared)
+            .download(remote, local, preserve)
+            .await
     }
 
     /// Подключение: handshake с TOFU, перебор паролей. Возвращает

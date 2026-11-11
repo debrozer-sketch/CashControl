@@ -121,56 +121,16 @@ class DropUploadMixin(_Base):
             label=f"upload:{self._ip}",
         )
 
-    async def _connect_for_transfer(self, ssh) -> object:
-        """Отдельное соединение для отправки, с терпимостью к отказам TinyCore.
+    async def _connect_kernel_for_transfer(self, ssh) -> tuple[object, object | None]:
+        """Kernel-соединение + проба SFTP, с терпимостью к отказам TinyCore.
 
         SSH-сервер TinyCore не принимает серию новых подключений: следующее
-        после успешного может не ответить вовсе. Поэтому ограниченное число
-        попыток с паузой. Отказ в пароле не повторяем — пароль здесь уже
-        проверен сессией.
-        """
-        import asyncssh
-
-        from cashcontrol.builtin.file_manager.backends import (
-            connect_with_tofu,
-            default_known_hosts_path,
-        )
-        from cashcontrol.core.ssh import SSHConnectionError
-        from cashcontrol.infrastructure.config_manager import ConfigManager
-
-        confirm_key = not ConfigManager().settings.connection.ssh_confirm_first_key
-
-        last: Exception | None = None
-        for delay in TRANSFER_CONNECT_DELAYS:
-            if delay:
-                await asyncio.sleep(delay)
-            try:
-                return await connect_with_tofu(
-                    host=self._ip,
-                    port=ssh.port,
-                    username=ssh.login,
-                    password=ssh.successful_password,
-                    known_hosts=default_known_hosts_path(),
-                    timeout=ssh.timeout,
-                    confirm_first_key=confirm_key,
-                )
-            except (TimeoutError, OSError, asyncssh.Error) as exc:
-                last = exc
-                logger.warning(
-                    "Касса %s не приняла соединение для отправки (%s), повтор",
-                    self._ip,
-                    type(exc).__name__,
-                )
-        raise SSHConnectionError(
-            f"не удалось подключиться к {self._ip} для отправки: {last}"
-        )
-
-    async def _connect_kernel_for_transfer(self, ssh) -> tuple[object, object | None]:
-        """Kernel-соединение + проба SFTP (срез 3в), с теми же ретрями.
+        после успешного может не ответить вовсе — ограниченное число попыток
+        с паузой. Отказ в пароле/ключе не повторяем.
 
         Возвращает (bridge, sftp): sftp None — подсистемы нет
-        (TinyCore/dropbear), вызывающий уходит в legacy-тракт, bridge
-        закрывает сам. Отказ в пароле/ключе не повторяем.
+        (TinyCore/dropbear), вызывающий уходит в shell/SCP-тракт ядра,
+        bridge закрывает сам.
         """
         from cashcontrol.core.sftp import make_kernel_session
         from cashcontrol.core.ssh import SSHConnectionError
@@ -260,7 +220,6 @@ class DropUploadMixin(_Base):
                 parent=self,
             )
 
-        conn = None
         kernel = None
         service = None
         try:
@@ -274,8 +233,13 @@ class DropUploadMixin(_Base):
                     )
                 )
             else:
-                conn = await self._connect_for_transfer(ssh)
-                choice = await build_remote_backend(conn, own_connection=True)
+                # Нет SFTP-подсистемы (dropbear/TinyCore): листинги и
+                # переносы — kernel-shell и kernel-SCP (кусочек 8).
+                from cashcontrol.builtin.file_manager.backends import (
+                    build_remote_backend,
+                )
+
+                choice = await build_remote_backend(kernel)
             service = RemoteFileService(
                 choice.backend, close_backend=choice.close_backend
             )
@@ -300,10 +264,6 @@ class DropUploadMixin(_Base):
             if service is not None:
                 with contextlib.suppress(Exception):
                     await service.close()
-            if conn is not None and not conn.is_closed():
-                with contextlib.suppress(Exception):
-                    conn.close()
-                    await conn.wait_closed()
             if kernel is not None:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(kernel.disconnect)

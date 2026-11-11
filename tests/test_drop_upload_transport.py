@@ -23,8 +23,8 @@ def _src() -> str:
     return textwrap.dedent(inspect.getsource(CashSessionWidget._upload_to_cash))
 
 
-def _connect_src() -> str:
-    return textwrap.dedent(inspect.getsource(CashSessionWidget._connect_for_transfer))
+def _connect_kernel_src() -> str:
+    return textwrap.dedent(inspect.getsource(CashSessionWidget._connect_kernel_for_transfer))
 
 
 
@@ -71,8 +71,8 @@ def test_drop_upload_selects_transport():
 def test_drop_upload_uses_own_connection():
     """Сессионное соединение на «Тиникоре» к этому моменту не отвечает."""
     src = _src()
-    assert "_connect_for_transfer" in src, (
-        "нужно отдельное соединение, сессионное уже исчерпало каналы"
+    assert "_connect_kernel_for_transfer" in src, (
+        "нужно отдельное kernel-соединение, сессионное уже исчерпало каналы"
     )
     assert "ssh.execute(" not in src, (
         "команды нельзя слать в сессионное соединение: они там виснут"
@@ -82,16 +82,9 @@ def test_drop_upload_uses_own_connection():
     )
 
 
-def test_connect_verifies_host_key():
-    """Новое соединение обязано проверять ключ хоста."""
-    src = _connect_src()
-    assert "known_hosts" in src
-    assert "default_known_hosts_path" in src
-
-
 def test_connect_takes_password_from_successful_attempt():
     """Пароль берётся у сессии, а не из настроек наугад."""
-    assert "successful_password" in _connect_src()
+    assert "successful_password" in _connect_kernel_src()
 
 
 def test_connect_retries_because_tinycore_drops_bursts():
@@ -109,17 +102,16 @@ def test_connect_retries_because_tinycore_drops_bursts():
 
 def test_connect_does_not_retry_on_bad_password():
     """Отказ в пароле повторять бессмысленно: пароль уже проверен сессией."""
-    src = _connect_src()
+    src = _connect_kernel_src()
     assert "PermissionDenied" not in src
-    assert "asyncssh.Error" in src, "сетевые и протокольные сбои повторяем"
+    assert "auth_failed" in src, "сетевые сбои повторяем, отказ пароля — нет"
 
 
 def test_drop_upload_closes_what_it_opened():
-    """Открытое здесь соединение нужно закрыть, чужое — нет."""
+    """Открытое здесь kernel-соединение нужно закрыть."""
     src = _src()
     assert "service.close()" in src
-    assert "conn.close()" in src, "соединение осталось бы висеть на кассе"
-    assert "wait_closed" in src
+    assert "kernel.disconnect" in src, "соединение осталось бы висеть на кассе"
 
 
 def test_drop_upload_keeps_rename_policy():

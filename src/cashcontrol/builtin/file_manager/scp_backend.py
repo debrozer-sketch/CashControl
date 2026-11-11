@@ -13,15 +13,12 @@ import logging
 import os
 import re
 import secrets
-import shlex
 import tempfile
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-import asyncssh
 
 from cashcontrol.builtin.file_manager.models import (
     FileKind,
@@ -37,7 +34,6 @@ from cashcontrol.builtin.file_manager.models import (
     join_remote,
     parent_remote,
 )
-from cashcontrol.builtin.file_manager.ssh_connect import connect_with_tofu
 
 if TYPE_CHECKING:
 
@@ -48,49 +44,6 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger("cashcontrol.builtin.file_manager.scp")
-
-
-class SSHScpProvider:
-    """SCP transfers.
-
-    Normally they run over the same existing SSH connection. For servers like
-    TinyCore/dropbear, which mangle an SSH connection once the interactive
-    shell channel coexists with (or outlives) an scp session, pass
-    ``connect_kwargs`` and each transfer will open its own short-lived
-    connection with no other channels on it.
-
-    The remote path is shell-quoted: asyncssh builds the ``scp -t <path>``
-    command line itself, and a space in the name makes TinyCore report
-    ``ambiguous target``. ``shlex.quote`` leaves ordinary paths untouched.
-    """
-
-    def __init__(
-        self,
-        conn: asyncssh.SSHClientConnection,
-        connect_kwargs: dict[str, object] | None = None,
-    ) -> None:
-        self._conn = conn
-        self._connect_kwargs = connect_kwargs
-
-    @asynccontextmanager
-    async def _session(self):
-        if not self._connect_kwargs:
-            yield self._conn
-            return
-        conn = await connect_with_tofu(**self._connect_kwargs)
-        try:
-            yield conn
-        finally:
-            conn.close()
-            await conn.wait_closed()
-
-    async def upload(self, local: str | Path, remote: str, preserve: bool = True) -> None:
-        async with self._session() as conn:
-            await asyncssh.scp(str(local), (conn, shlex.quote(remote)), preserve=preserve)
-
-    async def download(self, remote: str, local: str | Path, preserve: bool = True) -> None:
-        async with self._session() as conn:
-            await asyncssh.scp((conn, shlex.quote(remote)), str(local), preserve=preserve)
 
 
 GNU_STAT_FMT = "%F|%s|%Y|%a|%u|%g|%l"
@@ -577,7 +530,7 @@ class ScpShellBackend:
                 with suppress(Exception):
                     await self._run(f"rm -f {escape_sh(temp)}")
             raise
-        except (OSError, asyncssh.Error) as exc:
+        except OSError as exc:
             if temp is not None:
                 with suppress(Exception):
                     await self._run(f"rm -f {escape_sh(temp)}")
@@ -625,7 +578,7 @@ class ScpShellBackend:
         try:
             await self.download(path, temp, TransferOptions())
             data = temp.read_bytes()
-        except (OSError, asyncssh.Error) as exc:
+        except OSError as exc:
             raise RemoteFilesError(f"scp read failed: {exc}") from exc
         finally:
             with suppress(OSError):

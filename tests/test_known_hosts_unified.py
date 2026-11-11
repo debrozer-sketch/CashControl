@@ -13,7 +13,6 @@ TOFU-проверка в одном стеке не видела, что дру�
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
@@ -25,11 +24,6 @@ from cashcontrol.builtin.file_manager.backends import (
     migrate_legacy_known_hosts,
 )
 from cashcontrol.core.ssh import SSHSession
-
-# connect_with_tofu переехал в ssh_connect.py при разборе backends.py
-_TOFU_SRC = Path("src/cashcontrol/builtin/file_manager/ssh_connect.py").read_text(
-    encoding="utf-8"
-)
 
 
 @pytest.fixture
@@ -119,23 +113,13 @@ def test_migration_skipped_when_no_legacy(unified_paths):
     assert not (config_dir / "known_hosts.migrated").exists()
 
 
-def _connect_with_tofu_source() -> str:
-    tree = ast.parse(_TOFU_SRC)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "connect_with_tofu":
-            return ast.unparse(node)
-    raise AssertionError("connect_with_tofu не найден")
+def test_kernel_stack_uses_unified_known_hosts_file(unified_paths):
+    """Ядро и FM обязаны смотреть в один файл data/known_hosts: у
+    кассы один набор доверенных ключей, а не по набору на стек.
 
-
-def test_connect_with_tofu_migrates_before_reading():
-    """Миграция должна случиться до первого чтения стора, иначе единый
-    файл на старте пуст и первый контакт после обновления задаст вопрос
-    про уже знакомый хост."""
-    src = _connect_with_tofu_source()
-    assert src.index("migrate_legacy_known_hosts") < src.index("store.is_known")
-
-
-def test_connect_with_tofu_confirms_before_recording():
-    """Ключ пишется в стор только после подтверждения обработчиком."""
-    src = _connect_with_tofu_source()
-    assert src.index("_confirm_first_key") < src.index("store.record")
+    Ключ kernel-стека записывается при TOFU в data/known_hosts
+    (Rust-тесты known_hosts.rs); здесь — что FM-путь тот же файл.
+    """
+    data_dir, _ = unified_paths
+    fm_path = default_known_hosts_path()
+    assert Path(fm_path) == data_dir / "known_hosts"

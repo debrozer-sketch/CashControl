@@ -267,6 +267,66 @@ impl SshSession {
         Ok(id)
     }
 
+    /// Команда через persist-shell (кусочек 8): один канал, маркерная
+    /// рамка, stderr слит в stdout. Для FM на dropbear-кассах.
+    #[pyo3(signature = (command, timeout_s = None))]
+    fn shell_run(
+        &self,
+        py: Python<'_>,
+        command: &str,
+        timeout_s: Option<f64>,
+    ) -> PyResult<PyObject> {
+        let inner = self.inner.clone();
+        let timeout = timeout_s.map(std::time::Duration::from_secs_f64);
+        let result = py.allow_threads(|| {
+            runtime()
+                .block_on(inner.shell_run(command, timeout))
+                .map_err(ssh_error)
+        })?;
+        let dict = PyDict::new(py);
+        dict.set_item("exit_code", result.exit_code)?;
+        dict.set_item("stdout", String::from_utf8_lossy(&result.stdout).to_string())?;
+        dict.set_item("stderr", "")?;
+        Ok(dict.into_any().unbind())
+    }
+
+    /// SCP-загрузка файла на кассу (протокол SCP-1, кусочек 8).
+    #[pyo3(signature = (local, remote, preserve = true))]
+    fn scp_upload(
+        &self,
+        py: Python<'_>,
+        local: &str,
+        remote: &str,
+        preserve: bool,
+    ) -> PyResult<()> {
+        let inner = self.inner.clone();
+        let path = std::path::PathBuf::from(local);
+        py.allow_threads(|| {
+            runtime()
+                .block_on(inner.scp_upload(&path, remote, preserve))
+                .map_err(ssh_error)
+        })
+    }
+
+    /// SCP-скачивание файла с кассы. Возвращает локальный путь.
+    #[pyo3(signature = (remote, local, preserve = true))]
+    fn scp_download(
+        &self,
+        py: Python<'_>,
+        remote: &str,
+        local: &str,
+        preserve: bool,
+    ) -> PyResult<String> {
+        let inner = self.inner.clone();
+        let path = std::path::PathBuf::from(local);
+        let result = py.allow_threads(|| {
+            runtime()
+                .block_on(inner.scp_download(remote, &path, preserve))
+                .map_err(ssh_error)
+        })?;
+        Ok(result.to_string_lossy().to_string())
+    }
+
     /// Неблокирующее вычитывание одного события (poll-модель).
     fn poll(&self, py: Python<'_>) -> PyResult<Option<PyObject>> {
         let Ok(mut rx) = self.rx.try_lock() else {

@@ -59,6 +59,9 @@ SKIP_PKGS = {
     # cffi (чистый пакет) не нужен, но cryptography грузит
     # _cffi_backend.pyd из-под rust-биндингов — pyd сохраняем
     "cffi", "pycparser",
+    # FM/передачи на kernel-shell/SCP (кусочек 8): asyncssh не нужен
+    # (его deps — cryptography, остаётся до куска 9: fernet-блобы)
+    "asyncssh",
     # pywin32 заменён вызовами crypt32/shell32 через ctypes целиком
     "win32", "win32com", "win32comext", "pythonwin", "isapi", "adodbapi",
     "pywin32_system32", "win32ctypes",
@@ -84,7 +87,8 @@ HOT_FILES = [
     ("builtin/vnc", ["vnc_preview.py"]),
     ("builtin/file_manager", [
         "__init__.py",
-        "models.py", "backends.py", "service.py", "cli.py",
+        "models.py", "backends.py", "kernel_transport.py", "known_hosts.py",
+        "scp_backend.py", "service.py", "cli.py",
         "gui/__init__.py", "gui/dialogs.py", "gui/runtime.py",
         "gui/session.py", "gui/widgets.py", "gui/window.py",
     ]),

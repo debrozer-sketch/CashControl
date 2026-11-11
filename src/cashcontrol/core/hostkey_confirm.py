@@ -21,10 +21,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import asyncssh
 
 Handler = Callable[["HostKeyInfo"], Awaitable[bool]]
 
@@ -52,38 +48,3 @@ def set_handler(handler: Handler | None) -> None:
 def get_handler() -> Handler | None:
     """Текущий обработчик или None (headless/тесты)."""
     return _handler
-
-
-def _key_bits(key: asyncssh.SSHKey) -> int | None:
-    """Размер ключа в битах, если его можно определить честно.
-
-    asyncssh размер напрямую не отдаёт: ed25519 — всегда 256, ecdsa
-    кодирует кривую в имени алгоритма, у RSA размер берётся из pyca-ключа
-    (cryptography). Когда ни один путь не сработал, возвращается None и
-    диалог показывает ключ без размера, а не выдуманное число.
-    """
-    algorithm = key.get_algorithm()
-    if algorithm == "ssh-ed25519":
-        return 256
-    if algorithm.startswith("ecdsa-sha2-nistp"):
-        with_value = algorithm.rsplit("nistp", 1)[-1]
-        if with_value.isdigit():
-            return int(with_value)
-    pyca = getattr(key, "pyca_key", None)
-    size = getattr(pyca, "key_size", None)
-    return int(size) if size else None
-
-
-def build_info(key: asyncssh.SSHKey, host: str, port: int) -> HostKeyInfo:
-    """Собрать данные ключа для диалога и журнала.
-
-    Fingerprint — в формате OpenSSH (``SHA256:...``), какой отдаёт сам
-    asyncssh, чтобы пользователь мог сверить его с ``ssh-keygen -l``.
-    """
-    return HostKeyInfo(
-        host=host,
-        port=port,
-        algorithm=key.get_algorithm(),
-        bits=_key_bits(key),
-        fingerprint=key.get_fingerprint("sha256"),
-    )
