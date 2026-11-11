@@ -54,6 +54,8 @@ SKIP_PKGS = {
     "iniconfig", "pluggy", "colorama", "pygments", "packaging",
     # не используется ни одним импортом приложения и его зависимостей
     "defusedxml", "asyncpg", "ruff",
+    # db_viewer на kernel DbSession (кусочек 7): psycopg2 не нужен
+    "psycopg2", "psycopg2_binary.libs",
     # cffi (чистый пакет) не нужен, но cryptography грузит
     # _cffi_backend.pyd из-под rust-биндингов — pyd сохраняем
     "cffi", "pycparser",
