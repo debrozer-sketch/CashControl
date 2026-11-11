@@ -56,6 +56,20 @@ pub enum CellValue {
 /// row[0]/row[1] — имена колонок не нужны).
 pub type QueryResult = Vec<Vec<CellValue>>;
 
+/// Результат с именами колонок (db_viewer, кусок 7). Колонки берутся
+/// из prepare-метаданных — известны даже при нуле строк.
+#[derive(Debug)]
+pub struct QueryFull {
+    pub columns: Vec<String>,
+    pub rows: QueryResult,
+}
+
+/// Параметры запроса: строки с явными кастами в SQL
+/// (`($1::text)::int8` — состав Python-сторона из метаданных
+/// таблицы); None → NULL. Текстовый параметр совместим с любой
+/// колонкой после каста.
+pub type SqlParams = [Option<String>];
+
 /// Конверсия ячейки по типу колонки; NULL→None обязан дойти как Null.
 pub fn cell_value(row: &Row, index: usize) -> CellValue {
     let column = &row.columns()[index];
@@ -109,12 +123,36 @@ pub fn cell_value(row: &Row, index: usize) -> CellValue {
             }),
         // numeric и прочие экзотические типы — заглушка: запрос не валится
         // (сборщикам нужны только key/value-строки; полный generic-маппинг
-        // — срез 4б, кандидат: simple_query).
-        _ => CellValue::Text(format!(
-            "<{}:{}>",
-            column.type_().name(),
-            column.name()
-        )),
+        // — срез 4б, кандидат: simple_query). NULL любого типа — Null:
+        // probe с accepts()=true отличает NULL от непустого значения,
+        // которое бинарным декодером не читается.
+        _ => {
+            struct NullProbe;
+            impl<'a> tokio_postgres::types::FromSql<'a> for NullProbe {
+                fn from_sql(
+                    _: &tokio_postgres::types::Type,
+                    _: &'a [u8],
+                ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+                    Ok(NullProbe)
+                }
+                fn from_sql_null(
+                    _: &tokio_postgres::types::Type,
+                ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+                    Ok(NullProbe)
+                }
+                fn accepts(_: &tokio_postgres::types::Type) -> bool {
+                    true
+                }
+            }
+            match row.try_get::<_, Option<NullProbe>>(index) {
+                Ok(Some(_)) => CellValue::Text(format!(
+                    "<{}:{}>",
+                    column.type_().name(),
+                    column.name()
+                )),
+                _ => CellValue::Null,
+            }
+        }
     }
 }
 
@@ -268,6 +306,170 @@ impl DbSession {
             .collect())
     }
 
+    /// Запрос с именами колонок и параметрами (db_viewer, кусок 7).
+    /// Таймаут/CancelRequest — паритет query; prepare даёт колонки
+    /// даже при нуле строк.
+    pub async fn query_full(
+        &self,
+        sql: &str,
+        params: &SqlParams,
+    ) -> Result<QueryFull, DbError> {
+        let client = self
+            .client
+            .lock()
+            .map_err(|_| DbError::Closed("состояние сессии повреждено".into()))?
+            .clone()
+            .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
+        let cancel_token = client.cancel_token();
+        let bound: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
+        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+            bound.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
+
+        let statement = match tokio::time::timeout(self.connect_timeout, client.prepare(sql)).await
+        {
+            Ok(Ok(stmt)) => stmt,
+            Ok(Err(err)) => {
+                return Err(if err.is_closed() {
+                    DbError::Closed(describe(&err))
+                } else {
+                    DbError::Server(describe(&err))
+                })
+            }
+            Err(_elapsed) => {
+                let _ = cancel_token.cancel_query(NoTls).await;
+                return Err(DbError::QueryTimeout);
+            }
+        };
+
+        let columns: Vec<String> = statement
+            .columns()
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect();
+
+        let run = client.query(&statement, &bound_ref);
+        let rows: Vec<Row> = match tokio::time::timeout(self.query_timeout, run).await {
+            Ok(Ok(rows)) => rows,
+            Ok(Err(err)) => {
+                return Err(if err.is_closed() {
+                    DbError::Closed(describe(&err))
+                } else {
+                    DbError::Server(describe(&err))
+                })
+            }
+            Err(_elapsed) => {
+                let _ = cancel_token.cancel_query(NoTls).await;
+                return Err(DbError::QueryTimeout);
+            }
+        };
+
+        Ok(QueryFull {
+            columns,
+            rows: rows
+                .iter()
+                .map(|row| {
+                    (0..row.columns().len())
+                        .map(|index| cell_value(row, index))
+                        .collect()
+                })
+                .collect(),
+        })
+    }
+
+    /// Параметризованная запись (UPDATE/DELETE/INSERT), rows affected.
+    /// Таймаут/CancelRequest — паритет query; автокоммит.
+    pub async fn execute_params(
+        &self,
+        sql: &str,
+        params: &SqlParams,
+    ) -> Result<u64, DbError> {
+        let client = self
+            .client
+            .lock()
+            .map_err(|_| DbError::Closed("состояние сессии повреждено".into()))?
+            .clone()
+            .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
+        let cancel_token = client.cancel_token();
+        let bound: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
+        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+            bound.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
+
+        let statement = match tokio::time::timeout(self.connect_timeout, client.prepare(sql)).await
+        {
+            Ok(Ok(stmt)) => stmt,
+            Ok(Err(err)) => {
+                return Err(if err.is_closed() {
+                    DbError::Closed(describe(&err))
+                } else {
+                    DbError::Server(describe(&err))
+                })
+            }
+            Err(_elapsed) => {
+                let _ = cancel_token.cancel_query(NoTls).await;
+                return Err(DbError::QueryTimeout);
+            }
+        };
+
+        let run = client.execute(&statement, &bound_ref);
+        match tokio::time::timeout(self.query_timeout, run).await {
+            Ok(Ok(n)) => Ok(n),
+            Ok(Err(err)) => Err(if err.is_closed() {
+                DbError::Closed(describe(&err))
+            } else {
+                DbError::Server(describe(&err))
+            }),
+            Err(_elapsed) => {
+                let _ = cancel_token.cancel_query(NoTls).await;
+                Err(DbError::QueryTimeout)
+            }
+        }
+    }
+
+    /// Multi-statement скрипт (BEGIN; ...; COMMIT;) без параметров:
+    /// simple protocol. Отмена на дедлайне оставляет транзакцию
+    /// открытой — вызывающий закрывает соединение (воркер viewer'а
+    /// закрывает всегда).
+    pub async fn batch_execute(&self, sql: &str) -> Result<(), DbError> {
+        let client = self
+            .client
+            .lock()
+            .map_err(|_| DbError::Closed("состояние сессии повреждено".into()))?
+            .clone()
+            .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
+        let cancel_token = client.cancel_token();
+
+        match tokio::time::timeout(self.query_timeout, client.batch_execute(sql)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(if err.is_closed() {
+                DbError::Closed(describe(&err))
+            } else {
+                DbError::Server(describe(&err))
+            }),
+            Err(_elapsed) => {
+                let _ = cancel_token.cancel_query(NoTls).await;
+                Err(DbError::QueryTimeout)
+            }
+        }
+    }
+
+    /// Ручная отмена текущего запроса (worker.cancel() viewer'а):
+    /// CancelRequest вторым соединением, best-effort. На idle сервер
+    /// молчит и закрывает cancel-соединение — безопасно.
+    pub async fn cancel_running(&self) -> Result<(), DbError> {
+        let client = self
+            .client
+            .lock()
+            .map_err(|_| DbError::Closed("состояние сессии повреждено".into()))?
+            .clone()
+            .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
+        let token = client.cancel_token();
+        match tokio::time::timeout(Duration::from_secs(5), token.cancel_query(NoTls)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(DbError::Server(describe(&err))),
+            Err(_elapsed) => Err(DbError::Server("cancel не завершился".into())),
+        }
+    }
+
     /// Мягкое закрытие: дроп Arc клиента (connection-таск завершается).
     pub async fn disconnect(&self) {
         if let Ok(mut guard) = self.client.lock() {
@@ -300,7 +502,7 @@ mod integration {
         (!passwords.is_empty()).then_some(passwords)
     }
 
-    fn env_session(passwords: Vec<String>, query_timeout: Duration) -> Option<DbSession> {
+    fn env_session(query_timeout: Duration) -> Option<DbSession> {
         let Ok(host) = std::env::var("CC4_DB_HOST") else {
             eprintln!("пропущено: CC4_DB_HOST не задан");
             return None;
@@ -308,7 +510,7 @@ mod integration {
         let user = std::env::var("CC4_DB_USER").unwrap_or_else(|_| "postgres".into());
         let database = std::env::var("CC4_DB_NAME").unwrap_or_else(|_| "cards".into());
         Some(DbSession::new(
-            host, 5432, user, database, passwords,
+            host, 5432, user, database,
             Duration::from_secs(10), query_timeout,
         ))
     }
@@ -320,7 +522,7 @@ mod integration {
             return;
         };
         let expected = passwords[0].clone();
-        let Some(session) = env_session(passwords.clone(), Duration::from_secs(10)) else {
+        let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
         };
         let password = session.connect(&passwords).await.expect("connect");
@@ -354,7 +556,7 @@ mod integration {
     async fn wrong_first_password_falls_through() {
         let Some(mut passwords) = db_passwords() else { return; };
         passwords.insert(0, "неверный-пароль".into());
-        let Some(session) = env_session(passwords, Duration::from_secs(10)) else {
+        let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
         };
         session.connect(&passwords).await.expect("перебор паролей");
@@ -365,7 +567,7 @@ mod integration {
     #[tokio::test]
     async fn query_timeout_cancels_but_connection_survives() {
         let Some(passwords) = db_passwords() else { return; };
-        let Some(session) = env_session(passwords, Duration::from_millis(800)) else {
+        let Some(session) = env_session(Duration::from_millis(800)) else {
             return;
         };
         session.connect(&passwords).await.expect("connect");
@@ -377,5 +579,106 @@ mod integration {
         let rows = session.query("SELECT 42").await.expect("жив после cancel");
         assert_eq!(rows[0][0], CellValue::Int(42));
         session.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn query_full_returns_columns_and_rows() {
+        let Some(passwords) = db_passwords() else { return; };
+        let Some(session) = env_session(Duration::from_secs(10)) else {
+            return;
+        };
+        session.connect(&passwords).await.expect("connect");
+
+        // Колонки известны даже при нуле строк (prepare-метаданные).
+        let full = session
+            .query_full("SELECT 1::int8 AS a, 'текст'::text AS b, NULL::text AS c", &[])
+            .await
+            .expect("query_full");
+        assert_eq!(full.columns, ["a", "b", "c"]);
+        assert_eq!(full.rows[0][0], CellValue::Int(1));
+        assert_eq!(full.rows[0][1], CellValue::Text("текст".into()));
+        assert_eq!(full.rows[0][2], CellValue::Null);
+
+        // Ноль строк: колонки есть, строк нет.
+        let empty = session
+            .query_full("SELECT 1::int8 AS x WHERE false", &[])
+            .await
+            .expect("empty");
+        assert_eq!(empty.columns, ["x"]);
+        assert!(empty.rows.is_empty());
+
+        session.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn execute_params_roundtrip_with_text_casts() {
+        let Some(passwords) = db_passwords() else { return; };
+        let Some(session) = env_session(Duration::from_secs(10)) else {
+            return;
+        };
+        session.connect(&passwords).await.expect("connect");
+
+        // TEMP-таблица живёт до конца сессии — за собой убирает disconnect.
+        session
+            .batch_execute("CREATE TEMP TABLE cc4_probe_params (n int8, s text, d numeric)")
+            .await
+            .expect("temp table");
+
+        // Касты ($n::text)::type — строковые параметры проходят против
+        // любой колонки; NULL доходит как NULL.
+        let affected = session
+            .execute_params(
+                "INSERT INTO cc4_probe_params (n, s, d) \
+                 VALUES (($1::text)::int8, ($2::text)::text, ($3::text)::numeric)",
+                &[Some("42".into()), Some("значение".into()), None],
+            )
+            .await
+            .expect("insert");
+        assert_eq!(affected, 1);
+
+        let full = session
+            .query_full("SELECT n, s, d FROM cc4_probe_params", &[])
+            .await
+            .expect("select");
+        assert_eq!(full.columns, ["n", "s", "d"]);
+        assert_eq!(full.rows[0][0], CellValue::Int(42));
+        assert_eq!(full.rows[0][1], CellValue::Text("значение".into()));
+        assert_eq!(full.rows[0][2], CellValue::Null);
+
+        // UPDATE с параметром-условием.
+        let affected = session
+            .execute_params(
+                "UPDATE cc4_probe_params SET s = ($1::text)::text WHERE n = ($2::text)::int8",
+                &[Some("правка".into()), Some("42".into())],
+            )
+            .await
+            .expect("update");
+        assert_eq!(affected, 1);
+
+        session.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn cancel_running_kills_long_query_connection_survives() {
+        let Some(passwords) = db_passwords() else { return; };
+        let Some(session) = env_session(Duration::from_secs(30)) else {
+            return;
+        };
+        session.connect(&passwords).await.expect("connect");
+
+        let worker = std::sync::Arc::new(session);
+        let task_worker = worker.clone();
+        let task = tokio::spawn(async move { task_worker.query("SELECT pg_sleep(10)").await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        worker.cancel_running().await.expect("cancel");
+        let result = task.await.expect("join").expect_err("query отменён");
+        assert!(
+            matches!(result, DbError::Server(_)),
+            "ожидалась серверная отмена: {result}"
+        );
+        assert!(worker.is_connected(), "соединение убито после cancel");
+        let rows = worker.query("SELECT 7").await.expect("жив после cancel");
+        assert_eq!(rows[0][0], CellValue::Int(7));
+        worker.disconnect().await;
     }
 }
