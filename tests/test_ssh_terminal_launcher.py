@@ -58,4 +58,6 @@ def test_vendored_emulator_processes_output():
 
     emu = TerminalEmulator(cols=40, rows=10)
     emu.feed("hello world\r\n")
-    assert "hello world" in "\n".join(emu.primary.display)
+    line = emu.line_at(0)
+    assert line is not None
+    assert "hello world" in "".join(cell.data for cell in line)

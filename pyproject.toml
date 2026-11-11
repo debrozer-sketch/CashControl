@@ -18,8 +18,7 @@ dependencies = [
     # cryptography в venv нужна только тестам моста (dev)
     # VNC pixel conversion
     "numpy>=1.26",
-    # Built-in SSH terminal (vendored in src/cashcontrol/builtin/terminal)
-    "pyte>=0.8,<1",
+    # Терминал: VT100-эмулятор в ядре (кусочек 11) — pyte/wcwidth сняты
     # Linux/macOS OS keyring (libsecret / KWallet — optional, graceful fallback)
     "keyring>=24; sys_platform == 'linux'",
 ]
