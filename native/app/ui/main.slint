@@ -1,0 +1,913 @@
+// CashControl — main window (Rust + Slint 1.18)
+// Геометрия снята со скриншота референса (клиентская область 960x639,
+// начало координат = внутренний левый верхний угол окна) и из PySide6-кода.
+import { ScrollView } from "std-widgets.slint";
+
+export struct CashTab { ip: string, status: string }
+export struct InfoRow { label: string, value: string, style: string }
+export struct HistoryEntry { icon: string, time: string, message: string }
+struct ToolItem { id: string, icon: string, label: string }
+struct LegendItem { key: string, text: string }
+
+// ── Палитра (gui/theme_helper.py + замеры скриншота) ───────────────────
+global Theme {
+    in-out property <bool> dark: false;
+    out property <color> window-bg: dark ? #202020 : #f3f3f3;
+    out property <color> card-bg: dark ? #2b2b2b : #fbfbfb;
+    out property <color> card-border: dark ? #383838 : #ececec;
+    out property <color> plate-border: dark ? #3f3f3f : #e4e4e4;
+    out property <color> hover: dark ? #3a3a3a : #f0f0f0;
+    out property <color> pressed: dark ? #1f1f1f : #e6e6e6;
+    out property <color> tab-active: dark ? #2b2b2b : #f9f9f9;
+    out property <color> text: dark ? #e0e0e0 : #1a1a2e;
+    out property <color> text-2: dark ? #aaaaaa : #555555;
+    out property <color> text-3: dark ? #8a8a8a : #888888;
+    out property <color> link: dark ? #5ba3e6 : #1565c0;
+    out property <color> sep: dark ? #3f3f3f : #d0d0d0;
+    out property <color> sep-soft: dark ? #333333 : #e2e2e2;
+    out property <color> success: dark ? #66bb6a : #4caf50;
+    out property <color> warning: dark ? #ffa726 : #ff9800;
+    out property <color> error: dark ? #ef5350 : #f44336;
+    out property <color> accent: #0078d4;
+    out property <color> skeleton: dark ? #3a3a3a : #e8edf5;
+    out property <color> vnc-bg: #1a1a2e;
+    out property <color> vnc-screen: #6d92aa;
+    out property <color> depth-bar: dark ? #3b3b45 : #6d6d76;
+    out property <color> chip-bg: #39394b;
+    out property <color> chip-on: #519be2;
+}
+
+// ── Иконки: векторные штрихи 16x16 (без зависимости от иконочных шрифтов) ──
+component Icon inherits Rectangle {
+    in property <string> name;
+    in property <brush> tint: Theme.text;
+    in property <length> size: 16px;
+    in property <float> sw: 1.15;
+    property <string> d:
+        name == "gear" ? "M13.24 6.70 L14.92 6.96 L14.92 9.04 L13.24 9.30 L12.63 10.79 L13.63 12.16 L12.16 13.63 L10.79 12.63 L9.30 13.24 L9.04 14.92 L6.96 14.92 L6.70 13.24 L5.21 12.63 L3.84 13.63 L2.37 12.16 L3.37 10.79 L2.76 9.30 L1.08 9.04 L1.08 6.96 L2.76 6.70 L3.37 5.21 L2.37 3.84 L3.84 2.37 L5.21 3.37 L6.70 2.76 L6.96 1.08 L9.04 1.08 L9.30 2.76 L10.79 3.37 L12.16 2.37 L13.63 3.84 L12.63 5.21 Z M5.7 8 A2.3 2.3 0 1 0 10.3 8 A2.3 2.3 0 1 0 5.7 8 Z" :
+        name == "pencil" ? "M3 13 L3.8 10 L11 2.8 A1.2 1.2 0 0 1 12.8 2.8 L13.2 3.2 A1.2 1.2 0 0 1 13.2 5 L6 12.2 Z M10 3.8 L12.2 6" :
+        name == "sync" ? "M3 8 A5 5 0 0 1 12 5.3 M12.5 2.5 L12.2 5.6 L9.2 5.2 M13 8 A5 5 0 0 1 4 10.7 M3.5 13.5 L3.8 10.4 L6.8 10.8" :
+        name == "power" ? "M8 2 L8 7.5 M4.8 4.3 A5.2 5.2 0 1 0 11.2 4.3" :
+        name == "eye" ? "M1.5 8 Q8 2 14.5 8 Q8 14 1.5 8 Z M6 8 A2 2 0 1 0 10 8 A2 2 0 1 0 6 8" :
+        name == "terminal" ? "M2.5 3 H13.5 V13 H2.5 Z M2.5 5.8 H13.5 M4.5 8.4 L6 9.6 L4.5 10.8 M7.5 11 H10" :
+        name == "folder" ? "M2 4 H6 L7.5 5.5 H14 V12.5 H2 Z" :
+        name == "library" ? "M3 3 H5.5 V13 H3 Z M7 3 H9.5 V13 H7 Z M10.5 3.5 L12.8 3 L14.5 12.5 L12.2 13 Z" :
+        name == "download" ? "M8 2 V10 M4.8 7 L8 10.2 L11.2 7 M2.5 11 V13.5 H13.5 V11" :
+        name == "apps" ? "M2.5 2.5 H7 V7 H2.5 Z M2.5 9 H7 V13.5 H2.5 Z M9 9 H13.5 V13.5 H9 Z M11.2 1.5 L14.2 4.5 L11.2 7.5 L8.2 4.5 Z" :
+        name == "refresh" ? "M1.2 8 A6.8 6.8 0 1 0 14.8 8 A6.8 6.8 0 1 0 1.2 8 M5 6.5 A3.2 3.2 0 0 1 10.6 6 M10.8 4.3 V6.3 H8.8 M11 9.5 A3.2 3.2 0 0 1 5.4 10 M5.2 11.7 V9.7 H7.2" :
+        name == "swap" ? "M5 13 V3 M2.5 5.5 L5 3 L7.5 5.5 M11 3 V13 M8.5 10.5 L11 13 L13.5 10.5" :
+        name == "history" ? "M2.2 8 A5.8 5.8 0 1 1 3.9 12.1 M2.2 8 L1.2 6.4 M2.2 8 L3.7 6.9 M8 4.8 V8 L10.2 9.4" :
+        name == "info" ? "M1.5 8 A6.5 6.5 0 1 0 14.5 8 A6.5 6.5 0 1 0 1.5 8 M8 7 V11.2 M8 4.7 V4.8" :
+        name == "fullscreen" ? "M9.5 2.5 H13.5 V6.5 M13.5 2.5 L8.5 7.5 M6.5 13.5 H2.5 V9.5 M2.5 13.5 L7.5 8.5" :
+        name == "close" ? "M4 4 L12 12 M12 4 L4 12" :
+        name == "plus" ? "M8 3 V13 M3 8 H13" :
+        name == "bell" ? "M8 2 C5.5 2 4.5 4 4.5 6 V9 L3 11.5 H13 L11.5 9 V6 C11.5 4 10.5 2 8 2 Z M6.7 13 A1.4 1.4 0 0 0 9.3 13" :
+        name == "trash" ? "M3 4.5 H13 M6 4.5 V3 H10 V4.5 M4.5 4.5 L5 13.5 H11 L11.5 4.5" :
+        "";
+    width: size;
+    height: size;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 1.5;
+        viewbox-y: 1.5;
+        viewbox-width: 13;
+        viewbox-height: 13;
+        stroke: root.tint;
+        stroke-width: root.sw * 1px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.d;
+    }
+}
+
+// Квадратная кнопка-иконка с «плиткой» как у qfluentwidgets.ToolButton
+component PlateButton inherits Rectangle {
+    in property <string> icon;
+    in property <length> icon-size: 20px;
+    in property <bool> checked: false;
+    callback clicked();
+    background: root.checked ? Theme.pressed : ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.card-bg;
+    border-width: 1px;
+    border-color: Theme.plate-border;
+    border-radius: 5px;
+    Icon {
+        name: root.icon;
+        size: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// ── Левая панель-рейка ────────────────────────────────────────────────
+component Sidebar inherits Rectangle {
+    callback action(string);
+    width: 48px;
+    PlateButton { x: 5px; y: 8.5px; width: 38px; height: 39px; icon: "gear"; icon-size: 16px; clicked => { root.action("settings"); } }
+    Rectangle { x: 5px; y: 51px; width: 38px; height: 1px; background: Theme.sep-soft; }
+    PlateButton { x: 5px; y: 58.5px; width: 38px; height: 39px; icon: "pencil"; icon-size: 19px; clicked => { root.action("command-editor"); } }
+
+    Rectangle { x: 5px; y: root.height - 100px; width: 38px; height: 1px; background: Theme.sep-soft; }
+    PlateButton { x: 5px; y: root.height - 92.5px; width: 38px; height: 39px; icon: "history"; icon-size: 16px; clicked => { root.action("journal"); } }
+    PlateButton { x: 5px; y: root.height - 48.5px; width: 38px; height: 39px; icon: "info"; icon-size: 16px; clicked => { root.action("about"); } }
+}
+
+// ── Вкладка кассы ─────────────────────────────────────────────────────
+component TabItem inherits Rectangle {
+    in property <string> ip;
+    in property <string> status;
+    in property <bool> active;
+    in property <bool> editing;
+    callback selected();
+    callback close();
+    callback start-edit();
+    callback rename(string);
+    callback cancel-edit();
+    max-width: 218px;
+    min-width: 64px;
+    horizontal-stretch: 1;
+    property <color> dot: status == "ok" ? Theme.success : status == "slow" ? Theme.warning : status == "timeout" ? Theme.error : Theme.text-3;
+    background: active ? Theme.tab-active : ta.has-hover ? Theme.hover : transparent;
+    border-radius: 6px;
+    border-width: active ? 1px : 0px;
+    border-color: Theme.card-border;
+
+    ta := TouchArea {
+        clicked => { root.selected(); }
+        double-clicked => { root.start-edit(); }
+    }
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 11px;
+        spacing: 12px;
+        VerticalLayout {
+            width: 8px;
+            alignment: center;
+            Rectangle { height: 8px; border-radius: 4px; background: root.dot; opacity: root.active ? 1.0 : 0.6; }
+        }
+        if !root.editing : Text {
+            text: root.ip;
+            font-size: 12px;
+            color: root.active ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.editing : TextInput {
+            text: root.ip;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            horizontal-stretch: 1;
+            init => { self.focus(); self.select-all(); }
+            accepted => { root.rename(self.text); }
+        }
+        VerticalLayout {
+            width: 20px;
+            alignment: center;
+            if root.active || ta.has-hover || cbtn.has-hover : Rectangle {
+                height: 20px;
+                border-radius: 4px;
+                background: cbtn.has-hover ? Theme.hover : transparent;
+                Icon { name: "close"; size: 14px; sw: 1.1; tint: Theme.text-2; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+        }
+    }
+    cbtn := TouchArea {
+        x: parent.width - 31px;
+        y: (parent.height - 20px) / 2;
+        width: 20px;
+        height: 20px;
+        clicked => { root.close(); }
+    }
+}
+
+// ── Кнопка панели инструментов: плитка 32x32 + подпись 9px ─────────────
+component ToolBtn inherits Rectangle {
+    in property <string> icon;
+    in property <string> caption;
+    callback clicked();
+    VerticalLayout {
+        padding: 2px;
+        spacing: 1px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            PlateButton { width: 32px; height: 32px; icon: root.icon; clicked => { root.clicked(); } }
+        }
+        Text {
+            text: root.caption;
+            font-size: 9px;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+}
+
+// ── Текстовая кнопка (PushButton) ─────────────────────────────────────
+component PushBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    background: !enabled ? Theme.card-bg : ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.card-bg;
+    border-width: 1px;
+    border-color: Theme.plate-border;
+    border-radius: 5px;
+    opacity: enabled ? 1.0 : 0.5;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "" : VerticalLayout {
+            width: 20px;
+            alignment: center;
+            Icon { name: root.icon; size: 20px; }
+        }
+        Text {
+            text: root.text;
+            font-size: 14px;
+            color: Theme.text;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LegendEntry inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> text;
+    spacing: 4px;
+    Text { text: root.key; font-size: 12px; font-weight: 700; color: Theme.text; vertical-alignment: center; wrap: no-wrap; }
+    Text { text: "–"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
+    Text { text: root.text; font-size: 12px; color: Theme.text; vertical-alignment: center; wrap: no-wrap; }
+}
+
+// ── Окно VNC: кадр + панель глубины цвета ─────────────────────────────
+component VncView inherits Rectangle {
+    in property <string> state;
+    in property <string> message;
+    in-out property <int> depth;
+    callback click(length, length);
+    callback depth-selected(int);
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.vnc-bg;
+            clip: true;
+            frame := Rectangle {
+                property <length> fw: min(parent.width, parent.height * 4 / 3);
+                width: fw;
+                height: fw * 3 / 4;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: root.state == "connected" ? Theme.vnc-screen : transparent;
+                if root.state == "connected" : TouchArea {
+                    clicked => { root.click(self.mouse-x, self.mouse-y); }
+                }
+            }
+            if root.state != "connected" : Text {
+                text: root.state == "connecting" ? (root.message != "" ? root.message : "Подключение…") : root.state == "error" ? "Ошибка подключения" : "Нет подключения";
+                color: root.state == "error" ? Theme.error : #aaaaaa;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+            }
+        }
+        Rectangle {
+            height: 28px;
+            background: Theme.depth-bar;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 6px;
+                alignment: start;
+                for lbl[i] in ["8 бит", "16 бит", "32 бит"] : Rectangle {
+                    border-radius: 4px;
+                    background: root.depth == i ? Theme.chip-on : Theme.chip-bg;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: lbl;
+                            font-size: 12px;
+                            font-weight: root.depth == i ? 700 : 400;
+                            color: root.depth == i ? #ffffff : #c9c9d6;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                        }
+                    }
+                    TouchArea { clicked => { root.depth-selected(i); } }
+                }
+            }
+        }
+    }
+}
+
+// ── Строка «подпись: значение» ────────────────────────────────────────
+component InfoLine inherits Rectangle {
+    in property <InfoRow> data;
+    callback open-link(string);
+    callback fix(string);
+    property <bool> fixable: data.style == "warning-fix" || data.style == "error-fix";
+    property <bool> warn: data.style == "warning" || data.style == "warning-fix";
+    property <bool> err: data.style == "error" || data.style == "error-fix";
+    property <bool> muted: data.style == "muted";
+    property <color> label-color: warn ? Theme.warning : err ? Theme.error : Theme.text-2;
+    property <color> value-color: data.style == "link" ? Theme.link : muted ? Theme.text-2 : Theme.text;
+    // Slint не умеет «высота по ширине» внутри layout, поэтому раскладка ручная:
+    // ширина значения считается явно, и именно от неё зависит высота строки —
+    // перенос длинного значения раздвигает карточку, а не вылезает за рамку.
+    property <length> label-w: lbl.visible ? lbl.preferred-width + 4px : 0px;
+    property <length> chip-w: fixable ? chipmeasure.preferred-width + 20px + 6px : 0px;
+    property <length> value-h: max(val.preferred-height, 16px);
+    min-height: max(value-h, fixable ? 22px : 0px);
+    preferred-height: self.min-height;
+    chipmeasure := Text { visible: false; text: "Исправить"; font-size: 11px; wrap: no-wrap; }
+    lbl := Text {
+        visible: root.data.label != "";
+        x: 0px;
+        y: 0px;
+        text: root.data.label + ":";
+        font-size: 12px;
+        font-weight: root.muted ? 400 : 700;
+        font-italic: root.muted;
+        color: root.label-color;
+        wrap: no-wrap;
+    }
+    val := Text {
+        x: root.label-w;
+        y: 0px;
+        width: max(root.width - root.label-w - root.chip-w, 40px);
+        text: root.data.value;
+        font-size: 12px;
+        font-italic: root.muted;
+        color: root.value-color;
+        wrap: word-wrap;
+    }
+    if root.fixable : Rectangle {
+        x: root.width - chipmeasure.preferred-width - 20px;
+        y: 0px;
+        width: chipmeasure.preferred-width + 20px;
+        height: 22px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.accent;
+        background: fixta.pressed ? Theme.pressed : fixta.has-hover ? Theme.hover : transparent;
+        fixtxt := Text {
+            text: "Исправить";
+            font-size: 11px;
+            color: Theme.accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+        fixta := TouchArea { clicked => { root.fix(root.data.label); } }
+    }
+    if root.data.style == "link" : TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open-link(root.data.value); }
+    }
+}
+
+component InfoCard inherits Rectangle {
+    in property <string> title;
+    in property <[InfoRow]> rows;
+    in property <bool> loading;
+    in property <bool> pulse;
+    callback open-link(string);
+    callback fix(string);
+    background: Theme.card-bg;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 8px;
+        spacing: 4px;
+        Text {
+            text: root.title;
+            font-size: 13px;
+            font-weight: 700;
+            color: Theme.text;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        if root.loading : VerticalLayout {
+            padding-left: 12px;
+            spacing: 7px;
+            for w in [60, 85, 45] : HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: w;
+                    height: 9px;
+                    border-radius: 4px;
+                    background: Theme.skeleton;
+                    opacity: root.pulse ? 0.45 : 1.0;
+                    animate opacity { duration: 800ms; easing: ease-in-out; }
+                }
+                Rectangle { horizontal-stretch: 100 - w; }
+            }
+        }
+        if !root.loading : VerticalLayout {
+            padding-left: 12px;
+            spacing: 0px;
+            for r in root.rows : InfoLine {
+                data: r;
+                open-link(v) => { root.open-link(v); }
+                fix(l) => { root.fix(l); }
+            }
+        }
+    }
+}
+
+// ── Нижняя сворачиваемая панель состояния ─────────────────────────────
+component StatusBar inherits Rectangle {
+    in property <string> event-text;
+    in property <string> event-style;
+    in property <[HistoryEntry]> history;
+    in property <[HistoryEntry]> notifications;
+    in-out property <bool> expanded;
+    callback clear-requested(int);
+    property <int> tab: 0;
+    property <length> h: expanded ? 200px : 28px;
+    animate h { duration: 220ms; easing: ease-out; }
+    min-height: h;
+    max-height: h;
+    clip: true;
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle { height: 1px; background: Theme.sep-soft; }
+        Rectangle {
+            height: 27px;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                Text {
+                    width: 14px;
+                    text: root.expanded ? "▼" : "▲";
+                    font-size: 12px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.event-text;
+                    font-size: 12px;
+                    color: root.event-style == "ok" ? Theme.success : root.event-style == "warning" ? Theme.warning : root.event-style == "error" ? Theme.error : Theme.text-2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.expanded = !root.expanded; } }
+        }
+        if root.expanded : VerticalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 2px;
+            padding-bottom: 4px;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: start;
+                PlateButton { width: 24px; height: 24px; icon: "history"; icon-size: 15px; checked: root.tab == 0; clicked => { root.tab = 0; } }
+                PlateButton { width: 24px; height: 24px; icon: "bell"; icon-size: 15px; checked: root.tab == 1; clicked => { root.tab = 1; } }
+                Rectangle { horizontal-stretch: 1; }
+                PlateButton { width: 24px; height: 24px; icon: "trash"; icon-size: 15px; clicked => { root.clear-requested(root.tab); } }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    for e in (root.tab == 0 ? root.history : root.notifications) : HorizontalLayout {
+                        padding: 3px;
+                        spacing: 8px;
+                        Text { width: 18px; text: e.icon; font-size: 12px; color: Theme.text; vertical-alignment: top; }
+                        Text { width: 64px; text: e.time; font-size: 11px; color: Theme.text-3; vertical-alignment: top; wrap: no-wrap; }
+                        Text { horizontal-stretch: 1; text: e.message; font-size: 12px; color: Theme.text; vertical-alignment: top; wrap: no-wrap; overflow: elide; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+export component CashControlWindow inherits Window {
+    title: "CashControl v3.8.8_beta1";
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 960px;
+    preferred-height: 640px;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+    background: Theme.window-bg;
+
+    in-out property <[CashTab]> tabs: [
+        { ip: "172.18.105.97", status: "ok" },
+        { ip: "192.168.66.9", status: "ok" },
+    ];
+    in-out property <int> active-index: 0;
+    // idle | connecting | connected | error
+    in property <string> vnc-state: "connected";
+    in property <string> vnc-message: "";
+    in-out property <int> vnc-depth: 0;
+    in-out property <bool> status-expanded: false;
+    // Последнее событие в свёрнутой строке состояния и его стиль: ok | warning | error | info
+    in property <string> status-event: "БД: 192.168.66.9: Подключено к sco_v3";
+    in property <string> status-event-style: "ok";
+    in property <bool> dark-mode: false;
+    in property <bool> info-loading: false;
+    in property <string> collect-text: "";
+    in property <float> collect-progress: 0;
+    in-out property <bool> hotkeys-visible: false;
+
+    in property <[InfoRow]> kassa-rows: [
+        { label: "Тип кассы", value: "pos", style: "normal" },
+        { label: "Версия ПО", value: "10.5.1.8", style: "normal" },
+        { label: "Процессор", value: "Intel(R) Celeron(R) CPU J1900 @ 1.99GHz", style: "normal" },
+        { label: "ОС", value: "ubuntu 22.04", style: "normal" },
+    ];
+    in property <[InfoRow]> hardware-rows: [
+        { label: "ФР подключён", value: "COM1", style: "normal" },
+        { label: "Дисплей покупателя", value: "COM2 (Штрих-Т)", style: "normal" },
+        { label: "Клавиатура", value: "QWERTY клавиатура", style: "normal" },
+        { label: "Банк", value: "COM9 (EnableUSB)", style: "normal" },
+        { label: "Сканер N1", value: "Zebra DS2208/DS9308 (COM-USB) — подключено", style: "link" },
+        { label: "Сканер N2", value: "CSI Scancube / Scan Heart — отключено", style: "link" },
+    ];
+    in property <[InfoRow]> other-rows: [
+        { label: "DNS", value: "172.18.0.202, 77.88.8.8", style: "normal" },
+        { label: "Loymax", value: "setkya0021005", style: "normal" },
+        { label: "QRID (Газпром СБП)", value: "cashLinkQrld пустой", style: "muted" },
+    ];
+    // style: warning | error | warning-fix | error-fix (последние два рисуют чип «Исправить»)
+    in property <[InfoRow]> problems: [
+        { label: "Банк", value: "EnableUSB=1", style: "warning" },
+    ];
+    in property <[HistoryEntry]> history: [
+        { icon: "✓", time: "12:56:03", message: "Подключено к 172.18.105.97" },
+        { icon: "ℹ", time: "12:56:01", message: "Сбор информации завершён" },
+    ];
+    in property <[HistoryEntry]> notifications: [];
+
+    callback action(string);
+    callback add-tab-requested(string);
+    callback close-tab-requested(int);
+    callback rename-tab-requested(int, string);
+    callback tab-selected(int);
+    callback open-link(string);
+    callback vnc-click(length, length);
+
+    property <bool> add-open: false;
+    property <int> editing-index: -1;
+    property <bool> pulse: false;
+    property <[ToolItem]> tools: [
+        { id: "restart", icon: "sync", label: "Рестарт" },
+        { id: "reboot", icon: "power", label: "Ребут" },
+        { id: "vnc", icon: "eye", label: "VNC" },
+        { id: "ssh", icon: "terminal", label: "SSH" },
+        { id: "winscp", icon: "folder", label: "WinSCP" },
+        { id: "db", icon: "library", label: "БД" },
+        { id: "logs", icon: "download", label: "Логи" },
+        { id: "keyboard", icon: "apps", label: "Клавиатура" },
+        { id: "refresh", icon: "refresh", label: "Обновить" },
+        { id: "commands", icon: "swap", label: "Команды" },
+    ];
+    property <[LegendItem]> legend-a: [
+        { key: "S", text: "SSH" }, { key: "W", text: "WinSCP" }, { key: "D", text: "БД" },
+        { key: "R", text: "Рестарт" }, { key: "Shift+R", text: "Ребут" }, { key: "V", text: "VNC" },
+    ];
+    property <[LegendItem]> legend-b: [
+        { key: "Shift+V", text: "Клиент" }, { key: "T", text: "Вкладка" }, { key: "F5", text: "Обновить" },
+        { key: "F7", text: "Клавиатура" }, { key: "F8", text: "Команды" },
+    ];
+
+    init => { Theme.dark = root.dark-mode; fs.focus(); }
+    changed dark-mode => { Theme.dark = root.dark-mode; }
+
+    Timer {
+        interval: 800ms;
+        running: root.info-loading;
+        triggered => { root.pulse = !root.pulse; }
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Control) { root.hotkeys-visible = true; return accept; }
+            if (e.text == Key.Escape) {
+                if (root.add-open) { root.add-open = false; fs.focus(); return accept; }
+                if (root.editing-index >= 0) { root.editing-index = -1; fs.focus(); return accept; }
+            }
+            if (e.text == Key.F5) { root.action("refresh"); return accept; }
+            if (e.text == Key.F6) { root.action("db"); return accept; }
+            if (e.text == Key.F7) { root.action("keyboard"); return accept; }
+            if (e.text == Key.F8) { root.action("commands"); return accept; }
+            if (e.modifiers.control) {
+                // Работает и на русской раскладке (физические клавиши S/W/D/R/V/T)
+                let k = e.text.to-lowercase();
+                if (k == "s" || k == "ы") { root.action("ssh"); return accept; }
+                if (k == "w" || k == "ц") { root.action("winscp"); return accept; }
+                if (k == "d" || k == "в") { root.action("db"); return accept; }
+                if (k == "r" || k == "к") { root.action(e.modifiers.shift ? "reboot" : "restart"); return accept; }
+                if (k == "v" || k == "м") { root.action(e.modifiers.shift ? "vnc-external" : "vnc"); return accept; }
+                if (k == "t" || k == "е") { root.add-open = true; return accept; }
+            }
+            reject
+        }
+        key-released(e) => {
+            if (e.text == Key.Control) { root.hotkeys-visible = false; }
+            accept
+        }
+
+        HorizontalLayout {
+            spacing: 0px;
+            Sidebar {
+                action(id) => { root.action(id); }
+            }
+            VerticalLayout {
+                width: 1px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                Rectangle { background: Theme.sep; }
+            }
+
+            // ── правая часть ──
+            Rectangle {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+
+                    // вкладки: 43px = 5 сверху + 34 вкладка + 4 снизу
+                    Rectangle {
+                        height: 43px;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-top: 5px;
+                            padding-bottom: 4px;
+                            spacing: 2px;
+                            for t[i] in root.tabs : TabItem {
+                                ip: t.ip;
+                                status: t.status;
+                                active: i == root.active-index;
+                                editing: i == root.editing-index;
+                                selected => { root.active-index = i; root.tab-selected(i); }
+                                close => { root.close-tab-requested(i); }
+                                start-edit => { root.editing-index = i; }
+                                rename(v) => { root.editing-index = -1; fs.focus(); root.rename-tab-requested(i, v); }
+                            }
+                            VerticalLayout {
+                                width: 1px;
+                                alignment: center;
+                                Rectangle { height: 16px; background: Theme.sep-soft; }
+                            }
+                            Rectangle { width: 9px; }
+                            VerticalLayout {
+                                width: 28px;
+                                alignment: center;
+                                Rectangle {
+                                    height: 28px;
+                                    border-radius: 5px;
+                                    background: addta.has-hover ? Theme.hover : transparent;
+                                    Icon { name: "plus"; size: 14px; sw: 1.1; tint: Theme.text-2; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                                    addta := TouchArea { clicked => { root.add-open = !root.add-open; } }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+
+                    // панель инструментов: высота 54 = 32 + 22
+                    Rectangle {
+                        height: 54px;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            padding-top: 2px;
+                            padding-bottom: 2px;
+                            spacing: 6px;
+                            alignment: start;
+                            for it in root.tools : ToolBtn {
+                                icon: it.icon;
+                                caption: it.label;
+                                clicked => { root.action(it.id); }
+                            }
+                        }
+                    }
+
+                    // сессия: сплиттер + панель VNC
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        padding-top: 2px;
+                        spacing: 0px;
+                        // Сплиттер Qt: пропорция 2:3 (≈361:542 при 960 px). Ширины считаются явно:
+                        // родитель — Rectangle (не layout), поэтому петель привязок нет.
+                        Rectangle {
+                            vertical-stretch: 1;
+                            property <length> vw: (self.width - 1px) * 0.4;
+                            VncView {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.vw;
+                                height: parent.height;
+                                state: root.vnc-state;
+                                message: root.vnc-message;
+                                depth: root.vnc-depth;
+                                click(x, y) => { root.vnc-click(x, y); }
+                                depth-selected(i) => { root.vnc-depth = i; root.action("vnc-depth-" + i); }
+                            }
+                            Rectangle { x: parent.vw; y: 0px; width: 1px; height: parent.height; background: Theme.sep-soft; }
+                            Rectangle {
+                                x: parent.vw + 1px;
+                                y: 0px;
+                                width: parent.width - parent.vw - 1px;
+                                height: parent.height;
+                                VerticalLayout {
+                                spacing: 0px;
+                                if root.collect-text != "" : Rectangle {
+                                    height: 22px;
+                                    VerticalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 4px;
+                                        spacing: 2px;
+                                        Text { text: root.collect-text; font-size: 11px; color: Theme.text-2; overflow: elide; wrap: no-wrap; }
+                                        Rectangle {
+                                            height: 2px;
+                                            background: Theme.skeleton;
+                                            Rectangle { width: parent.width * clamp(root.collect-progress, 0, 1); background: Theme.accent; }
+                                        }
+                                    }
+                                }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 14px;
+                                        alignment: start;
+                                        InfoCard { title: "Касса"; rows: root.kassa-rows; loading: root.info-loading; pulse: root.pulse; }
+                                        InfoCard { title: "Оборудование"; rows: root.hardware-rows; loading: root.info-loading; pulse: root.pulse; open-link(v) => { root.open-link(v); } }
+                                        InfoCard { title: "Прочее"; rows: root.other-rows; loading: root.info-loading; pulse: root.pulse; }
+                                        if root.problems.length > 0 : InfoCard {
+                                            title: "Проблемы";
+                                            rows: root.problems;
+                                            fix(l) => { root.action("fix:" + l); }
+                                        }
+                                    }
+                                }
+                            }
+                            }
+                        }
+                        // панель VNC: 40px
+                        Rectangle {
+                            height: 40px;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 6px;
+                                alignment: start;
+                                if root.vnc-state != "connected" : PushBtn {
+                                    text: "Подключить";
+                                    enabled: root.vnc-state != "connecting";
+                                    clicked => { root.action("vnc-connect"); }
+                                }
+                                if root.vnc-state == "connected" : PushBtn {
+                                    text: "Отключить";
+                                    clicked => { root.action("vnc-disconnect"); }
+                                }
+                                PushBtn {
+                                    text: "Полный экран";
+                                    icon: "fullscreen";
+                                    enabled: root.vnc-state != "connecting";
+                                    clicked => { root.action("vnc-fullscreen"); }
+                                }
+                                Text {
+                                    text: root.vnc-state == "connected" ? "подключено" : root.vnc-state == "error" ? "ошибка" : root.vnc-state == "connecting" ? root.vnc-message : "";
+                                    font-size: 11px;
+                                    color: root.vnc-state == "connected" ? Theme.success : root.vnc-state == "error" ? Theme.error : Theme.text-2;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    wrap: no-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    StatusBar {
+                        event-text: root.status-event;
+                        event-style: root.status-event-style;
+                        history: root.history;
+                        notifications: root.notifications;
+                        expanded <=> root.status-expanded;
+                        clear-requested(t) => { root.action(t == 0 ? "history-clear" : "notifications-clear"); }
+                    }
+                }
+
+                // Шпаргалка при зажатом Ctrl: плавает под панелью инструментов.
+                // В узком окне (<1040 px) делится на две строки — ничего не обрезается.
+                if root.hotkeys-visible : Rectangle {
+                    x: 12px;
+                    y: 109px;
+                    width: min(parent.width - 24px, legend-col.preferred-width);
+                    height: legend-col.preferred-height;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.plate-border;
+                    border-radius: 8px;
+                    clip: true;
+                    legend-col := VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            for l in root.legend-a : LegendEntry { key: l.key; text: l.text; }
+                            if root.width >= 1040px : HorizontalLayout {
+                                spacing: 14px;
+                                for l in root.legend-b : LegendEntry { key: l.key; text: l.text; }
+                            }
+                        }
+                        if root.width < 1040px : HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            for l in root.legend-b : LegendEntry { key: l.key; text: l.text; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Быстрое добавление кассы (Ctrl+T или «+»)
+    if root.add-open : Rectangle {
+        x: 61px;
+        y: 50px;
+        width: 260px;
+        height: 40px;
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: Theme.plate-border;
+        border-radius: 8px;
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-width: 1px;
+                border-color: Theme.accent;
+                border-radius: 4px;
+                ip-in := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    font-size: 13px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    init => { self.focus(); }
+                    accepted => {
+                        if (self.text != "") { root.add-tab-requested(self.text); }
+                        root.add-open = false;
+                        fs.focus();
+                    }
+                }
+                if ip-in.text == "" : Text {
+                    x: 8px;
+                    text: "IP кассы";
+                    font-size: 13px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    height: parent.height;
+                }
+            }
+        }
+    }
+}
