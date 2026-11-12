@@ -678,6 +678,10 @@ export component CashControlWindow inherits Window {
         triggered => { root.pulse = !root.pulse; }
     }
 
+    public function focus-input() {
+        fs.focus();
+    }
+
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Control) { root.hotkeys-visible = true; return accept; }
@@ -1582,6 +1586,8 @@ export component WizardWindow inherits Window {
     callback save-requested();
     callback check-requested();
     callback auto-find();
+    // Закрытие мастера без сохранения: главное окно ещё скрыто.
+    callback exit-requested();
 
     VerticalLayout {
         // Заголовок
@@ -1717,7 +1723,7 @@ export component WizardWindow inherits Window {
                 width: 110px; height: 28px;
                 background: wx-ta.has-hover ? Theme.hover : Theme.card-bg;
                 border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                wx-ta := TouchArea { clicked => { root.close(); } }
+                wx-ta := TouchArea { clicked => { root.exit-requested(); } }
                 Text { text: "Выход"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
             }
             Rectangle {

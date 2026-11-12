@@ -52,6 +52,45 @@ struct VncRuntime {
     gen: u64,
 }
 
+/// Снимок показа встроенного VNC одной вкладки (переключение вкладок
+/// не теряет кадр и состояние; паритет: «каждая вкладка — своя сущность»).
+#[derive(Clone, Default)]
+struct VncUiSnapshot {
+    frame: Option<slint::Image>,
+    state: SharedString,
+    message: SharedString,
+    fb_w: f32,
+    fb_h: f32,
+    has_frame: bool,
+}
+
+impl VncUiSnapshot {
+    fn apply(&self, ui: &CashControlWindow) {
+        let model = ui.get_vnc_frames();
+        if let Some(vm) = model.as_any().downcast_ref::<slint::VecModel<slint::Image>>() {
+            match &self.frame {
+                Some(img) => vm.set_vec(vec![img.clone()]),
+                None => vm.set_vec(vec![]),
+            }
+        }
+        if ui.get_vnc_has_frame() != self.has_frame {
+            ui.set_vnc_has_frame(self.has_frame);
+        }
+        if ui.get_vnc_state() != self.state {
+            ui.set_vnc_state(self.state.clone());
+        }
+        if ui.get_vnc_message() != self.message {
+            ui.set_vnc_message(self.message.clone());
+        }
+        if ui.get_vnc_fb_w() != self.fb_w {
+            ui.set_vnc_fb_w(self.fb_w);
+        }
+        if ui.get_vnc_fb_h() != self.fb_h {
+            ui.set_vnc_fb_h(self.fb_h);
+        }
+    }
+}
+
 struct AppState {
     tabs: Rc<VecModel<CashTab>>,
     notifications: Rc<VecModel<HistoryEntry>>,
@@ -61,6 +100,8 @@ struct AppState {
     vncs: HashMap<String, VncRuntime>,
     /// Отдельное окно/внешний клиент (кнопка «VNC» в тулбаре).
     vncw: HashMap<String, VncRuntime>,
+    /// Снимок UI встроенного VNC на вкладку: кадр, состояние, размеры.
+    vnc_ui: HashMap<String, VncUiSnapshot>,
     /// Счётчик поколений VNC-сессий.
     vnc_gen: u64,
     cfg: config::Settings,
@@ -122,6 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
             cards: HashMap::new(),
             vncs: HashMap::new(),
             vncw: HashMap::new(),
+            vnc_ui: HashMap::new(),
             vnc_gen: 0,
             cfg: cfg.clone(),
             passwords: passwords.clone(),
@@ -129,16 +171,25 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
 
-    // Мастер первого запуска (паритет is_first_launch).
+    // Мастер первого запуска (паритет is_first_launch): окно мастера
+    // открывается из event loop (show до loop — пустое окно без ввода),
+    // главное окно на время мастера скрывается. ui.run() — один, в конце.
     if !cfg.general.setup_completed {
-        let main_weak = ui.as_weak();
+        let weak = ui.as_weak();
         slint::invoke_from_event_loop(move || {
-            if let Some(ui) = main_weak.upgrade() {
+            if let Some(ui) = weak.upgrade() {
+                // Сначала мастер, потом скрытие главного: иначе run()
+                // видит ноль окон и завершает приложение.
                 open_wizard(&ui);
+                ui.hide().ok();
             }
         })
         .ok();
     }
+    ui.window().on_close_requested(|| {
+        slint::quit_event_loop().ok();
+        slint::CloseRequestResponse::HideWindow
+    });
 
     // Восстановление вкладок (без автоконнекта: подключение по выбору).
     for ip in sessions::load() {
@@ -180,10 +231,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 connect_tab(&weak.upgrade().unwrap(), &tabs, &ip);
                 return;
             }
+            let Some(ui) = weak.upgrade() else { return };
             if let Some(c) = APP.with(|c| c.borrow().as_ref().unwrap().cards.get(&ip).cloned()) {
-                apply_cards(&weak.upgrade().unwrap(), &c);
-            } else if let Some(ui) = weak.upgrade() {
+                apply_cards(&ui, &c);
+            } else {
                 clear_cards(&ui);
+            }
+            // VNC-панель следует за вкладкой: показываем её снимок
+            // (кадр и состояние), при отсутствии — idle.
+            let sn = APP.with(|c| c.borrow().as_ref().unwrap().vnc_ui.get(&ip).cloned());
+            match sn {
+                Some(sn) => sn.apply(&ui),
+                None => {
+                    vnc_show_none(&ui);
+                    ui.set_vnc_state("idle".into());
+                    ui.set_vnc_message("".into());
+                }
             }
         }
     });
@@ -381,6 +444,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     // Останавливает только встроенный просмотр.
                     let ip = active_ip(&ui);
                     stop_vnc(&ip);
+                    APP.with(|c| {
+                        c.borrow_mut().as_mut().unwrap().vnc_ui.remove(&ip);
+                    });
                     ui.set_vnc_has_frame(false);
                     if let Some(model) = ui
                         .get_vnc_frames()
@@ -960,6 +1026,12 @@ fn open_settings(ui: &CashControlWindow) {
     win.show().ok();
 }
 
+/// Показ главного окна с возвратом фокуса ввода (после скрытия/мастера).
+fn show_main(ui: &CashControlWindow) {
+    ui.show().ok();
+    ui.invoke_focus_input();
+}
+
 /// Мастер первого запуска: паритет is_first_launch (setup_completed=false).
 fn open_wizard(ui: &CashControlWindow) {
     let cfg = APP.with(|c| c.borrow().as_ref().unwrap().cfg.clone());
@@ -1109,9 +1181,31 @@ fn open_wizard(ui: &CashControlWindow) {
             let Some(win) = weak.upgrade() else { return };
             let Some(main_ui) = weak_main.upgrade() else { return };
             if save_wizard(&win, &main_ui) {
+                // Главное окно было скрыто на время мастера.
+                show_main(&main_ui);
                 win.hide().ok();
                 notify(&main_ui, "+", "Первичная настройка завершена");
             }
+        }
+    });
+    // Системный крестик: показать главное, скрыть мастера.
+    let weak_main3 = ui.as_weak();
+    win.window()
+        .on_close_requested(move || {
+            if let Some(ui) = weak_main3.upgrade() {
+                show_main(&ui);
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    // «Выход» — то же, без сохранения.
+    let weak_exit = win.as_weak();
+    let weak_main_exit = ui.as_weak();
+    win.on_exit_requested(move || {
+        if let Some(ui) = weak_main_exit.upgrade() {
+            show_main(&ui);
+        }
+        if let Some(win) = weak_exit.upgrade() {
+            win.hide().ok();
         }
     });
     win.show().ok();
@@ -1591,45 +1685,56 @@ fn handle_vnc_event(
     }
     match ev {
         vnc::VncUiEvent::Connected { width, height } => {
-            if is_active {
-                ui.set_vnc_fb_w(width as f32);
-                ui.set_vnc_fb_h(height as f32);
-                ui.set_vnc_state("connected".into());
-                ui.set_vnc_message(SharedString::from(""));
-            }
+            APP.with(|c| {
+                let mut a = c.borrow_mut();
+                let a = a.as_mut().unwrap();
+                let sn = a.vnc_ui.entry(ip.to_string()).or_default();
+                sn.fb_w = width as f32;
+                sn.fb_h = height as f32;
+                sn.state = "connected".into();
+                sn.message = "".into();
+            });
         }
         vnc::VncUiEvent::Frame { w, h, rgba } => {
-            if is_active {
-                let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                    &rgba, w as u32, h as u32,
-                );
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &rgba, w as u32, h as u32,
+            );
+            APP.with(|c| {
+                let mut a = c.borrow_mut();
+                let a = a.as_mut().unwrap();
+                let sn = a.vnc_ui.entry(ip.to_string()).or_default();
                 // Кадр — пересоздаваемый item: модель из одного элемента
                 // (см. комментарий в VncView).
-                if let Some(model) = ui
-                    .get_vnc_frames()
-                    .as_any()
-                    .downcast_ref::<slint::VecModel<slint::Image>>()
-                {
-                    model.set_vec(vec![slint::Image::from_rgba8(buf)]);
+                sn.frame = Some(slint::Image::from_rgba8(buf));
+                sn.has_frame = true;
+                if sn.state != "connected" {
+                    sn.state = "connected".into();
                 }
-                // Property::set помечает dirty без сравнения — ставим только
-                // при изменении, иначе каждый кадр рвёт фокус клавиатуры.
-                if !ui.get_vnc_has_frame() {
-                    ui.set_vnc_has_frame(true);
-                }
-                if ui.get_vnc_state() != "connected" {
-                    ui.set_vnc_state("connected".into());
-                }
-            }
+            });
         }
         vnc::VncUiEvent::State(state, msg) => {
-            if is_active {
-                ui.set_vnc_state(state.into());
-                ui.set_vnc_message(msg.into());
-            }
+            APP.with(|c| {
+                let mut a = c.borrow_mut();
+                let a = a.as_mut().unwrap();
+                let sn = a.vnc_ui.entry(ip.to_string()).or_default();
+                sn.state = state.into();
+                sn.message = msg.into();
+            });
         }
         vnc::VncUiEvent::Closed => {
-            APP.with(|c| c.borrow_mut().as_mut().unwrap().vncs.remove(ip));
+            APP.with(|c| {
+                let mut a = c.borrow_mut();
+                let a = a.as_mut().unwrap();
+                a.vncs.remove(ip);
+                a.vnc_ui.remove(ip);
+            });
+        }
+    }
+    // Рисуем только активную вкладку; остальное ждёт переключения.
+    if is_active {
+        let sn = APP.with(|c| c.borrow().as_ref().unwrap().vnc_ui.get(ip).cloned());
+        if let Some(sn) = sn {
+            sn.apply(&ui);
         }
     }
 }
