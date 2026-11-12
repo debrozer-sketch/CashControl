@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "bridge", "crypto", "ssh", "db", "info", "vt100"]
+members = ["core", "bridge", "crypto", "ssh", "db", "info", "vt100", "app"]
 
 [workspace.package]
 version = "0.1.0"
