@@ -11,6 +11,7 @@ cc-ssh = { path = "../ssh" }
 cc-info = { path = "../info" }
 cc-crypto = { path = "../crypto" }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
+async-trait = "0.1"
 
 [build-dependencies]
 slint-build = "1.18"

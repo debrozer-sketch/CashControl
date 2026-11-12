@@ -6,6 +6,7 @@ mod config;
 mod keystore;
 mod paths;
 mod registry;
+mod session;
 mod sessions;
 
 use std::rc::Rc;
