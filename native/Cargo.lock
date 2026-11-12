@@ -783,6 +783,7 @@ name = "cc-app"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cc-core",
  "cc-crypto",
  "cc-info",
  "cc-ssh",

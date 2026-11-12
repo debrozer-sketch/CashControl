@@ -13,6 +13,8 @@ pub struct Settings {
     pub connection: ConnectionSettings,
     #[serde(default)]
     pub programs: ProgramsSettings,
+    #[serde(default)]
+    pub vnc_preview: VncPreviewSettings,
 }
 
 #[derive(Deserialize, Clone)]
@@ -80,6 +82,22 @@ impl Default for ProgramsSettings {
             winscp_path: None,
             db_client_path: None,
             db_args_template: "-h {host} -p {db_port} -U {db_login}".to_string(),
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(default)]
+pub struct VncPreviewSettings {
+    pub quality: String,
+    pub color_level: String,
+}
+
+impl Default for VncPreviewSettings {
+    fn default() -> Self {
+        Self {
+            quality: "Auto".to_string(),
+            color_level: "rgb222".to_string(),
         }
     }
 }
