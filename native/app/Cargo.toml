@@ -3,6 +3,9 @@ name = "cc-app"
 version.workspace = true
 edition.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4.3"
+
 [dependencies]
 slint = "1.18"
 serde = { version = "1", features = ["derive"] }

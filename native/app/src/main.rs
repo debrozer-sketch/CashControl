@@ -209,6 +209,48 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // Живая замена запятых на точки в поле IP.
+    ui.on_normalize_ip(|s| SharedString::from(s.replace(',', ".")));
+
+    // Копировать IP (пункт контекстного меню).
+    {
+        let tabs = tabs.clone();
+        ui.on_copy_ip(move |i: i32| {
+            if let Some(t) = tabs.row_data(i.max(0) as usize) {
+                #[cfg(windows)]
+                {
+                    let _ = clipboard_win::set(clipboard_win::formats::Unicode, t.ip.as_str());
+                }
+            }
+        });
+    }
+
+    // Обновить данные: рестарт сессии вкладки (реколлект).
+    {
+        let tabs = tabs.clone();
+        let weak = ui.as_weak();
+        ui.on_refresh_tab(move |i: i32| {
+            let Some(t) = tabs.row_data(i.max(0) as usize) else { return };
+            let ip = t.ip.to_string();
+            if let Some(rt) = APP.with(|c| c.borrow_mut().as_mut().unwrap().runtimes.remove(&ip)) {
+                let _ = rt.stop.send(());
+            }
+            APP.with(|c| c.borrow_mut().as_mut().unwrap().cards.remove(&ip));
+            if let Some(mut t) = tabs.row_data(i as usize) {
+                t.status = "slow".into();
+                tabs.set_row_data(i as usize, t);
+            }
+            if let Some(ui) = weak.upgrade() {
+                let ui2 = ui.clone_strong();
+                let ip2 = ip;
+                connect_tab(&ui2, &tabs, &ip2);
+                if ui.get_active_index() == i {
+                    clear_cards(&ui);
+                }
+            }
+        });
+    }
+
     // Действия тулбара/сайдбара: срез печатает в stdout (VNC — заглушка).
     ui.on_action({
         let weak = ui.as_weak();

@@ -126,6 +126,8 @@ component TabItem inherits Rectangle {
     callback start-edit();
     callback rename(string);
     callback cancel-edit();
+    callback middle-close();
+    callback context-menu(length, length);
     max-width: 218px;
     min-width: 64px;
     horizontal-stretch: 1;
@@ -138,6 +140,14 @@ component TabItem inherits Rectangle {
     ta := TouchArea {
         clicked => { root.selected(); }
         double-clicked => { root.start-edit(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) {
+                root.middle-close();
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.context-menu(ta.mouse-x, ta.mouse-y);
+            }
+        }
     }
     HorizontalLayout {
         padding-left: 13px;
@@ -184,6 +194,27 @@ component TabItem inherits Rectangle {
         height: 20px;
         clicked => { root.close(); }
     }
+}
+
+// ── Пункт контекстного меню ─────────────────────────────────────────────
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: 30px;
+    border-radius: 4px;
+    background: mit.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    mit := TouchArea { clicked => { root.clicked(); } }
 }
 
 // ── Кнопка панели инструментов: плитка 32x32 + подпись 9px ─────────────
@@ -565,6 +596,11 @@ export component CashControlWindow inherits Window {
     callback tab-selected(int);
     callback open-link(string);
     callback vnc-click(length, length);
+    callback refresh-tab(int);
+    callback copy-ip(int);
+    pure callback normalize-ip(string) -> string;
+    in-out property <bool> tab-menu-open: false;
+    in-out property <int> tab-menu-index: -1;
 
     property <bool> add-open: false;
     property <int> editing-index: -1;
@@ -661,6 +697,11 @@ export component CashControlWindow inherits Window {
                                 editing: i == root.editing-index;
                                 selected => { root.active-index = i; root.tab-selected(i); }
                                 close => { root.close-tab-requested(i); }
+                                middle-close => { root.close-tab-requested(i); }
+                                context-menu(x, y) => {
+                                    root.tab-menu-index = i;
+                                    root.tab-menu-open = true;
+                                }
                                 start-edit => { root.editing-index = i; }
                                 rename(v) => { root.editing-index = -1; fs.focus(); root.rename-tab-requested(i, v); }
                             }
@@ -889,6 +930,7 @@ export component CashControlWindow inherits Window {
                     vertical-alignment: center;
                     single-line: true;
                     init => { self.focus(); }
+                    edited => { self.text = root.normalize-ip(self.text); }
                     accepted => {
                         if (self.text != "") { root.add-tab-requested(self.text); }
                         root.add-open = false;
@@ -903,6 +945,38 @@ export component CashControlWindow inherits Window {
                     vertical-alignment: center;
                     height: parent.height;
                 }
+            }
+        }
+    }
+
+    // Контекстное меню вкладки (ПКМ): паритет tab_bar.py.
+    if root.tab-menu-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        mi-catch := TouchArea { clicked => { root.tab-menu-open = false; } }
+        Rectangle {
+            x: clamp(70px, 0px, parent.width - 240px);
+            y: 47px;
+            width: 236px;
+            height: mi-col.preferred-height + 8px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.plate-border;
+            border-radius: 8px;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000033;
+            mi-col := VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+                MenuItem { label: "Закрыть вкладку  " + root.tabs[root.tab-menu-index].ip;
+                    clicked => { root.tab-menu-open = false; root.close-tab-requested(root.tab-menu-index); } }
+                MenuItem { label: "Изменить IP";
+                    clicked => { root.tab-menu-open = false; root.editing-index = root.tab-menu-index; } }
+                Rectangle { height: 1px; background: Theme.sep-soft; }
+                MenuItem { label: "Обновить данные";
+                    clicked => { root.tab-menu-open = false; root.refresh-tab(root.tab-menu-index); } }
+                MenuItem { label: "Копировать IP";
+                    clicked => { root.tab-menu-open = false; root.copy-ip(root.tab-menu-index); } }
             }
         }
     }
