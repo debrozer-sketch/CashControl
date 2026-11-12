@@ -146,6 +146,28 @@ type WriteHalfTcp = OwnedWriteHalf;
 /// Рукопожатие над парой потоков (чтение/запись). Возвращает
 /// reader/writer с разделяемой глубиной декодирования.
 async fn handshake<R, W>(
+    read: R,
+    write: W,
+    depth: Depth,
+) -> Result<(RfbReader<R>, RfbWriter<W>), VncError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    // Зависший сервер (занятый/полумёртвый x11vnc) не должен вешать
+    // подключение навсегда: ретраи вверх по стеку перезапускают сессию.
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake_inner(read, write, depth))
+        .await
+        .map_err(|_| {
+            VncError::Protocol(
+                "Таймаут рукопожатия RFB (сервер не отвечает)".into(),
+            )
+        })?
+}
+
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn handshake_inner<R, W>(
     mut read: R,
     mut write: W,
     depth: Depth,

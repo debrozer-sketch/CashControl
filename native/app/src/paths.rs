@@ -26,6 +26,13 @@ pub fn app_root() -> PathBuf {
         .expect("app root: ни dist-раскладка, ни pyproject.toml не найдены")
 }
 
+/// Каталог внешних клиентов (soft/vncviewer*.exe) — паритет get_soft_dir.
+pub fn soft_dir() -> PathBuf {
+    let d = app_root().join("soft");
+    std::fs::create_dir_all(&d).expect("create soft dir");
+    d
+}
+
 pub fn data_dir() -> PathBuf {
     let d = app_root().join("data");
     std::fs::create_dir_all(&d).expect("create data dir");

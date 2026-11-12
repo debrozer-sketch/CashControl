@@ -289,14 +289,14 @@ component VncView inherits Rectangle {
     in property <string> state;
     in property <string> message;
     in-out property <int> depth;
-    in property <image> frame;
+    in property <[image]> frames;
+    in property <bool> has-frame;
     in property <float> fb-w: 1024;
     in property <float> fb-h: 768;
     callback click(length, length);
     callback depth-selected(int);
     callback vnc-pointer(float, float, int);
     callback vnc-key(string, bool);
-    in-out property <image> vnc-frame;
     in-out property <float> vnc-fb-w: 1024;
     in-out property <float> vnc-fb-h: 768;
     VerticalLayout {
@@ -305,7 +305,7 @@ component VncView inherits Rectangle {
             vertical-stretch: 1;
             background: Theme.vnc-bg;
             clip: true;
-            frame := Rectangle {
+            screen := Rectangle {
                 property <float> ratio: root.fb-w > 0 && root.fb-h > 0 ? root.fb-w / root.fb-h : 4 / 3;
                 property <length> fw: min(parent.width, parent.height * ratio);
                 width: fw;
@@ -313,30 +313,33 @@ component VncView inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: root.state == "connected" ? Theme.vnc-screen : transparent;
-                if root.state == "connected" && root.frame.width > 0 : Image {
+                // Кадр — пересоздаваемый item: модель из одного элемента.
+                // femtovg на этой машине не перезаливает текстуру живого
+                // Image при dirty source (сводка среза 13, раунды арены),
+                // новый item гарантирует свежую текстуру.
+                for img in root.frames : Image {
                     width: 100%;
                     height: 100%;
-                    source: root.frame;
+                    source: img;
                     image-rendering: pixelated;
-                    va := TouchArea {
-                        property <int> mask: 0;
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) { mask = 1; }
-                            if (e.kind == PointerEventKind.up) { mask = 0; }
-                            if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.up || e.kind == PointerEventKind.move) {
-                                root.vnc-pointer(
-                                    self.mouse-x / self.width * root.fb-w,
-                                    self.mouse-y / self.height * root.fb-h,
-                                    mask);
-                            }
-                        }
-                        clicked => { kbds.focus(); root.click(self.mouse-x, self.mouse-y); }
-                    }
+                    visible: root.state == "connected" && root.has-frame;
                 }
-                kbds := FocusScope {
-                    enabled: root.state == "connected";
-                    key-pressed(e) => { root.vnc-key(e.text, true); accept }
-                    key-released(e) => { root.vnc-key(e.text, false); accept }
+                if root.state == "connected" : va := TouchArea {
+                    property <int> mask: 0;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { mask = 1; }
+                        if (e.kind == PointerEventKind.up) { mask = 0; }
+                        kbds.focus();
+                        root.vnc-pointer(
+                            self.mouse-x / self.width * root.fb-w,
+                            self.mouse-y / self.height * root.fb-h,
+                            mask);
+                    }
+                    kbds := FocusScope {
+                        width: 0px; height: 0px;
+                        key-pressed(e) => { root.vnc-key(e.text, true); accept }
+                        key-released(e) => { root.vnc-key(e.text, false); accept }
+                    }
                 }
             }
             if root.state != "connected" : Text {
@@ -629,7 +632,8 @@ export component CashControlWindow inherits Window {
     callback vnc-click(float, float);
     callback vnc-pointer(float, float, int);
     callback vnc-key(string, bool);
-    in-out property <image> vnc-frame;
+    in property <[image]> vnc-frames;
+    in property <bool> vnc-has-frame;
     in-out property <float> vnc-fb-w: 1024;
     in-out property <float> vnc-fb-h: 768;
     callback refresh-tab(int);
@@ -801,7 +805,8 @@ export component CashControlWindow inherits Window {
                                 click(x, y) => { root.vnc-click(x/1px, y/1px); }
                                 vnc-pointer(x, y, m) => { root.vnc-pointer(x, y, m); }
                                 vnc-key(t, d) => { root.vnc-key(t, d); }
-                                frame: root.vnc-frame;
+                                frames: root.vnc-frames;
+                                has-frame: root.vnc-has-frame;
                                 fb-w: root.vnc-fb-w;
                                 fb-h: root.vnc-fb-h;
                                 depth-selected(i) => { root.vnc-depth = i; root.action("vnc-depth-" + i); }
@@ -1103,5 +1108,45 @@ export component CashControlWindow inherits Window {
                 }
             }
         }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// Отдельное окно VNC (тулбар «VNC»): паритет VncClientWindow из python.
+// Содержит тот же VncView; кадры/состояние пишет Rust-сторона.
+// ══════════════════════════════════════════════════════════════════════
+export component VncWindow inherits Window {
+    title: "VNC";
+    min-width: 480px;
+    min-height: 360px;
+    preferred-width: 720px;
+    preferred-height: 540px;
+    background: Theme.window-bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+
+    in property <string> ip;
+    in property <string> state;
+    in property <string> message;
+    in property <[image]> frames;
+    in property <bool> has-frame;
+    in-out property <int> depth;
+    in property <float> fb-w: 1024;
+    in property <float> fb-h: 768;
+    callback key-event(string, bool);
+    callback pointer-act(float, float, int);
+
+    VncView {
+        state: root.state;
+        message: root.message;
+        frames: root.frames;
+        has-frame: root.has-frame;
+        fb-w: root.fb-w;
+        fb-h: root.fb-h;
+        depth: root.depth;
+        vnc-key(t, d) => { root.key-event(t, d); }
+        vnc-pointer(x, y, m) => { root.pointer-act(x, y, m); }
+        depth-selected(i) => { root.depth = i; }
+        click(x, y) => { }
     }
 }

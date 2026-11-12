@@ -24,7 +24,10 @@ pub fn apply_patches(buf: &mut Vec<u8>, w: u16, h: u16, patches: &[RectPatch]) {
         let pw = p.width.min(w.saturating_sub(p.x));
         let ph = p.height.min(h.saturating_sub(p.y));
         for row in 0..ph {
-            let src = ((p.y + row) as usize * p.width as usize) * 4;
+            // src — ЛОКАЛЬНЫЕ координаты патча (без p.y!): p.y в src
+            // ломал длину и молча пропускал копирование любого патча
+            // с y>0 — картинка замирала на последнем полном кадре.
+            let src = row as usize * p.width as usize * 4;
             let dst = ((p.y + row) as usize * w as usize + p.x as usize) * 4;
             let n = pw as usize * 4;
             if p.rgba.len() >= src + n && buf.len() >= dst + n {
@@ -52,6 +55,7 @@ pub fn spawn_vnc(
     ssh_cfg: crate::config::ConnectionSettings,
     passwords: Vec<String>,
     depth_code: i32,
+    start_server: bool,
 ) -> (
     UnboundedSender<Cmd>,
     std::sync::mpsc::Receiver<VncUiEvent>,
@@ -74,6 +78,7 @@ pub fn spawn_vnc(
                 ssh_cfg,
                 passwords,
                 depth_code,
+                start_server,
                 VncIo { events: ev_tx },
                 &mut cmd_rx,
                 &mut stop_rx,
@@ -90,6 +95,7 @@ async fn run_session(
     ssh_cfg: crate::config::ConnectionSettings,
     passwords: Vec<String>,
     depth_code: i32,
+    start_server: bool,
     io: VncIo,
     cmd_rx: &mut UnboundedReceiver<Cmd>,
     stop_rx: &mut UnboundedReceiver<()>,
@@ -124,10 +130,12 @@ async fn run_session(
             return;
         }
     }
-    match ssh.exec(&x11vnc_cmd(vnc_port), Some(Duration::from_secs(10))).await {
+    // Если сервер уже поднят другой нашей сессией — не перезапускаем
+    // (killall оборвёт живого клиента), встроенный просто подключится.
+    let server_cmd = if start_server { x11vnc_cmd(vnc_port) } else { "true".to_string() };
+    match ssh.exec(&server_cmd, Some(Duration::from_secs(10))).await {
         Ok(r) if r.exit_code == 0 => {}
         Ok(r) => {
-            let _ = r;
             io.send(VncUiEvent::State(
                 "error".into(),
                 "x11vnc не запущен (нет на кассе?)".into(),
@@ -144,10 +152,24 @@ async fn run_session(
     drop(ssh); // SSH-канал больше не нужен, RFB — прямое соединение.
 
     // 2) RFB-сессия ядра.
-    let mut handle = match vnc::spawn(&host, vnc_port, depth_from_code(depth_code)).await {
-        Ok(h) => h,
-        Err(e) => {
-            io.send(VncUiEvent::State("error".into(), format!("VNC: {e}")));
+    let mut handle = None;
+    let mut last_err = String::new();
+    for _ in 0..10 {
+        match vnc::spawn(&host, vnc_port, depth_from_code(depth_code)).await {
+            Ok(h) => {
+                handle = Some(h);
+                break;
+            }
+            Err(e) => {
+                last_err = format!("{e}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+    let mut handle = match handle {
+        Some(h) => h,
+        None => {
+            io.send(VncUiEvent::State("error".into(), format!("VNC: {last_err}")));
             io.send(VncUiEvent::Closed);
             return;
         }
@@ -221,8 +243,7 @@ pub fn x11vnc_cmd(port: u16) -> String {
          sudo killall x11vnc 2>/dev/null; sleep 0.3; \
          nohup \"$X11VNC\" -display \"$DISP\" -forever -shared -bg \
          -listen 0.0.0.0 -rfbport {port} -nopw \
-         -noxdamage -noxrecord -noxfixes -nojumpscroll 2>&1 | head -5; \
-         sleep 0.7;"
+         </dev/null >/dev/null 2>&1 &"
     )
 }
 
@@ -324,6 +345,30 @@ mod tests {
     }
 
     #[test]
+    // Регрессия: src патча — ЛОКАЛЬНЫЕ координаты; p.y в src ломал
+    // длину и молча пропускал копирование патчей с y>0.
+    fn test_apply_patches_nonzero_y() {
+        // Буфер 2x2; патч 1x2 в (0,1).
+        let mut buf = vec![0u8; 2 * 2 * 4];
+        apply_patches(
+            &mut buf,
+            2,
+            2,
+            &[RectPatch {
+                x: 0,
+                y: 1,
+                width: 1,
+                height: 2,
+                rgba: vec![7, 8, 9, 255, 5, 6, 7, 8],
+            }],
+        );
+        // Нижняя строка, колонка 0 — первый пиксель патча.
+        assert_eq!(&buf[8..12], &[7, 8, 9, 255]);
+        // Клип по высоте: второй пиксель патча за кадром, колонка 1 не тронута.
+        assert_eq!(&buf[12..16], &[0, 0, 0, 0]);
+    }
+
+    #[test]
     fn test_keysym_basic() {
         assert_eq!(keysym_for("a"), 0x61);
         assert_eq!(keysym_for("A"), 0x41);
@@ -340,3 +385,218 @@ mod tests {
         assert_eq!(keysym_for("ab"), 0);
     }
 }
+
+/// Внешний клиент VNC: настроенный путь (programs.vnc_client_path) или
+/// поиск в soft/ (vncviewer_new, vncviewer; case-insensitive, ± .exe).
+/// Паритет open_client из vnc_preview.py.
+pub fn resolve_vnc_client() -> Option<std::path::PathBuf> {
+    let explicit = crate::config::load()
+        .programs
+        .vnc_client_path
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file());
+    if explicit.is_some() {
+        return explicit;
+    }
+    let dir = crate::paths::soft_dir();
+    let mut found: Option<std::path::PathBuf> = None;
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let stem = name.trim_end_matches(".exe");
+            if stem == "vncviewer_new" || stem == "vncviewer" {
+                found = Some(entry.path());
+                if stem == "vncviewer_new" {
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Внешний клиент: поднять x11vnc на кассе, запустить exe ip:port.
+/// Отдельный от run_session поток: без встроенного RFB-насоса.
+/// Close/stop убивают процесс клиента.
+pub fn spawn_vnc_external(
+    exe: std::path::PathBuf,
+    host: String,
+    vnc_port: u16,
+    ssh_cfg: crate::config::ConnectionSettings,
+    passwords: Vec<String>,
+    start_server: bool,
+) -> (
+    UnboundedSender<Cmd>,
+    std::sync::mpsc::Receiver<VncUiEvent>,
+    UnboundedSender<()>,
+) {
+    let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<VncUiEvent>();
+    let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let io = VncIo { events: ev_tx };
+    let cfg = ssh_cfg.clone();
+    std::thread::Builder::new()
+        .name(format!("cc-app-vnc-ext:{host}"))
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio rt")
+                .block_on(external_run(
+                    exe, host, vnc_port, cfg, passwords, start_server, &io, &mut stop_rx,
+                ));
+        })
+        .expect("spawn vnc external thread");
+    (cmd_tx, ev_rx, stop_tx)
+}
+
+async fn external_run(
+    exe: std::path::PathBuf,
+    host: String,
+    vnc_port: u16,
+    cfg: crate::config::ConnectionSettings,
+    passwords: Vec<String>,
+    start_server: bool,
+    io: &VncIo,
+    stop_rx: &mut UnboundedReceiver<()>,
+) {
+    // Паритет python _ensure_x11vnc: если встроенный просмотр уже в
+    // сессии — сервер на кассе наш, перезапуск оборвёт картинку.
+    if !start_server {
+        return spawn_client_only(exe, host, vnc_port, io, stop_rx).await;
+    }
+    io.send(VncUiEvent::State("connecting".into(), "Поднимаем x11vnc…".into()));
+    let (events, _ev_rx) = cc_ssh::EventBus::new(1);
+    let ssh = SshSession::new(
+        host.clone(),
+        cfg.ssh_port,
+        cfg.ssh_login.clone(),
+        passwords,
+        crate::paths::known_hosts_file(),
+        Arc::new(AutoTrustGate),
+        events,
+        Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+        Duration::from_secs(10),
+        2,
+        Some(Duration::from_secs(15)),
+        3,
+        Duration::from_millis(300),
+    );
+    if let Err(e) = ssh.connect().await {
+        crate::vnc::dbg_log(&format!("[vnc-ext] ssh connect error: {e}"));
+        io.send(VncUiEvent::State("error".into(), format!("SSH: {e}")));
+        io.send(VncUiEvent::Closed);
+        return;
+    }
+    if let Err(e) = ssh.exec(&x11vnc_cmd(vnc_port), Some(Duration::from_secs(10))).await {
+        crate::vnc::dbg_log(&format!("[vnc-ext] x11vnc exec error: {e}"));
+        io.send(VncUiEvent::State("error".into(), format!("SSH: {e}")));
+        io.send(VncUiEvent::Closed);
+        return;
+    }
+    // Ждать, пока сервер начнёт слушать: клиент, запущенный сразу, не
+    // подключится. Поллинг через SSH, паритет _port_listening из python.
+    let check = format!("netstat -ltn 2>/dev/null | grep -q ':{vnc_port} '");
+    let mut ready = false;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        match ssh.exec(&check, Some(Duration::from_secs(5))).await {
+            Ok(r) if r.ok() => {
+                ready = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    drop(ssh);
+    if !ready {
+        crate::vnc::dbg_log("[vnc-ext] server not listening after 15s");
+        io.send(VncUiEvent::State(
+            "error".into(),
+            "x11vnc не начал слушать порт".into(),
+        ));
+        io.send(VncUiEvent::Closed);
+        return;
+    }
+
+    // x11vnc после открытия порта ещё несколько секунд инициализирует fb.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    spawn_client_only(exe, host, vnc_port, io, stop_rx).await;
+    io.send(VncUiEvent::Closed);
+}
+
+async fn spawn_client_only(
+    exe: std::path::PathBuf,
+    host: String,
+    vnc_port: u16,
+    io: &VncIo,
+    stop_rx: &mut UnboundedReceiver<()>,
+) {
+    io.send(VncUiEvent::State(
+        "connecting".into(),
+        "Запускаем внешний клиент…".into(),
+    ));
+    let vnc_cfg = crate::config::load();
+    let preview = vnc_cfg.vnc_preview;
+    let addr = format!("{host}:{vnc_port}");
+    // Свежий x11vnc отдаёт экран не сразу: подключившийся раньше клиент
+    // штатно выходит (exit 0). Одна повторная попытка покрывает паузу.
+    for attempt in 0..2 {
+        if attempt > 0 {
+            
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        let child = std::process::Command::new(&exe)
+            .arg(&addr)
+            .arg(format!("-Quality={}", preview.quality))
+            .arg(format!("-ColorLevel={}", preview.color_level))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let mut c = match child {
+            Ok(c) => c,
+            Err(e) => {
+                io.send(VncUiEvent::State(
+                    "error".into(),
+                    format!("Не удалось открыть VNC клиент: {e}"),
+                ));
+                return;
+            }
+        };
+        let pid = c.id();
+        io.send(VncUiEvent::State("connected".into(), String::new()));
+        // Ждём закрытия вкладки/отключения; ранний штатный выход клиента —
+        // повод для повторной попытки.
+        let mut early_exit = false;
+        loop {
+            if let Ok(Some(st)) = c.try_wait() {
+                crate::vnc::dbg_log(&format!("[vnc-ext] client {pid} exited: {st}"));
+                early_exit = attempt == 0;
+                break;
+            }
+            match tokio::time::timeout(Duration::from_millis(500), stop_rx.recv()).await {
+                Ok(Some(_)) | Ok(None) => break,
+                Err(_) => continue,
+            }
+        }
+        if !early_exit {
+            let _ = c.kill();
+            return;
+        }
+    }
+}
+
+/// Диагностический лог в файл (stderr через pwsh redirect буферизуется).
+pub fn dbg_log(msg: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("cc-app-dbg.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let _ = writeln!(f, "[{now:.3}] {msg}");
+    }
+}
+

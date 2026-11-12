@@ -223,3 +223,59 @@ fn update_frame_4x2_bgrx32() -> Vec<u8> {
     update.extend_from_slice(&[0xAAu8; 32]);
     update
 }
+
+
+/// Живая касса: x11vnc должен быть поднят (bg -forever). Клик + клавиша,
+/// считаем кадры 6 c. Запуск: cargo test -p cc-core -- --ignored --nocapture
+#[test]
+#[ignore]
+fn live_register_click_produces_frames() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let mut h = spawn("172.18.105.97", 5900, Depth::Bpp8).await.unwrap();
+        let mut frames = 0u32;
+        let mut got_sizes: Option<(u16, u16)> = None;
+        // пропускаем Connected, ждём первый кадр
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut clicked = false;
+        let mut typed = false;
+        while tokio::time::Instant::now() < deadline {
+            let ev = tokio::time::timeout(Duration::from_secs(2), h.next_event()).await;
+            match ev {
+                Ok(Some(Ok(VncEvent::Frame { patches }))) => {
+                    frames += 1;
+                    println!("frame {frames} patches={}", patches.len());
+                    if !clicked {
+                        clicked = true;
+                        // Реплика UI-потока: поток движений mask=0 до клика.
+                        for i in 0..40 {
+                            h.command(Cmd::Pointer { x: 300 + i, y: 300, mask: 0 }).await.unwrap();
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                        }
+                        // Тот же угол, куда кликал пользователь в UI.
+                        h.command(Cmd::Pointer { x: 415, y: 333, mask: 1 }).await.unwrap();
+                        h.command(Cmd::Pointer { x: 415, y: 333, mask: 0 }).await.unwrap();
+                        // И зона кассового меню.
+                        h.command(Cmd::Pointer { x: 100, y: 100, mask: 1 }).await.unwrap();
+                        h.command(Cmd::Pointer { x: 100, y: 100, mask: 0 }).await.unwrap();
+                    } else if !typed {
+                        typed = true;
+                        h.command(Cmd::Key { keysym: 0x31, down: true }).await.unwrap();
+                        h.command(Cmd::Key { keysym: 0x31, down: false }).await.unwrap();
+                    }
+                }
+                Ok(Some(Ok(ev))) => match ev {
+                    VncEvent::Connected { width, height } => {
+                        println!("connected {width}x{height}");
+                    }
+                    _ => {}
+                },
+                Ok(Some(Err(e))) => { println!("err {e}"); break; }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+        println!("TOTAL frames={frames}");
+        assert!(frames > 1, "клики не породили кадров");
+    });
+}
