@@ -66,10 +66,12 @@ pub fn status_after_ping(current: &str, alive: bool) -> &'static str {
     }
 }
 
-/// Ручка управления вкладкой. Drop-STOP: send() в stop-канал завершает поток.
+/// Ручка управления вкладкой: send() в stop-канал завершает поток.
 pub struct TabSession {
     pub stop: mpsc::Sender<()>,
 }
+
+pub type TabRuntime = TabSession;
 
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_tab(

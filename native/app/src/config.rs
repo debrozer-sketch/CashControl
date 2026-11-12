@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 pub struct Settings {
     #[serde(default)]
     pub general: GeneralSettings,
@@ -15,7 +15,7 @@ pub struct Settings {
     pub programs: ProgramsSettings,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(default)]
 pub struct GeneralSettings {
     pub max_tabs: i32,
@@ -28,7 +28,7 @@ impl Default for GeneralSettings {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(default)]
 pub struct ConnectionSettings {
     pub ssh_login: String,
@@ -62,7 +62,7 @@ impl Default for ConnectionSettings {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(default)]
 pub struct ProgramsSettings {
     pub ssh_client_path: Option<String>,

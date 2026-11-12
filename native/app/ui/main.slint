@@ -540,6 +540,12 @@ export component CashControlWindow inherits Window {
     in property <string> status-event-style: "ok";
     in property <bool> dark-mode: false;
     in property <bool> info-loading: false;
+    // TOFU-оверлей
+    in-out property <bool> hostkey-visible: false;
+    in-out property <string> hostkey-fingerprint: "";
+    // "first-use" | "mismatch" — меняет заголовок и цвет предупреждения
+    in-out property <string> hostkey-decision: "first-use";
+    callback hostkey-answer(bool);
     in property <string> collect-text: "";
     in property <float> collect-progress: 0;
     in-out property <bool> hotkeys-visible: false;
@@ -906,6 +912,89 @@ export component CashControlWindow inherits Window {
                     color: Theme.text-3;
                     vertical-alignment: center;
                     height: parent.height;
+                }
+            }
+        }
+    }
+
+    // TOFU: подтверждение ключа хоста. Модальное затемнение + карточка.
+    if root.hostkey-visible : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        Rectangle {
+            width: 460px;
+            height: hk-col.preferred-height + 24px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.plate-border;
+            border-radius: 8px;
+            hk-col := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "Подтверждение ключа хоста";
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    width: parent.width;
+                    text: "Ключ сервера" + (root.hostkey-decision == "mismatch" ? " ИЗМЕНИЛСЯ!" : " не известен.") + " Отпечаток:";
+                    font-size: 12px;
+                    color: root.hostkey-decision == "mismatch" ? Theme.error : Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: hk-fp.preferred-height + 12px;
+                    background: Theme.chip-bg;
+                    border-radius: 4px;
+                    hk-fp := Text {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        text: root.hostkey-fingerprint;
+                        font-family: "Consolas";
+                        font-size: 12px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Rectangle {
+                        width: 110px;
+                        height: 30px;
+                        border-radius: 4px;
+                        background: reject-ta.has-hover ? Theme.hover : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.plate-border;
+                        Text {
+                            text: "Отклонить";
+                            font-size: 12px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        reject-ta := TouchArea { clicked => { root.hostkey-answer(false); } }
+                    }
+                    Rectangle {
+                        width: 110px;
+                        height: 30px;
+                        border-radius: 4px;
+                        background: accept-ta.has-hover ? Theme.chip-on : Theme.accent;
+                        Text {
+                            text: "Доверять";
+                            font-size: 12px;
+                            color: #ffffff;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        accept-ta := TouchArea { clicked => { root.hostkey-answer(true); } }
+                    }
                 }
             }
         }
