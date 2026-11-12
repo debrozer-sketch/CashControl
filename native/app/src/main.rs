@@ -4,6 +4,7 @@
 mod config;
 mod keystore;
 mod paths;
+mod sessions;
 
 use std::rc::Rc;
 
