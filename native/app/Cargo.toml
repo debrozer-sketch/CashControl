@@ -15,6 +15,9 @@ cc-core = { path = "../core" }
 cc-info = { path = "../info" }
 cc-crypto = { path = "../crypto" }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+base64 = "0.22"
+sha2 = "0.10"
 async-trait = "0.1"
 
 [build-dependencies]

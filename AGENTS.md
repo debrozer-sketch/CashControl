@@ -354,3 +354,8 @@
 - x11vnc общий (порт 5900, `-shared -forever`): вторая сессия подключается без `killall` — перезапуск сервера рвёт живого клиента.
 - RealVNC Viewer при подключении к ещё не готовому x11vnc штатно выходит (exit 0): нужен поллинг порта + пауза после запуска сервера; «ранний exit» клиента — повод для одной повторной попытки.
 - Отдельное окно VncWindow: модель кадров инициализировать при создании (`set_frames(VecModel::default())`), иначе `set_vec` теряется.
+
+### Уроки среза 14 (сервисы тулбара)
+- Геттеры cc-ssh с `blocking_lock` (например `SshSession::successful_password()`) нельзя вызывать из async-контекста — мгновенная паника tokio. Только `spawn_blocking` или до входа в рантайм.
+- WinSCP 6.x пароль принимает только через временный файл (`/password=<путь> /passwordsfromfiles`), файл — UTF-8 с BOM (без него кириллица искажается). Fingerprints для `/hostkey` — формат WinSCP `algo bits digest_b64`, ed25519 считается за 255 бит; из known_hosts парсится блоб (см. native/app/src/hostkeys.rs).
+- Успешный пароль вкладки держим в памяти (AppState.auth_passwords, TabEvent::Authed) — kitty/winscp берут его; без него внешний клиент спрашивает сам.

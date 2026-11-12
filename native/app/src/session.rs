@@ -21,6 +21,8 @@ pub enum TabEvent {
         fingerprint: String,
         reply: mpsc::Sender<bool>,
     },
+    /// Успешный пароль последнего подключения (в памяти, для kitty/winscp).
+    Authed(String),
 }
 
 /// Гейт, который спрашивает пользователя через UI-канал. Блокирующий
@@ -152,6 +154,13 @@ async fn session_loop(
         // Ожидаем закрытия вкладки; ping не делаем.
         let _ = stop.recv();
         return;
+    }
+    // successful_password() — blocking_lock: из async-контекста паникует,
+    // уводим на блокирующий пул.
+    if let Ok(Some(pw)) =
+        tokio::task::spawn_blocking({ let s = session.clone(); move || s.successful_password() }).await
+    {
+        let _ = tx.send(TabEvent::Authed(pw));
     }
 
     // Сбор инфы сразу после подключения.

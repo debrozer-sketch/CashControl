@@ -3,6 +3,7 @@
 
 mod collect;
 mod config;
+mod hostkeys;
 mod keystore;
 mod paths;
 mod registry;
@@ -53,6 +54,7 @@ struct VncRuntime {
 
 struct AppState {
     tabs: Rc<VecModel<CashTab>>,
+    notifications: Rc<VecModel<HistoryEntry>>,
     runtimes: HashMap<String, session::TabSession>,
     cards: HashMap<String, Rc<TabCards>>,
     /// Встроенный просмотр (кнопка «Подключить» внизу).
@@ -63,6 +65,8 @@ struct AppState {
     vnc_gen: u64,
     cfg: config::Settings,
     passwords: Vec<String>,
+    /// Успешный пароль последнего подключения вкладки (в памяти).
+    auth_passwords: HashMap<String, String>,
 }
 
 thread_local! {
@@ -106,10 +110,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let tabs: Rc<VecModel<CashTab>> = Rc::new(VecModel::from(vec![]));
     ui.set_tabs(ModelRc::from(tabs.clone()));
 
+    let notifications: Rc<VecModel<HistoryEntry>> = Rc::new(VecModel::from(vec![]));
+    ui.set_notifications(ModelRc::from(notifications.clone()));
+
     // Карточки и рантаймы вкладок — по IP.
     APP.with(|c| {
         *c.borrow_mut() = Some(AppState {
             tabs: tabs.clone(),
+            notifications: notifications.clone(),
             runtimes: HashMap::new(),
             cards: HashMap::new(),
             vncs: HashMap::new(),
@@ -117,6 +125,7 @@ fn main() -> Result<(), slint::PlatformError> {
             vnc_gen: 0,
             cfg: cfg.clone(),
             passwords: passwords.clone(),
+            auth_passwords: HashMap::new(),
         });
     });
 
@@ -378,8 +387,42 @@ fn main() -> Result<(), slint::PlatformError> {
                         vnc_send(&ip, vnc::Cmd::SetDepth(vnc::depth_from_code(code)));
                     }
                 }
+                "restart" => {
+                    let ip = active_ip(&ui);
+                    notify(&ui, "…", &format!("{ip}: перезагрузка ПО…"));
+                    exec_remote(&ui, &ip, "cash restart", 60, false, "Перезагрузка ПО выполнена");
+                }
+                "reboot" => {
+                    ui.set_reboot_ip(active_ip(&ui).into());
+                    ui.set_reboot_open(true);
+                }
+                "ssh" => {
+                    let ip = active_ip(&ui);
+                    launch_kitty(&ui, &ip);
+                }
+                "winscp" => {
+                    let ip = active_ip(&ui);
+                    launch_winscp(&ui, &ip);
+                }
+                "db" => {
+                    let ip = active_ip(&ui);
+                    launch_db(&ui, &ip);
+                }
+                "logs" => notify(&ui, "!", "Скачивание логов — в разработке"),
+                "keyboard" => notify(&ui, "!", "Экранная клавиатура — в разработке"),
                 other => println!("action: {other}"),
             }
+        }
+    });
+
+    // Подтверждение ребута: команда рвёт соединение — это ожидаемо.
+    ui.on_reboot_confirm({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let ip = ui.get_reboot_ip().to_string();
+            notify(&ui, "…", &format!("{ip}: перезагрузка кассы…"));
+            exec_remote(&ui, &ip, "cash reboot", 10, true, "Команда перезагрузки отправлена");
         }
     });
 
@@ -534,6 +577,15 @@ fn handle_event(
                 apply_cards(&ui, &c);
             }
         }
+        session::TabEvent::Authed(pw) => {
+            APP.with(|c| {
+                c.borrow_mut()
+                    .as_mut()
+                    .unwrap()
+                    .auth_passwords
+                    .insert(ip.to_string(), pw);
+            });
+        }
         session::TabEvent::HostKey { ref decision, ref fingerprint, .. } => {
         }
         session::TabEvent::HostKey { decision, fingerprint, reply, .. } => {
@@ -564,6 +616,254 @@ fn active_ip(ui: &CashControlWindow) -> String {
             .map(|t| t.ip.to_string())
             .unwrap_or_default()
     })
+}
+
+/// Уведомление в нижнюю панель (новые сверху). Паритет feedback.notify.
+fn notify(ui: &CashControlWindow, icon: &str, msg: &str) {
+    let time = chrono::Local::now().format("%H:%M:%S").to_string();
+    let model = ui.get_notifications();
+    if let Some(vm) = model.as_any().downcast_ref::<VecModel<HistoryEntry>>() {
+        vm.insert(0, HistoryEntry {
+            icon: icon.into(),
+            time: time.into(),
+            message: msg.into(),
+        });
+    }
+}
+
+/// Одноразовое SSH-действие (restart/reboot): свой поток+рантайм,
+/// пароли и параметры подключения из настроек. Результат — notify.
+fn exec_remote(ui: &CashControlWindow, ip: &str, cmd: &str, timeout: u64, ignore_dc: bool, ok_msg: &str) {
+    let (cfg, passwords) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.connection.clone(), a.passwords.clone())
+    });
+    let weak = ui.as_weak();
+    let ip = ip.to_string();
+    let cmd = cmd.to_string();
+    let ok_msg = ok_msg.to_string();
+    std::thread::Builder::new()
+        .name(format!("cc-app-exec:{ip}"))
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let (events, _rx) = cc_ssh::EventBus::new(1);
+                let ssh = cc_ssh::SshSession::new(
+                    ip.clone(),
+                    cfg.ssh_port,
+                    cfg.ssh_login.clone(),
+                    passwords,
+                    paths::known_hosts_file(),
+                    std::sync::Arc::new(cc_ssh::session::AutoTrustGate),
+                    events,
+                    std::time::Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+                    std::time::Duration::from_secs(timeout.max(1)),
+                    2,
+                    Some(std::time::Duration::from_secs(15)),
+                    3,
+                    std::time::Duration::from_millis(300),
+                );
+                if let Err(e) = ssh.connect().await {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            notify(&ui, "!", &format!("{ip}: SSH: {e}"));
+                        }
+                    });
+                    return;
+                }
+                let res = ssh.exec(&cmd, Some(std::time::Duration::from_secs(timeout.max(1)))).await;
+                let msg = match res {
+                    Ok(r) if r.exit_code == 0 => ok_msg.clone(),
+                    Ok(r) => format!(
+                        "{ip}: ошибка (exit {}): {}",
+                        r.exit_code,
+                        String::from_utf8_lossy(&r.stderr).trim().chars().take(160).collect::<String>()
+                    ),
+                    Err(_e) if ignore_dc => {
+                        // Обрыв после команды — ожидаемо для reboot.
+                        ok_msg.clone()
+                    }
+                    Err(e) => format!("{ip}: SSH: {e}"),
+                };
+                let icon = if msg == ok_msg { "+" } else { "!" };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        notify(&ui, icon, &msg);
+                    }
+                });
+            });
+        })
+        .expect("spawn exec thread");
+}
+
+fn spawn_detached(cmd: &mut std::process::Command) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW 0x08000000: паритет python creationflags.
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn().is_ok()
+}
+
+fn auth_password_for(ip: &str) -> Option<String> {
+    APP.with(|c| c.borrow().as_ref().unwrap().auth_passwords.get(ip).cloned())
+}
+
+/// KiTTY: kitty.exe login@ip -P port [-pw пароль]. Пароль — успешный
+/// пароль вкладки; без него клиент спросит сам. Синхронизацию hostkeys
+/// KiTTY (реестр) не переносим — KiTTY спросит ключ сама.
+fn launch_kitty(ui: &CashControlWindow, ip: &str) {
+    let cfg_path = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        a.cfg.programs.ssh_client_path.clone()
+    });
+    let exe = cfg_path
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            let p = paths::soft_dir().join("kitty.exe");
+            p.is_file().then_some(p)
+        });
+    let Some(exe) = exe else {
+        notify(ui, "!", "KiTTY не найдена: soft/kitty.exe или Настройки → Программы");
+        return;
+    };
+    let login_at_host = format!(
+        "{}@{}",
+        APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_login.clone()),
+        ip
+    );
+    let port = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_port.to_string());
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg(&login_at_host).arg("-P").arg(&port);
+    if let Some(pw) = auth_password_for(ip) {
+        cmd.arg("-pw").arg(pw);
+    }
+    if spawn_detached(&mut cmd) {
+        notify(ui, "+", &format!("SSH: {ip}"));
+    } else {
+        notify(ui, "!", &format!("SSH: не удалось запустить {}", exe.display()));
+    }
+}
+
+/// WinSCP: URI scp:// (tinycore) либо sftp:// (ubuntu), пароль через
+/// временный файл (UTF-8 BOM, удаление через 30 с), hostkey — fingerprints
+/// из known_hosts; без них — предупреждение (WinSCP спросит сам).
+fn launch_winscp(ui: &CashControlWindow, ip: &str) {
+    let (cfg_path, ssh_port, ssh_login) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (
+            a.cfg.programs.winscp_path.clone(),
+            a.cfg.connection.ssh_port,
+            a.cfg.connection.ssh_login.clone(),
+        )
+    });
+    let exe = cfg_path
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            let p = paths::soft_dir().join("WinSCP.exe");
+            p.is_file().then_some(p)
+        });
+    let Some(exe) = exe else {
+        notify(ui, "!", "WinSCP не найден: soft/WinSCP.exe или Настройки → Программы");
+        return;
+    };
+    let Some(password) = auth_password_for(ip) else {
+        notify(ui, "!", &format!("{ip}: нет пароля — сначала подключитесь к кассе"));
+        return;
+    };
+    // TODO: os_type из инвентаризации (ubuntu → sftp); сейчас scp (tinycore).
+    let uri = format!("scp://{ip}:{ssh_port}/");
+
+    // Временный файл пароля (write_pwfile: utf-8-sig).
+    let name = std::env::temp_dir().join(format!(
+        "cashctl-pw-{}.txt",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u64 + d.as_secs())
+            .unwrap_or(0)
+    ));
+    if std::fs::write(&name, format!("\u{feff}{password}")).is_err() {
+        notify(ui, "!", "WinSCP: не удалось создать файл пароля");
+        return;
+    }
+    let pwfile = name.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        let _ = std::fs::remove_file(pwfile);
+    });
+
+    // hostkey: fingerprint хоста из known_hosts (формат WinSCP).
+    let host_expr = if ssh_port == 22 {
+        ip.to_string()
+    } else {
+        format!("[{ip}]:{ssh_port}")
+    };
+    let fps = hostkeys::read_host_fingerprints(&paths::known_hosts_file(), &host_expr);
+    if fps.is_empty() {
+        notify(ui, "!", &format!("{ip}: ключ не в known_hosts — WinSCP спросит подтверждение"));
+    }
+
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg(&uri)
+        .arg(format!("/username={ssh_login}"))
+        .arg(format!("/password={}", name.display()))
+        .arg("/passwordsfromfiles");
+    if !fps.is_empty() {
+        cmd.arg(format!("/hostkey={}", fps.join(";")));
+    }
+    cmd.arg("/rawsettings").arg("AuthKI=0").arg("AuthTIS=0").arg("AuthGSSAPI=0");
+    if spawn_detached(&mut cmd) {
+        notify(ui, "+", &format!("WinSCP: {ip}"));
+    } else {
+        notify(ui, "!", &format!("WinSCP: не удалось запустить {}", exe.display()));
+        let _ = std::fs::remove_file(name);
+    }
+}
+
+/// Внешний pg-клиент по шаблону db_args_template; без пути — заглушка
+/// встроенного DB Viewer (отдельный срез).
+fn launch_db(ui: &CashControlWindow, ip: &str) {
+    let (cfg, conn) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.programs.clone(), a.cfg.connection.clone())
+    });
+    let Some(p) = cfg.db_client_path.filter(|p| !p.trim().is_empty()) else {
+        notify(ui, "!", "Встроенный DB Viewer — в разработке (срез 15+)");
+        return;
+    };
+    if !std::path::Path::new(&p).is_file() {
+        notify(ui, "!", &format!("PostgreSQL клиент: файл не найден: {p}"));
+        return;
+    }
+    let vars = [
+        ("{host}", ip.to_string()),
+        ("{port}", conn.ssh_port.to_string()),
+        ("{login}", conn.ssh_login.clone()),
+        ("{db_port}", conn.db_port.to_string()),
+        ("{db_login}", conn.db_login.clone()),
+        ("{display}", "0".to_string()),
+    ];
+    let mut args = cfg.db_args_template;
+    for (k, v) in vars {
+        args = args.replace(k, &v);
+    }
+    let mut cmd = std::process::Command::new(&p);
+    cmd.args(args.split_whitespace());
+    if spawn_detached(&mut cmd) {
+        notify(ui, "+", &format!("PostgreSQL клиент: {ip}"));
+    } else {
+        notify(ui, "!", &format!("PostgreSQL клиент: не удалось запустить {p}"));
+    }
 }
 
 fn vnc_send(ip: &str, cmd: vnc::Cmd) {
