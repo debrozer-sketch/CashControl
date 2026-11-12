@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use cc_core::vnc::{self, Cmd, Depth, RectPatch, VncError, VncEvent};
+use cc_core::vnc::{self, Depth, RectPatch, VncError, VncEvent};
+pub use cc_core::vnc::Cmd;
 use cc_ssh::session::AutoTrustGate;
 use cc_ssh::SshSession;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};

@@ -41,10 +41,16 @@ struct TabCards {
 
 /// Состояние приложения; живёт в thread_local главного потока —
 /// колбэки event loop и handle_event трогают только его.
+struct VncRuntime {
+    cmds: tokio::sync::mpsc::UnboundedSender<vnc::Cmd>,
+    stop: tokio::sync::mpsc::UnboundedSender<()>,
+}
+
 struct AppState {
     tabs: Rc<VecModel<CashTab>>,
     runtimes: HashMap<String, session::TabSession>,
     cards: HashMap<String, Rc<TabCards>>,
+    vncs: HashMap<String, VncRuntime>,
     cfg: config::Settings,
     passwords: Vec<String>,
 }
@@ -89,6 +95,7 @@ fn main() -> Result<(), slint::PlatformError> {
             tabs: tabs.clone(),
             runtimes: HashMap::new(),
             cards: HashMap::new(),
+            vncs: HashMap::new(),
             cfg: cfg.clone(),
             passwords: passwords.clone(),
         });
@@ -266,15 +273,58 @@ fn main() -> Result<(), slint::PlatformError> {
                         println!("refresh-info: {ip} (reconnect manually: close+add)");
                     }
                 }
-                "vnc-connect" => ui.set_vnc_state("connected".into()),
-                "vnc-disconnect" => ui.set_vnc_state("idle".into()),
+                "vnc-connect" => {
+                    let i = ui.get_active_index();
+                    if let Some(t) = tabs.row_data(i.max(0) as usize) {
+                        vnc_connect(&ui, &t.ip.to_string());
+                    }
+                }
+                "vnc-disconnect" => {
+                    let ip = active_ip(&ui);
+                    if let Some(rt) = APP.with(|c| c.borrow_mut().as_mut().unwrap().vncs.remove(&ip)) {
+                        let _ = rt.stop.send(());
+                    }
+                    ui.set_vnc_state("idle".into());
+                    ui.set_vnc_message(SharedString::from(""));
+                }
+                other if other.starts_with("vnc-depth-") => {
+                    let ip = active_ip(&ui);
+                    if let Ok(code) = other["vnc-depth-".len()..].parse::<i32>() {
+                        vnc_send(&ip, &ui, vnc::Cmd::SetDepth(vnc::depth_from_code(code)));
+                    }
+                }
                 other => println!("action: {other}"),
             }
         }
     });
 
     ui.on_open_link(|v| println!("open link: {v}"));
-    ui.on_vnc_click(|x, y| println!("vnc click: {x:.0},{y:.0}"));
+
+    // Мышь VNC: маска уже посчитана в разметке; координаты виджета
+    // масштабируем к фреймбуферу.
+    {
+        let weak = ui.as_weak();
+        ui.on_vnc_pointer(move |x, y, mask| {
+            let Some(ui) = weak.upgrade() else { return };
+            // Координаты уже в пикселях фреймбуфера (масштаб в разметке).
+            let ip = active_ip(&ui);
+            vnc_send(&ip, &ui, vnc::Cmd::Pointer {
+                x: x.max(0.0) as u16,
+                y: y.max(0.0) as u16,
+                mask: mask.clamp(0, 7) as u8,
+            });
+        });
+    }
+
+    // Клавиатура VNC.
+    {
+        let weak = ui.as_weak();
+        ui.on_vnc_key(move |text: SharedString, down: bool| {
+            let Some(ui) = weak.upgrade() else { return };
+            let ip = active_ip(&ui);
+            vnc_send(&ip, &ui, vnc::Cmd::Key { keysym: vnc::keysym_for(&text), down });
+        });
+    }
 
     // Ответ TOFU-диалога: канал гейта лежит в thread-local (кладёт его
     // handle_event при показе диалога).
@@ -413,6 +463,110 @@ fn handle_event(
                 .into(),
             );
             ui.set_hostkey_visible(true);
+        }
+    }
+}
+
+
+fn active_ip(ui: &CashControlWindow) -> String {
+    APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        a.tabs
+            .row_data(ui.get_active_index().max(0) as usize)
+            .map(|t| t.ip.to_string())
+            .unwrap_or_default()
+    })
+}
+
+fn vnc_send(ip: &str, ui: &CashControlWindow, cmd: vnc::Cmd) {
+    let has = APP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .unwrap()
+            .vncs
+            .get(ip)
+            .map(|rt| rt.cmds.send(cmd).is_ok())
+            .unwrap_or(false)
+    });
+    if !has {
+        let _ = ui;
+    }
+}
+
+fn vnc_connect(ui: &CashControlWindow, ip: &str) {
+    let (cfg, passwords, depth) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (
+            a.cfg.clone(),
+            a.passwords.clone(),
+            ui.get_vnc_depth(),
+        )
+    });
+    let (cmds, rx, stop) = vnc::spawn_vnc(
+        ip.to_string(),
+        cfg.connection.vnc_port,
+        cfg.connection.clone(),
+        passwords,
+        depth,
+    );
+    APP.with(|c| {
+        c.borrow_mut()
+            .as_mut()
+            .unwrap()
+            .vncs
+            .insert(ip.to_string(), VncRuntime { cmds, stop })
+    });
+
+    let weak = ui.as_weak();
+    let ip_owned = ip.to_string();
+    std::thread::Builder::new()
+        .name(format!("cc-app-vnc-ev:{ip}"))
+        .spawn(move || {
+            for ev in rx {
+                let weak = weak.clone();
+                let ip = ip_owned.clone();
+                let _ = slint::invoke_from_event_loop(move || handle_vnc_event(&weak, &ip, ev));
+            }
+        })
+        .expect("spawn vnc event reader");
+}
+
+fn handle_vnc_event(
+    weak: &slint::Weak<CashControlWindow>,
+    ip: &str,
+    ev: vnc::VncUiEvent,
+) {
+    let Some(ui) = weak.upgrade() else { return };
+    // События чужой вкладки игнорируем в показе, но кадры активной — рисуем.
+    let is_active = active_ip(&ui) == ip;
+    match ev {
+        vnc::VncUiEvent::Connected { width, height } => {
+            if is_active {
+                ui.set_vnc_fb_w(width as f32);
+                ui.set_vnc_fb_h(height as f32);
+                ui.set_vnc_state("connected".into());
+                ui.set_vnc_message(SharedString::from(""));
+            }
+        }
+        vnc::VncUiEvent::Frame { w, h, rgba } => {
+            if is_active {
+                let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                    &rgba, w as u32, h as u32,
+                );
+                ui.set_vnc_frame(slint::Image::from_rgba8(buf));
+                ui.set_vnc_state("connected".into());
+            }
+        }
+        vnc::VncUiEvent::State(state, msg) => {
+            if is_active {
+                ui.set_vnc_state(state.into());
+                ui.set_vnc_message(msg.into());
+            }
+        }
+        vnc::VncUiEvent::Closed => {
+            APP.with(|c| c.borrow_mut().as_mut().unwrap().vncs.remove(ip));
         }
     }
 }

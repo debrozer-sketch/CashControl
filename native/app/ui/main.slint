@@ -294,8 +294,11 @@ component VncView inherits Rectangle {
     in property <float> fb-h: 768;
     callback click(length, length);
     callback depth-selected(int);
-    callback vnc-pointer(length, length, int);
+    callback vnc-pointer(float, float, int);
     callback vnc-key(string, bool);
+    in-out property <image> vnc-frame;
+    in-out property <float> vnc-fb-w: 1024;
+    in-out property <float> vnc-fb-h: 768;
     VerticalLayout {
         spacing: 0px;
         Rectangle {
@@ -321,7 +324,10 @@ component VncView inherits Rectangle {
                             if (e.kind == PointerEventKind.down) { mask = 1; }
                             if (e.kind == PointerEventKind.up) { mask = 0; }
                             if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.up || e.kind == PointerEventKind.move) {
-                                root.vnc-pointer(self.mouse-x, self.mouse-y, mask);
+                                root.vnc-pointer(
+                                    self.mouse-x / self.width * root.fb-w,
+                                    self.mouse-y / self.height * root.fb-h,
+                                    mask);
                             }
                         }
                         clicked => { kbds.focus(); root.click(self.mouse-x, self.mouse-y); }
@@ -620,7 +626,12 @@ export component CashControlWindow inherits Window {
     callback rename-tab-requested(int, string);
     callback tab-selected(int);
     callback open-link(string);
-    callback vnc-click(length, length);
+    callback vnc-click(float, float);
+    callback vnc-pointer(float, float, int);
+    callback vnc-key(string, bool);
+    in-out property <image> vnc-frame;
+    in-out property <float> vnc-fb-w: 1024;
+    in-out property <float> vnc-fb-h: 768;
     callback refresh-tab(int);
     callback copy-ip(int);
     pure callback normalize-ip(string) -> string;
@@ -787,7 +798,12 @@ export component CashControlWindow inherits Window {
                                 state: root.vnc-state;
                                 message: root.vnc-message;
                                 depth: root.vnc-depth;
-                                click(x, y) => { root.vnc-click(x, y); }
+                                click(x, y) => { root.vnc-click(x/1px, y/1px); }
+                                vnc-pointer(x, y, m) => { root.vnc-pointer(x, y, m); }
+                                vnc-key(t, d) => { root.vnc-key(t, d); }
+                                frame: root.vnc-frame;
+                                fb-w: root.vnc-fb-w;
+                                fb-h: root.vnc-fb-h;
                                 depth-selected(i) => { root.vnc-depth = i; root.action("vnc-depth-" + i); }
                             }
                             Rectangle { x: parent.vw; y: 0px; width: 1px; height: parent.height; background: Theme.sep-soft; }
