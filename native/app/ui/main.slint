@@ -1,7 +1,7 @@
 // CashControl — main window (Rust + Slint 1.18)
 // Геометрия снята со скриншота референса (клиентская область 960x639,
 // начало координат = внутренний левый верхний угол окна) и из PySide6-кода.
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, TextEdit, ComboBox } from "std-widgets.slint";
 
 export struct CashTab { ip: string, status: string }
 export struct InfoRow { label: string, value: string, style: string }
@@ -666,7 +666,7 @@ export component CashControlWindow inherits Window {
     ];
     property <[LegendItem]> legend-b: [
         { key: "Shift+V", text: "Клиент" }, { key: "T", text: "Вкладка" }, { key: "F5", text: "Обновить" },
-        { key: "F7", text: "Клавиатура" }, { key: "F8", text: "Команды" },
+        { key: "F7", text: "Клавиатура" }, { key: "F8", text: "Команды" }, { key: "F9", text: "Настройки" },
     ];
 
     init => { Theme.dark = root.dark-mode; fs.focus(); }
@@ -689,6 +689,7 @@ export component CashControlWindow inherits Window {
             if (e.text == Key.F6) { root.action("db"); return accept; }
             if (e.text == Key.F7) { root.action("keyboard"); return accept; }
             if (e.text == Key.F8) { root.action("commands"); return accept; }
+            if (e.text == Key.F9) { root.action("settings"); return accept; }
             if (e.modifiers.control) {
                 // Работает и на русской раскладке (физические клавиши S/W/D/R/V/T)
                 let k = e.text.to-lowercase();
@@ -1196,5 +1197,536 @@ export component VncWindow inherits Window {
         vnc-pointer(x, y, m) => { root.pointer-act(x, y, m); }
         depth-selected(i) => { root.depth = i; }
         click(x, y) => { }
+    }
+}
+// ── Настройки: диалог с меню слева (паритет settings_dialog.py:
+// окно 780x620, меню 176px, пункты 38px, колонка подписей 120px,
+// поля портов 90px, редакторы паролей 110px, кнопки 120px) ──
+    component PageCard inherits Rectangle {
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        border-radius: 8px;
+    }
+    component CardTitle inherits Text {
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    component CardHint inherits Text {
+        font-size: 11px;
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    component FLabel inherits Text {
+        width: 120px;
+        font-size: 12px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    component FPort inherits Rectangle {
+        width: 90px; height: 26px;
+        border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+    }
+export component SettingsWindow inherits Window {
+    title: "Настройки";
+    min-width: 740px;
+    min-height: 520px;
+    preferred-width: 780px;
+    preferred-height: 540px;
+    background: Theme.window-bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+
+    in-out property <int> page: 0;
+    // Подключение
+    in-out property <string> ssh-login;
+    in-out property <string> ssh-port;
+    in-out property <bool> confirm-key;
+    in-out property <string> db-login;
+    in-out property <string> db-port;
+    in-out property <string> timeout;
+    in-out property <string> ssh-pwds;
+    in-out property <string> db-pwds;
+    // Программы
+    in-out property <string> ssh-path;
+    in-out property <string> vnc-path;
+    in-out property <string> winscp-path;
+    in-out property <string> db-path;
+    in-out property <string> db-args;
+    // VNC-просмотр
+    in-out property <int> vnc-mode-idx: 0;
+    in-out property <int> vnc-depth-idx: 2;
+    in-out property <string> vnc-port;
+    in-out property <int> vnc-quality-idx: 0;
+    in-out property <int> vnc-level-idx: 1;
+    // Общие
+    in-out property <int> theme-idx: 2;
+    in-out property <int> history-idx: 0;
+    in-out property <string> max-tabs;
+    in-out property <string> cache-ttl;
+    in-out property <string> workers;
+    in property <string> logs-dir;
+    callback save-requested();
+    callback apply-requested();
+    callback open-logs();
+
+    // Rectangle-обёртка: Window сам layout-ребёнка не растягивает.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        // Меню слева (эталон: fixed 176px, пункты 38px, отступ 12/10)
+        Rectangle {
+            x: 12px; y: 10px;
+            width: 176px;
+            height: parent.height - 10px - 12px - 8px - 30px;
+            background: Theme.card-bg;
+            border-radius: 6px;
+            VerticalLayout {
+                padding: 6px; spacing: 2px;
+                property <[string]> pages: ["Подключение", "Программы", "Общие", "Журналы"];
+                for p[i] in pages : Rectangle {
+                    height: 38px;
+                    border-radius: 6px;
+                    background: root.page == i ? Theme.hover : (mi.has-hover ? Theme.hover : transparent);
+                    mi := TouchArea {
+                        clicked => { root.page = i; }
+                    }
+                    Text { x: 10px; text: p; font-size: 13px; vertical-alignment: center;
+                        color: root.page == i ? Theme.text : Theme.text-2; }
+                }
+            }
+        }
+
+        // Страница: visible вместо if — растягивается на всю правую область.
+        // Паритет python: карточки CardWidget с заголовками-секциями.
+        Rectangle {
+            x: 12px + 176px + 10px;
+            y: 10px;
+            width: parent.width - 12px - 176px - 10px - 12px;
+            height: parent.height - 10px - 12px - 8px - 30px;
+            clip: true;
+
+            // ── Подключение: две карточки (SSH / PostgreSQL) ──
+            VerticalLayout {
+                visible: root.page == 0;
+                width: parent.width;
+                height: parent.height;
+                padding: 10px; spacing: 8px;
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "SSH подключения"; }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "Логин:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
+                                    edited => { root.ssh-login = self.text; } vertical-alignment: center; color: Theme.text; } }
+                            FLabel { text: "Порт:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
+                                    edited => { root.ssh-port = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            Rectangle { width: 16px; height: 16px; border-width: 1px; border-color: Theme.plate-border; border-radius: 3px; y: 5px;
+                                background: root.confirm-key ? Theme.accent : Theme.card-bg;
+                                ch := TouchArea { clicked => { root.confirm-key = !root.confirm-key; } }
+                                Text { text: "✓"; color: #fff; font-size: 11px; visible: root.confirm-key;
+                                    horizontal-alignment: center; vertical-alignment: center; } }
+                            Text { text: "Запрашивать подтверждение при первом подключении"; color: Theme.text; vertical-alignment: center; }
+                        }
+                        CardHint { text: "Отключите, чтобы новый ключ сервера принимался без диалога"; }
+                        Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                        Rectangle { height: 90px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                                text: root.ssh-pwds; edited => { root.ssh-pwds = self.text; } } }
+                        CardHint { text: "Один пароль на строку; хранятся в шифрованном виде"; }
+                    }
+                }
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "PostgreSQL база данных"; }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "Логин:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-login;
+                                    edited => { root.db-login = self.text; } vertical-alignment: center; color: Theme.text; } }
+                            FLabel { text: "Порт:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-port;
+                                    edited => { root.db-port = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                        Rectangle { height: 90px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                                text: root.db-pwds; edited => { root.db-pwds = self.text; } } }
+                        CardHint { text: "Если пароля нет — используйте SSH-пароль"; }
+                    }
+                }
+            }
+
+            // ── Программы: карточки «Внешние программы» / «VNC-просмотр» ──
+            VerticalLayout {
+                visible: root.page == 1;
+                width: parent.width;
+                height: parent.height;
+                padding: 10px; spacing: 8px;
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "Внешние программы"; }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "KiTTY (SSH):"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
+                                    edited => { root.ssh-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "VNC клиент:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
+                                    edited => { root.vnc-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "WinSCP:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
+                                    edited => { root.winscp-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "PostgreSQL:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-path;
+                                    edited => { root.db-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                            FLabel { text: "Аргументы:"; }
+                            Rectangle { width: 180px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-args;
+                                    edited => { root.db-args = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        CardHint { text: "Пусто → bundled клиент из soft/. Шаблон DB: {host} {port} {login} {db_port} {db_login} {display}"; }
+                    }
+                }
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "VNC-просмотр"; }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Режим окна:"; }
+                            ComboBox { width: 150px; height: 26px; model: ["Окно", "На весь экран"];
+                                current-index <=> root.vnc-mode-idx; }
+                        }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Глубина цвета:"; }
+                            ComboBox { width: 120px; height: 26px; model: ["8 бит", "16 бит", "32 бит"];
+                                current-index <=> root.vnc-depth-idx; }
+                        }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Порт VNC:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-port;
+                                    edited => { root.vnc-port = self.text; } vertical-alignment: center; color: Theme.text; } }
+                            FLabel { text: "Качество:"; }
+                            ComboBox { width: 140px; height: 26px; model: ["Auto", "High", "Medium", "Low", "Custom"];
+                                current-index <=> root.vnc-quality-idx; }
+                        }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Уровень цвета:"; }
+                            ComboBox { width: 200px; height: 26px; model: ["rgb111 - 8 цветов", "rgb222 - 64 цвета", "pal8 - 256 цветов", "full - True Color"];
+                                current-index <=> root.vnc-level-idx; }
+                        }
+                        CardHint { text: "Режим и качество применяются на следующем подключении VNC."; }
+                    }
+                }
+            }
+
+            // ── Общие: карточки «Оформление» / «Лимиты» ──
+            VerticalLayout {
+                visible: root.page == 2;
+                width: parent.width;
+                height: parent.height;
+                padding: 10px; spacing: 8px;
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "Оформление"; }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Тема:"; }
+                            ComboBox { width: 150px; height: 26px; model: ["Светлая", "Тёмная", "Системная"];
+                                current-index <=> root.theme-idx; }
+                        }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "История:"; }
+                            ComboBox { width: 150px; height: 26px; model: ["За сеанс", "Постоянно"];
+                                current-index <=> root.history-idx; }
+                        }
+                        CardHint { text: "Тема применяется после перезапуска приложения"; }
+                    }
+                }
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "Лимиты"; }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Макс. вкладок:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.max-tabs;
+                                    edited => { root.max-tabs = self.text; } vertical-alignment: center; color: Theme.text; } }
+                            FLabel { text: "Кэш инфо, с:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.cache-ttl;
+                                    edited => { root.cache-ttl = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        HorizontalLayout { spacing: 12px;
+                            FLabel { text: "Потоки инфо:"; }
+                            FPort {
+                                TextInput { x: 8px; width: parent.width - 16px; text: root.workers;
+                                    edited => { root.workers = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        }
+                        CardHint { text: "Вкладки: 1–50; кэш: 10–3600 с; потоки: 1–8"; }
+                    }
+                }
+            }
+
+            // ── Журналы ──
+            VerticalLayout {
+                visible: root.page == 3;
+                width: parent.width;
+                height: parent.height;
+                padding: 10px; spacing: 8px;
+                PageCard {
+                    
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        CardTitle { text: "Журналы и данные"; }
+                        HorizontalLayout { spacing: 8px;
+                            FLabel { text: "Папка данных:"; }
+                            Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                Text { x: 8px; text: root.logs-dir; vertical-alignment: center; color: Theme.text; } }
+                            Rectangle {
+                                width: 130px; height: 26px;
+                                background: ol-ta.has-hover ? Theme.hover : Theme.card-bg;
+                                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                                ol-ta := TouchArea { clicked => { root.open-logs(); } }
+                                Text { text: "Открыть папку"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
+                            }
+                        }
+                        CardHint { text: "settings.json, sessions.json, .keystore, known_hosts"; }
+                    }
+                }
+            }
+        }
+
+        // Кнопки: справа внизу (эталон: 120px, spacing 8, порядок Сохранить/Применить/Отмена)
+        HorizontalLayout {
+            x: parent.width - 12px - 3 * 120px - 2 * 8px;
+            y: parent.height - 12px - 30px;
+            width: 3 * 120px + 2 * 8px;
+            height: 30px;
+            spacing: 8px;
+            Rectangle {
+                width: 120px;
+                background: save-ta.has-hover ? #1a92e0 : Theme.accent;
+                border-radius: 6px;
+                save-ta := TouchArea { clicked => { root.save-requested(); } }
+                Text { text: "Сохранить"; vertical-alignment: center; horizontal-alignment: center; color: #fff; }
+            }
+            Rectangle {
+                width: 120px;
+                background: apply-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                apply-ta := TouchArea { clicked => { root.apply-requested(); } }
+                Text { text: "Применить"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
+            }
+            Rectangle {
+                width: 120px;
+                background: cancel-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                cancel-ta := TouchArea { clicked => { root.close(); } }
+                Text { text: "Отмена"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
+            }
+        }
+    }
+}
+// ── Мастер первого запуска (паритет setup_wizard/wizard.py) ──
+export component WizardWindow inherits Window {
+    title: "Настройка CashControl";
+    min-width: 540px;
+    min-height: 460px;
+    preferred-width: 660px;
+    preferred-height: 580px;
+    background: Theme.window-bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+
+    in property <string> version;
+    in-out property <string> ssh-login;
+    in-out property <string> ssh-port;
+    in-out property <string> ssh-pwds;
+    in-out property <string> db-login;
+    in-out property <string> db-port;
+    in-out property <string> db-pwds;
+    in-out property <string> check-ip;
+    in-out property <string> check-result;
+    in-out property <string> check-error;
+    in-out property <string> ssh-path;
+    in-out property <string> vnc-path;
+    in-out property <string> winscp-path;
+    in-out property <string> auto-status;
+    callback save-requested();
+    callback check-requested();
+    callback auto-find();
+
+    VerticalLayout {
+        // Заголовок
+        Rectangle {
+            height: 64px;
+            VerticalLayout {
+                padding-left: 16px; padding-right: 16px; padding-top: 14px; padding-bottom: 10px; spacing: 2px;
+                Text { text: "Настройка CashControl " + root.version; font-size: 15px; font-weight: 700; color: Theme.text; }
+                Text { text: "Заполните поля и проверьте доступ к кассе. Детальная настройка — в окне настроек программы.";
+                    font-size: 11px; color: Theme.text-3; wrap: word-wrap; }
+            }
+        }
+        // Карточки (скролл, паритет QScrollArea)
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            VerticalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 10px;
+            // SSH
+            Rectangle {
+                height: 210px;
+                background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border; border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "SSH"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "Логин:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
+                                edited => { root.ssh-login = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        Text { width: 70px; text: "Порт:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { width: 90px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
+                                edited => { root.ssh-port = self.text; } vertical-alignment: center; color: Theme.text; } }
+                    }
+                    Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                    Rectangle { vertical-stretch: 1; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                        TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                            text: root.ssh-pwds; edited => { root.ssh-pwds = self.text; } } }
+                    Text { text: "Один пароль на строку"; font-size: 11px; color: Theme.text-3; }
+                }
+            }
+            // PostgreSQL
+            Rectangle {
+                height: 170px;
+                background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border; border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "PostgreSQL"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "Логин:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.db-login;
+                                edited => { root.db-login = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        Text { width: 70px; text: "Порт:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { width: 90px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.db-port;
+                                edited => { root.db-port = self.text; } vertical-alignment: center; color: Theme.text; } }
+                    }
+                    Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                    Rectangle { vertical-stretch: 1; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                        TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                            text: root.db-pwds; edited => { root.db-pwds = self.text; } } }
+                }
+            }
+            // Внешние программы
+            Rectangle {
+                background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border; border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "Внешние программы"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "KiTTY:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
+                                edited => { root.ssh-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                    }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "VNC:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
+                                edited => { root.vnc-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                    }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "WinSCP:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
+                                edited => { root.winscp-path = self.text; } vertical-alignment: center; color: Theme.text; } }
+                    }
+                    HorizontalLayout { spacing: 8px;
+                        Rectangle {
+                            width: 140px; height: 26px;
+                            background: auto-ta.has-hover ? Theme.hover : Theme.card-bg;
+                            border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            auto-ta := TouchArea { clicked => { root.auto-find(); } }
+                            Text { text: "Автоопределение"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
+                        }
+                        Text { text: root.auto-status; font-size: 11px; color: Theme.text-3; vertical-alignment: center; wrap: word-wrap; }
+                    }
+                }
+            }
+            // Проверка подключения
+            Rectangle {
+                height: 110px;
+                background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border; border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "Проверка подключения"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                    HorizontalLayout { spacing: 8px;
+                        Text { width: 100px; text: "IP кассы:"; vertical-alignment: center; color: Theme.text; }
+                        Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                            TextInput { x: 8px; width: parent.width - 16px; text: root.check-ip;
+                                edited => { root.check-ip = self.text; } vertical-alignment: center; color: Theme.text; } }
+                        Rectangle {
+                            width: 120px; height: 26px;
+                            background: test-ta.has-hover ? #1a92e0 : Theme.accent;
+                            border-radius: 4px;
+                            test-ta := TouchArea { clicked => { root.check-requested(); } }
+                            Text { text: "Проверить"; vertical-alignment: center; horizontal-alignment: center; color: #fff; }
+                        }
+                    }
+                    Text { text: root.check-result; font-size: 11px; color: Theme.text-3; wrap: word-wrap; overflow: elide; }
+                    Text { text: root.check-error; font-size: 11px; color: Theme.error; wrap: word-wrap; overflow: elide;
+                        visible: root.check-error != ""; }
+                }
+            }
+            }
+        }
+        // Футер
+        HorizontalLayout {
+            height: 46px; padding-left: 16px; padding-right: 16px; padding-top: 10px; padding-bottom: 12px; spacing: 8px; alignment: end;
+            Rectangle {
+                width: 110px; height: 28px;
+                background: wx-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                wx-ta := TouchArea { clicked => { root.close(); } }
+                Text { text: "Выход"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; }
+            }
+            Rectangle {
+                width: 110px; height: 28px;
+                background: ws-ta.has-hover ? #1a92e0 : Theme.accent;
+                border-radius: 4px;
+                ws-ta := TouchArea { clicked => { root.save-requested(); } }
+                Text { text: "Сохранить"; vertical-alignment: center; horizontal-alignment: center; color: #fff; }
+            }
+        }
     }
 }

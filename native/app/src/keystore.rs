@@ -25,6 +25,28 @@ fn validate(key: Vec<u8>) -> Result<String, String> {
         .map_err(|e| format!("corrupt keystore: {e:?}"))
 }
 
+/// Загрузить master key; при первом запуске — создать и защитить DPAPI.
+pub fn ensure_master_key() -> Result<String, String> {
+    if std::fs::exists(crate::paths::keystore_file()).unwrap_or(false) {
+        return load_master_key();
+    }
+    let key = cc_crypto::fernet::generate_key();
+    let blob = cc_crypto::dpapi_protect(key.as_bytes(), ENTROPY)
+        .map_err(|e| format!("dpapi: {e:?}"))?;
+    std::fs::write(crate::paths::keystore_file(), &blob)
+        .map_err(|e| format!("keystore write: {e}"))?;
+    Ok(key)
+}
+
+pub fn encrypt_passwords(passwords: &[String], key: &str) -> Vec<String> {
+    let Ok(f) = Fernet::new(key) else { return vec![] };
+    passwords
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| f.encrypt(p.as_bytes()))
+        .collect()
+}
+
 pub fn decrypt_passwords(tokens: &[String], key: &str) -> Vec<String> {
     let Ok(f) = Fernet::new(key) else {
         return vec![];
@@ -53,6 +75,14 @@ mod tests {
             decrypt_passwords(&[token], &key),
             vec!["secret-pass".to_string()]
         );
+    }
+
+    #[test]
+    fn encrypt_roundtrip() {
+        let key = cc_crypto::fernet::generate_key();
+        let enc = encrypt_passwords(&["a".into(), String::new(), "b".into()], &key);
+        assert_eq!(enc.len(), 2);
+        assert_eq!(decrypt_passwords(&enc, &key), vec!["a".to_string(), "b".to_string()]);
     }
 
     #[test]

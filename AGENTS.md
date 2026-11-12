@@ -359,3 +359,11 @@
 - Геттеры cc-ssh с `blocking_lock` (например `SshSession::successful_password()`) нельзя вызывать из async-контекста — мгновенная паника tokio. Только `spawn_blocking` или до входа в рантайм.
 - WinSCP 6.x пароль принимает только через временный файл (`/password=<путь> /passwordsfromfiles`), файл — UTF-8 с BOM (без него кириллица искажается). Fingerprints для `/hostkey` — формат WinSCP `algo bits digest_b64`, ed25519 считается за 255 бит; из known_hosts парсится блоб (см. native/app/src/hostkeys.rs).
 - Успешный пароль вкладки держим в памяти (AppState.auth_passwords, TabEvent::Authed) — kitty/winscp берут его; без него внешний клиент спрашивает сам.
+
+### Уроки среза 15 (настройки + мастер)
+- Slint: Window не растягивает корневой layout — обязательна Rectangle-обёртка (width/height = parent). Элементы в layout без horizontal-stretch стоят по preferred — «узкая центральная колонка».
+- If-элементы в layout (if cond: VerticalLayout) ненадёжны для растяжки/размеров — использовать visible у постоянных элементов.
+- ComboBox std-widgets растягивается по высоте ряда — задавать height явно (26-28px); не ставить комбо парами у правого края узкой страницы — popup уходит за край.
+- TextEdit (std-widgets) имеет непредсказуемый preferred height: в auto-высотных карточках ломает верстку — контейнерам с TextEdit задавать фикс. высоту.
+- Настройки: settings.json перезаписывать ТОЛЬКО через serde_json::Value-patch (неизвестные python-поля сохраняются), атомарно tmp+rename + .bak.
+- python-эталон сохранения: пароли textarea пусто → не трогать; changed → re-encrypt всего списка.

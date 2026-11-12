@@ -129,6 +129,17 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
 
+    // Мастер первого запуска (паритет is_first_launch).
+    if !cfg.general.setup_completed {
+        let main_weak = ui.as_weak();
+        slint::invoke_from_event_loop(move || {
+            if let Some(ui) = main_weak.upgrade() {
+                open_wizard(&ui);
+            }
+        })
+        .ok();
+    }
+
     // Восстановление вкладок (без автоконнекта: подключение по выбору).
     for ip in sessions::load() {
         tabs.push(tab(&ip, ""));
@@ -408,6 +419,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let ip = active_ip(&ui);
                     launch_db(&ui, &ip);
                 }
+                "settings" => open_settings(&ui),
                 "logs" => notify(&ui, "!", "Скачивание логов — в разработке"),
                 "keyboard" => notify(&ui, "!", "Экранная клавиатура — в разработке"),
                 other => println!("action: {other}"),
@@ -864,6 +876,542 @@ fn launch_db(ui: &CashControlWindow, ip: &str) {
     } else {
         notify(ui, "!", &format!("PostgreSQL клиент: не удалось запустить {p}"));
     }
+}
+
+// ── Настройки ────────────────────────────────────────────────────────────
+
+fn open_settings(ui: &CashControlWindow) {
+    let cfg = APP.with(|c| c.borrow().as_ref().unwrap().cfg.clone());
+    let master_key = keystore::load_master_key().ok();
+    let ssh_pwds = master_key
+        .as_ref()
+        .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, k))
+        .unwrap_or_default();
+    let db_pwds = master_key
+        .as_ref()
+        .map(|k| keystore::decrypt_passwords(&cfg.connection.db_passwords_encrypted, k))
+        .unwrap_or_default();
+
+    let win = SettingsWindow::new().expect("settings window");
+    win.set_ssh_login(cfg.connection.ssh_login.clone().into());
+    win.set_ssh_port(cfg.connection.ssh_port.to_string().into());
+    win.set_confirm_key(cfg.connection.ssh_confirm_first_key);
+    win.set_db_login(cfg.connection.db_login.clone().into());
+    win.set_db_port(cfg.connection.db_port.to_string().into());
+    win.set_timeout(cfg.connection.timeout.to_string().into());
+    win.set_ssh_pwds(ssh_pwds.join("\n").into());
+    win.set_db_pwds(db_pwds.join("\n").into());
+    win.set_ssh_path(cfg.programs.ssh_client_path.clone().unwrap_or_default().into());
+    win.set_vnc_path(cfg.programs.vnc_client_path.clone().unwrap_or_default().into());
+    win.set_winscp_path(cfg.programs.winscp_path.clone().unwrap_or_default().into());
+    win.set_db_path(cfg.programs.db_client_path.clone().unwrap_or_default().into());
+    win.set_db_args(cfg.programs.db_args_template.clone().into());
+    win.set_max_tabs(cfg.general.max_tabs.to_string().into());
+    win.set_cache_ttl(cfg.general.info_cache_ttl.to_string().into());
+    win.set_workers(cfg.general.info_parallel_workers.to_string().into());
+    win.set_logs_dir(paths::data_dir().display().to_string().into());
+    win.set_theme_idx(match cfg.general.theme.as_str() {
+        "light" => 0,
+        "dark" => 1,
+        _ => 2,
+    });
+    win.set_history_idx(if cfg.general.history_mode == "persistent" { 1 } else { 0 });
+    win.set_vnc_mode_idx(if cfg.builtin.vnc_start_mode == "fullscreen" { 1 } else { 0 });
+    win.set_vnc_depth_idx(match cfg.builtin.vnc_default_depth {
+        8 => 0,
+        16 => 1,
+        _ => 2,
+    });
+    win.set_vnc_port(cfg.connection.vnc_port.to_string().into());
+    win.set_vnc_quality_idx(
+        ["Auto", "High", "Medium", "Low", "Custom"]
+            .iter()
+            .position(|q| *q == cfg.vnc_preview.quality)
+            .unwrap_or(0) as i32,
+    );
+    win.set_vnc_level_idx(
+        ["rgb111", "rgb222", "pal8", "full"]
+            .iter()
+            .position(|l| *l == cfg.vnc_preview.color_level)
+            .unwrap_or(1) as i32,
+    );
+
+    let weak_main = ui.as_weak();
+    win.on_open_logs(move || {
+        let _ = std::process::Command::new("explorer")
+            .arg(paths::data_dir().as_os_str())
+            .spawn();
+    });
+    let weak = win.as_weak();
+    win.on_save_requested(move || {
+        let Some(win) = weak.upgrade() else { return };
+        let Some(main_ui) = weak_main.upgrade() else { return };
+        if save_settings(&win, &main_ui) {
+            win.hide().ok();
+        }
+    });
+    let weak_main2 = ui.as_weak();
+    let weak = win.as_weak();
+    win.on_apply_requested(move || {
+        let Some(win) = weak.upgrade() else { return };
+        let Some(main_ui) = weak_main2.upgrade() else { return };
+        save_settings(&win, &main_ui);
+    });
+    win.show().ok();
+}
+
+/// Мастер первого запуска: паритет is_first_launch (setup_completed=false).
+fn open_wizard(ui: &CashControlWindow) {
+    let cfg = APP.with(|c| c.borrow().as_ref().unwrap().cfg.clone());
+    let win = WizardWindow::new().expect("wizard window");
+    win.set_version(env!("CARGO_PKG_VERSION").into());
+    win.set_ssh_login(cfg.connection.ssh_login.clone().into());
+    win.set_ssh_port(cfg.connection.ssh_port.to_string().into());
+    win.set_db_login(cfg.connection.db_login.clone().into());
+    win.set_db_port(cfg.connection.db_port.to_string().into());
+    // Существующие пароли (повторный запуск мастера) — показываем.
+    if let Ok(key) = keystore::load_master_key() {
+        win.set_ssh_pwds(
+            keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, &key)
+                .join("\n")
+                .into(),
+        );
+        win.set_db_pwds(
+            keystore::decrypt_passwords(&cfg.connection.db_passwords_encrypted, &key)
+                .join("\n")
+                .into(),
+        );
+    }
+
+    win.on_check_requested({
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let ip = win.get_check_ip().trim().to_string();
+            if ip.is_empty() {
+                win.set_check_error("Укажите IP кассы".into());
+                return;
+            }
+            win.set_check_error("".into());
+            win.set_check_result("Проверка…".into());
+            let login = win.get_ssh_login().trim().to_string();
+            let port: u16 = win.get_ssh_port().trim().parse().unwrap_or(22);
+            let passwords: Vec<String> = win
+                .get_ssh_pwds()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            let weak = win.as_weak();
+            std::thread::Builder::new()
+                .name(format!("cc-app-check:{ip}"))
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("tokio runtime");
+                    let ok = rt.block_on(async {
+                        let (events, _rx) = cc_ssh::EventBus::new(1);
+                        let ssh = cc_ssh::SshSession::new(
+                            ip.clone(),
+                            port,
+                            login,
+                            passwords,
+                            paths::known_hosts_file(),
+                            std::sync::Arc::new(cc_ssh::session::AutoTrustGate),
+                            events,
+                            std::time::Duration::from_secs(10),
+                            std::time::Duration::from_secs(10),
+                            2,
+                            Some(std::time::Duration::from_secs(15)),
+                            3,
+                            std::time::Duration::from_millis(300),
+                        );
+                        ssh.connect().await
+                    });
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(win) = weak.upgrade() else { return };
+                        match ok {
+                            Ok(fp) => {
+                                win.set_check_error("".into());
+                                win.set_check_result(
+                                    format!("Подключение успешно (ключ {fp})").into(),
+                                );
+                            }
+                            Err(e) => {
+                                win.set_check_result("".into());
+                                win.set_check_error(format!("Ошибка: {e}").into());
+                            }
+                        }
+                    });
+                })
+                .expect("spawn check thread");
+        }
+    });
+
+    // Существующие пути программ.
+    win.set_ssh_path(cfg.programs.ssh_client_path.clone().unwrap_or_default().into());
+    win.set_vnc_path(cfg.programs.vnc_client_path.clone().unwrap_or_default().into());
+    win.set_winscp_path(cfg.programs.winscp_path.clone().unwrap_or_default().into());
+
+    // Автоопределение по soft/: заполняем только пустые поля.
+    win.on_auto_find({
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let soft = paths::soft_dir();
+            let mut found: Vec<String> = vec![];
+            let mut missing: Vec<String> = vec![];
+            for (name, candidates, set) in [
+                ("KiTTY", vec!["kitty.exe"], win.get_ssh_path().trim().is_empty()),
+                ("VNC", vec!["vncviewer_new.exe", "vncviewer.exe"], win.get_vnc_path().trim().is_empty()),
+                ("WinSCP", vec!["WinSCP.exe"], win.get_winscp_path().trim().is_empty()),
+            ] {
+                let found_path = if set {
+                    candidates.iter().find_map(|c| {
+                        let p = soft.join(c);
+                        p.is_file().then_some(p)
+                    })
+                } else {
+                    None
+                };
+                match found_path {
+                    Some(p) => {
+                        found.push(format!("{name}: {}", p.display()));
+                        match name {
+                            "KiTTY" => win.set_ssh_path(p.display().to_string().into()),
+                            "VNC" => win.set_vnc_path(p.display().to_string().into()),
+                            _ => win.set_winscp_path(p.display().to_string().into()),
+                        }
+                    }
+                    None => missing.push(name.to_string()),
+                }
+            }
+            let status = match (found.is_empty(), missing.is_empty()) {
+                (true, true) => "Ничего не найдено".to_string(),
+                (true, false) => format!("Не найдено: {}", missing.join(", ")),
+                (false, false) => format!(
+                    "Найдено: {}; не найдено: {}",
+                    found.join(", "),
+                    missing.join(", ")
+                ),
+                (false, true) => format!("Найдено: {}", found.join(", ")),
+            };
+            win.set_auto_status(status.into());
+        }
+    });
+
+    win.on_save_requested({
+        let weak = win.as_weak();
+        let weak_main = ui.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let Some(main_ui) = weak_main.upgrade() else { return };
+            if save_wizard(&win, &main_ui) {
+                win.hide().ok();
+                notify(&main_ui, "+", "Первичная настройка завершена");
+            }
+        }
+    });
+    win.show().ok();
+}
+
+fn save_wizard(win: &WizardWindow, main_ui: &CashControlWindow) -> bool {
+    // Шифрование паролей: при первом запуске создаём keystore.
+    let (key, created) = match keystore::ensure_master_key() {
+        Ok(k) => (k, false),
+        Err(e) => {
+            notify(main_ui, "!", &format!("Мастер: {e}"));
+            return false;
+        }
+    };
+    let _ = created;
+    let enc = |text: &str| -> Vec<String> {
+        keystore::encrypt_passwords(
+            &text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            &key,
+        )
+    };
+
+    let path = paths::config_file();
+    let old_text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&old_text)
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    if !v.is_object() {
+        v = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let conn = v
+        .as_object_mut()
+        .unwrap()
+        .entry("connection")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let conn = conn.as_object_mut().unwrap();
+    conn.insert("ssh_login".into(), serde_json::Value::String(win.get_ssh_login().trim().to_string()));
+    conn.insert("ssh_port".into(), serde_json::Value::Number(parse_u32(&win.get_ssh_port(), 22, 1, 65535).into()));
+    conn.insert("db_login".into(), serde_json::Value::String(win.get_db_login().trim().to_string()));
+    conn.insert("db_port".into(), serde_json::Value::Number(parse_u32(&win.get_db_port(), 5432, 1, 65535).into()));
+    conn.insert(
+        "ssh_passwords_encrypted".into(),
+        serde_json::Value::Array(enc(&win.get_ssh_pwds()).into_iter().map(serde_json::Value::String).collect()),
+    );
+    conn.insert(
+        "db_passwords_encrypted".into(),
+        serde_json::Value::Array(enc(&win.get_db_pwds()).into_iter().map(serde_json::Value::String).collect()),
+    );
+    drop(conn);
+    let prog = v
+        .as_object_mut()
+        .unwrap()
+        .entry("programs")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let prog = prog.as_object_mut().unwrap();
+    let opt = |sv: SharedString| -> serde_json::Value {
+        let t = sv.trim().to_string();
+        if t.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(t)
+        }
+    };
+    prog.insert("ssh_client_path".into(), opt(win.get_ssh_path()));
+    prog.insert("vnc_client_path".into(), opt(win.get_vnc_path()));
+    prog.insert("winscp_path".into(), opt(win.get_winscp_path()));
+    let gen = v
+        .as_object_mut()
+        .unwrap()
+        .entry("general")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    gen.as_object_mut().unwrap().insert("setup_completed".into(), serde_json::Value::Bool(true));
+
+    let data = serde_json::to_string_pretty(&v).unwrap_or_default();
+    if !old_text.is_empty() {
+        let _ = std::fs::write(path.with_extension("json.bak"), &old_text);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+        notify(main_ui, "!", "Мастер: не удалось записать настройки");
+        return false;
+    }
+
+    let cfg = config::load();
+    let passwords = keystore::load_master_key()
+        .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, &k))
+        .unwrap_or_default();
+    APP.with(|c| {
+        let mut a = c.borrow_mut();
+        let a = a.as_mut().unwrap();
+        a.cfg = cfg;
+        a.passwords = passwords;
+    });
+    true
+}
+
+fn parse_u32(v: &str, def: u32, lo: u32, hi: u32) -> u32 {
+    v.trim()
+        .parse::<f64>()
+        .map(|x| x.round().clamp(lo as f64, hi as f64) as u32)
+        .unwrap_or(def)
+}
+
+/// Обновление известных полей settings.json через serde_json::Value —
+/// неизвестные python-поля сохраняются. Атомарная запись + .bak
+/// (паритет config_manager.py save).
+fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
+    let path = paths::config_file();
+    let old_text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&old_text)
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    if !v.is_object() {
+        v = serde_json::Value::Object(serde_json::Map::new());
+    }
+
+    let ssh_port = parse_u32(&win.get_ssh_port(), 22, 1, 65535);
+    let db_port = parse_u32(&win.get_db_port(), 5432, 1, 65535);
+    let timeout = win
+        .get_timeout()
+        .trim()
+        .parse::<f64>()
+        .map(|x| x.clamp(5.0, 300.0))
+        .unwrap_or(10.0);
+    let max_tabs = parse_u32(&win.get_max_tabs(), 15, 1, 50) as i64;
+    let cache_ttl = parse_u32(&win.get_cache_ttl(), 300, 10, 3600) as i64;
+
+    let conn = v
+        .as_object_mut()
+        .unwrap()
+        .entry("connection")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let conn = conn.as_object_mut().unwrap();
+    let str_val = |s: String| serde_json::Value::String(s);
+    conn.insert("ssh_login".into(), str_val(win.get_ssh_login().trim().to_string()));
+    conn.insert("ssh_port".into(), serde_json::Value::Number(ssh_port.into()));
+    conn.insert("ssh_confirm_first_key".into(), serde_json::Value::Bool(win.get_confirm_key()));
+    conn.insert("db_login".into(), str_val(win.get_db_login().trim().to_string()));
+    conn.insert("db_port".into(), serde_json::Value::Number(db_port.into()));
+    conn.insert("timeout".into(), serde_json::Value::Number(
+        serde_json::Number::from_f64(timeout).unwrap_or(10.into()),
+    ));
+    conn.insert(
+        "vnc_port".into(),
+        serde_json::Value::Number(parse_u32(&win.get_vnc_port(), 5900, 1, 65535).into()),
+    );
+
+    // Пароли: пустое поле — не трогаем существующие.
+    if let Ok(key) = keystore::load_master_key() {
+        let enc = |text: &str, old_tokens: &[String]| -> serde_json::Value {
+            let list: Vec<String> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            if list.is_empty() {
+                return serde_json::Value::Array(
+                    old_tokens.iter().map(|t| str_val(t.clone())).collect(),
+                );
+            }
+            serde_json::Value::Array(
+                keystore::encrypt_passwords(&list, &key)
+                    .into_iter()
+                    .map(str_val)
+                    .collect(),
+            )
+        };
+        let old_ssh = win
+            .get_ssh_pwds()
+            .is_empty()
+            .then(|| APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_passwords_encrypted.clone()))
+            .unwrap_or_default();
+        let old_db = win
+            .get_db_pwds()
+            .is_empty()
+            .then(|| APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.db_passwords_encrypted.clone()))
+            .unwrap_or_default();
+        conn.insert("ssh_passwords_encrypted".into(), enc(&win.get_ssh_pwds(), &old_ssh));
+        conn.insert("db_passwords_encrypted".into(), enc(&win.get_db_pwds(), &old_db));
+    }
+    drop(conn);
+
+    let prog = v
+        .as_object_mut()
+        .unwrap()
+        .entry("programs")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let prog = prog.as_object_mut().unwrap();
+    let opt = |s: SharedString| -> serde_json::Value {
+        let t = s.trim().to_string();
+        if t.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(t)
+        }
+    };
+    prog.insert("ssh_client_path".into(), opt(win.get_ssh_path()));
+    prog.insert("vnc_client_path".into(), opt(win.get_vnc_path()));
+    prog.insert("winscp_path".into(), opt(win.get_winscp_path()));
+    prog.insert("db_client_path".into(), opt(win.get_db_path()));
+    prog.insert(
+        "db_args_template".into(),
+        if win.get_db_args().trim().is_empty() {
+            str_val("-h {host} -p {db_port} -U {db_login}".into())
+        } else {
+            str_val(win.get_db_args().trim().to_string())
+        },
+    );
+
+
+    let theme_idx = win.get_theme_idx() as usize;
+    let history_idx = win.get_history_idx() as usize;
+    let gen = v
+        .as_object_mut()
+        .unwrap()
+        .entry("general")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let gen = gen.as_object_mut().unwrap();
+    gen.insert("max_tabs".into(), serde_json::Value::Number(max_tabs.into()));
+    gen.insert("info_cache_ttl".into(), serde_json::Value::Number(cache_ttl.into()));
+    gen.insert(
+        "info_parallel_workers".into(),
+        serde_json::Value::Number(parse_u32(&win.get_workers(), 4, 1, 8).into()),
+    );
+    gen.insert(
+        "theme".into(),
+        str_val(["light", "dark", "auto"][theme_idx.min(2)].to_string()),
+    );
+    gen.insert(
+        "history_mode".into(),
+        str_val(["session", "persistent"][history_idx.min(1)].to_string()),
+    );
+
+    let builtin = v
+        .as_object_mut()
+        .unwrap()
+        .entry("builtin")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let builtin = builtin.as_object_mut().unwrap();
+    builtin.insert(
+        "vnc_start_mode".into(),
+        str_val(["window", "fullscreen"][(win.get_vnc_mode_idx() as usize).min(1)].to_string()),
+    );
+    builtin.insert(
+        "vnc_default_depth".into(),
+        serde_json::Value::Number([8i64, 16, 32][(win.get_vnc_depth_idx() as usize).min(2)].into()),
+    );
+
+    let vnc = v
+        .as_object_mut()
+        .unwrap()
+        .entry("vnc_preview")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let vnc = vnc.as_object_mut().unwrap();
+    vnc.insert(
+        "quality".into(),
+        str_val(["Auto", "High", "Medium", "Low", "Custom"][(win.get_vnc_quality_idx() as usize).min(4)].to_string()),
+    );
+    vnc.insert(
+        "color_level".into(),
+        str_val(["rgb111", "rgb222", "pal8", "full"][(win.get_vnc_level_idx() as usize).min(3)].to_string()),
+    );
+
+    let data = serde_json::to_string_pretty(&v).unwrap_or_default();
+    if serde_json::from_str::<serde_json::Value>(&data).is_err() {
+        notify(main_ui, "!", "Настройки: ошибка сериализации");
+        return false;
+    }
+    // .bak — последняя хорошая версия (паритет python).
+    if !old_text.is_empty() {
+        let _ = std::fs::write(path.with_extension("json.bak"), &old_text);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &data).is_err() {
+        notify(main_ui, "!", "Настройки: не удалось записать файл");
+        return false;
+    }
+    if std::fs::rename(&tmp, &path).is_err() {
+        notify(main_ui, "!", "Настройки: не удалось заменить файл");
+        return false;
+    }
+
+    // Перечитываем конфиг и обновляем память приложения.
+    let cfg = config::load();
+    let passwords = keystore::load_master_key()
+        .ok()
+        .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, &k))
+        .unwrap_or_default();
+    APP.with(|c| {
+        let mut a = c.borrow_mut();
+        let a = a.as_mut().unwrap();
+        a.cfg = cfg;
+        a.passwords = passwords;
+    });
+    notify(main_ui, "+", "Настройки сохранены");
+    true
 }
 
 fn vnc_send(ip: &str, cmd: vnc::Cmd) {

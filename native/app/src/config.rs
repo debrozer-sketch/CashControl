@@ -15,6 +15,8 @@ pub struct Settings {
     pub programs: ProgramsSettings,
     #[serde(default)]
     pub vnc_preview: VncPreviewSettings,
+    #[serde(default)]
+    pub builtin: BuiltinSettings,
 }
 
 #[derive(Deserialize, Clone)]
@@ -22,11 +24,22 @@ pub struct Settings {
 pub struct GeneralSettings {
     pub max_tabs: i32,
     pub info_cache_ttl: i64,
+    pub info_parallel_workers: i64,
+    pub theme: String,
+    pub history_mode: String,
+    pub setup_completed: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        Self { max_tabs: 10, info_cache_ttl: 300 }
+        Self {
+            max_tabs: 10,
+            info_cache_ttl: 300,
+            info_parallel_workers: 4,
+            theme: "auto".to_string(),
+            history_mode: "session".to_string(),
+            setup_completed: false,
+        }
     }
 }
 
@@ -82,6 +95,24 @@ impl Default for ProgramsSettings {
             winscp_path: None,
             db_client_path: None,
             db_args_template: "-h {host} -p {db_port} -U {db_login}".to_string(),
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(default)]
+pub struct BuiltinSettings {
+    pub file_manager_start_dir: String,
+    pub vnc_start_mode: String,
+    pub vnc_default_depth: i32,
+}
+
+impl Default for BuiltinSettings {
+    fn default() -> Self {
+        Self {
+            file_manager_start_dir: "/home/tc/storage".to_string(),
+            vnc_start_mode: "window".to_string(),
+            vnc_default_depth: 32,
         }
     }
 }
