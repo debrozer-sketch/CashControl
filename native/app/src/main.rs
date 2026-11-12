@@ -273,6 +273,18 @@ fn main() -> Result<(), slint::PlatformError> {
                         println!("refresh-info: {ip} (reconnect manually: close+add)");
                     }
                 }
+                "vnc" => {
+                    let ip = active_ip(&ui);
+                    let connected = ui.get_vnc_state() == "connected";
+                    if connected {
+                        if let Some(rt) = APP.with(|c| c.borrow_mut().as_mut().unwrap().vncs.remove(&ip)) {
+                            let _ = rt.stop.send(());
+                        }
+                        ui.set_vnc_state("idle".into());
+                    } else {
+                        vnc_connect(&ui, &ip);
+                    }
+                }
                 "vnc-connect" => {
                     let i = ui.get_active_index();
                     if let Some(t) = tabs.row_data(i.max(0) as usize) {
