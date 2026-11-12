@@ -8,6 +8,7 @@ mod paths;
 mod registry;
 mod session;
 mod sessions;
+mod vnc;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
