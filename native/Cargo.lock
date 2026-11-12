@@ -782,9 +782,11 @@ dependencies = [
 name = "cc-app"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cc-crypto",
  "cc-info",
  "cc-ssh",
+ "clipboard-win",
  "serde",
  "serde_json",
  "slint",
