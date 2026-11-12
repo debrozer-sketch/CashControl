@@ -289,8 +289,13 @@ component VncView inherits Rectangle {
     in property <string> state;
     in property <string> message;
     in-out property <int> depth;
+    in property <image> frame;
+    in property <float> fb-w: 1024;
+    in property <float> fb-h: 768;
     callback click(length, length);
     callback depth-selected(int);
+    callback vnc-pointer(length, length, int);
+    callback vnc-key(string, bool);
     VerticalLayout {
         spacing: 0px;
         Rectangle {
@@ -298,14 +303,34 @@ component VncView inherits Rectangle {
             background: Theme.vnc-bg;
             clip: true;
             frame := Rectangle {
-                property <length> fw: min(parent.width, parent.height * 4 / 3);
+                property <float> ratio: root.fb-w > 0 && root.fb-h > 0 ? root.fb-w / root.fb-h : 4 / 3;
+                property <length> fw: min(parent.width, parent.height * ratio);
                 width: fw;
-                height: fw * 3 / 4;
+                height: fw / ratio;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: root.state == "connected" ? Theme.vnc-screen : transparent;
-                if root.state == "connected" : TouchArea {
-                    clicked => { root.click(self.mouse-x, self.mouse-y); }
+                if root.state == "connected" && root.frame.width > 0 : Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.frame;
+                    image-rendering: pixelated;
+                    va := TouchArea {
+                        property <int> mask: 0;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) { mask = 1; }
+                            if (e.kind == PointerEventKind.up) { mask = 0; }
+                            if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.up || e.kind == PointerEventKind.move) {
+                                root.vnc-pointer(self.mouse-x, self.mouse-y, mask);
+                            }
+                        }
+                        clicked => { kbds.focus(); root.click(self.mouse-x, self.mouse-y); }
+                    }
+                }
+                kbds := FocusScope {
+                    enabled: root.state == "connected";
+                    key-pressed(e) => { root.vnc-key(e.text, true); accept }
+                    key-released(e) => { root.vnc-key(e.text, false); accept }
                 }
             }
             if root.state != "connected" : Text {
