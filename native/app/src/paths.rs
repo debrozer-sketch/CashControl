@@ -44,6 +44,12 @@ pub fn keystore_file() -> PathBuf {
     data_dir().join(".keystore")
 }
 
+/// Единое хранилище ключей хостов — паритет с python
+/// (default_known_hosts_path: data/known_hosts).
+pub fn known_hosts_file() -> PathBuf {
+    data_dir().join("known_hosts")
+}
+
 pub fn usb_mapping_file() -> PathBuf {
     data_dir().join("usb_id_mapping.json")
 }

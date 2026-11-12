@@ -350,9 +350,10 @@ pub fn parse_extras(stdout: &str) -> HashMap<String, String> {
 use std::time::Duration;
 
 async fn run(ssh: &SshSession, script: &str) -> String {
-    match ssh.shell_run(script, Some(Duration::from_secs(10))).await {
+    match ssh.exec(script, Some(Duration::from_secs(10))).await {
         Ok(r) if r.exit_code == 0 => String::from_utf8_lossy(&r.stdout).into_owned(),
-        _ => String::new(),
+        Ok(r) => String::from_utf8_lossy(&r.stdout).into_owned(),
+        Err(_) => String::new(),
     }
 }
 

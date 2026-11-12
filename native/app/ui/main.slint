@@ -550,33 +550,12 @@ export component CashControlWindow inherits Window {
     in property <float> collect-progress: 0;
     in-out property <bool> hotkeys-visible: false;
 
-    in property <[InfoRow]> kassa-rows: [
-        { label: "Тип кассы", value: "pos", style: "normal" },
-        { label: "Версия ПО", value: "10.5.1.8", style: "normal" },
-        { label: "Процессор", value: "Intel(R) Celeron(R) CPU J1900 @ 1.99GHz", style: "normal" },
-        { label: "ОС", value: "ubuntu 22.04", style: "normal" },
-    ];
-    in property <[InfoRow]> hardware-rows: [
-        { label: "ФР подключён", value: "COM1", style: "normal" },
-        { label: "Дисплей покупателя", value: "COM2 (Штрих-Т)", style: "normal" },
-        { label: "Клавиатура", value: "QWERTY клавиатура", style: "normal" },
-        { label: "Банк", value: "COM9 (EnableUSB)", style: "normal" },
-        { label: "Сканер N1", value: "Zebra DS2208/DS9308 (COM-USB) — подключено", style: "link" },
-        { label: "Сканер N2", value: "CSI Scancube / Scan Heart — отключено", style: "link" },
-    ];
-    in property <[InfoRow]> other-rows: [
-        { label: "DNS", value: "172.18.0.202, 77.88.8.8", style: "normal" },
-        { label: "Loymax", value: "setkya0021005", style: "normal" },
-        { label: "QRID (Газпром СБП)", value: "cashLinkQrld пустой", style: "muted" },
-    ];
+    in property <[InfoRow]> kassa-rows: [];
+    in property <[InfoRow]> hardware-rows: [];
+    in property <[InfoRow]> other-rows: [];
     // style: warning | error | warning-fix | error-fix (последние два рисуют чип «Исправить»)
-    in property <[InfoRow]> problems: [
-        { label: "Банк", value: "EnableUSB=1", style: "warning" },
-    ];
-    in property <[HistoryEntry]> history: [
-        { icon: "✓", time: "12:56:03", message: "Подключено к 172.18.105.97" },
-        { icon: "ℹ", time: "12:56:01", message: "Сбор информации завершён" },
-    ];
+    in property <[InfoRow]> problems: [];
+    in property <[HistoryEntry]> history: [];
     in property <[HistoryEntry]> notifications: [];
 
     callback action(string);
@@ -707,7 +686,7 @@ export component CashControlWindow inherits Window {
                     }
 
                     // панель инструментов: высота 54 = 32 + 22
-                    Rectangle {
+                    if root.tabs.length > 0 : Rectangle {
                         height: 54px;
                         HorizontalLayout {
                             padding-left: 4px;
@@ -725,7 +704,7 @@ export component CashControlWindow inherits Window {
                     }
 
                     // сессия: сплиттер + панель VNC
-                    VerticalLayout {
+                    if root.tabs.length > 0 : VerticalLayout {
                         vertical-stretch: 1;
                         padding-top: 2px;
                         spacing: 0px;
@@ -822,6 +801,17 @@ export component CashControlWindow inherits Window {
                                     wrap: no-wrap;
                                 }
                             }
+                        }
+                    }
+
+                    if root.tabs.length == 0 : Rectangle {
+                        vertical-stretch: 1;
+                        Text {
+                            text: "Нет подключённых касс. Нажмите +, чтобы добавить.";
+                            font-size: 14px;
+                            color: Theme.text-3;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
 

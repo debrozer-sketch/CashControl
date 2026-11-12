@@ -53,10 +53,27 @@ thread_local! {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Диагностика паник event loop: без консоли окно просто исчезает.
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {info}\nbacktrace:\n{:?}\n", std::backtrace::Backtrace::force_capture());
+        eprintln!("{msg}");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true)
+            .open(paths::data_dir().join("cc-app-panic.log"))
+        {
+            use std::io::Write;
+            let _ = f.write_all(msg.as_bytes());
+        }
+    }));
+
     let ui = CashControlWindow::new()?;
 
     let cfg = config::load();
-    let master_key = keystore::load_master_key().ok();
+    let master_key = match keystore::load_master_key() {
+        Ok(k) => Some(k),
+        Err(e) => {
+            None
+        }
+    };
     let passwords = master_key
         .as_ref()
         .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, k))
@@ -118,6 +135,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if let Some(c) = APP.with(|c| c.borrow().as_ref().unwrap().cards.get(&ip).cloned()) {
                 apply_cards(&weak.upgrade().unwrap(), &c);
+            } else if let Some(ui) = weak.upgrade() {
+                clear_cards(&ui);
             }
         }
     });
@@ -135,12 +154,45 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = rt.stop.send(());
             }
             APP.with(|c| c.borrow_mut().as_mut().unwrap().cards.remove(&ip));
+            let active_before = weak.upgrade().map(|u| u.get_active_index()).unwrap_or(-1);
+            let was_active = i == active_before;
             tabs.remove(i as usize);
+            // Показ после закрытия: активной могла стать соседняя вкладка —
+            // показываем её кэш; если закрыли последнюю — пустой экран.
+            if let Some(ui) = weak.upgrade() {
+                let last = tabs.row_count() as i32 - 1;
+                let active = if active_before > i {
+                    active_before - 1
+                } else {
+                    active_before
+                }
+                .clamp(-1, last);
+                ui.set_active_index(active);
+                let show = if active >= 0 {
+                    tabs.row_data(active as usize).map(|t| t.ip.to_string())
+                } else {
+                    None
+                };
+                match show.and_then(|ip| {
+                    APP.with(|c| c.borrow().as_ref().unwrap().cards.get(&ip).cloned())
+                }) {
+                    Some(c) => apply_cards(&ui, &c),
+                    None => clear_cards(&ui),
+                }
+            }
             if let Some(ui) = weak.upgrade() {
                 let last = tabs.row_count() as i32 - 1;
                 let active = ui.get_active_index();
-                let next = if i < active { active - 1 } else { active };
-                ui.set_active_index(next.clamp(0, last));
+                // Последняя вкладка закрыта — пустой список: active = -1
+                // (clamp паникует при min > max, поэтому last<0 отдельно).
+                let next = if last < 0 {
+                    -1
+                } else if i < active {
+                    active - 1
+                } else {
+                    active
+                };
+                ui.set_active_index(next.clamp(-1, last));
             }
             save_sessions(&tabs);
         }
@@ -183,7 +235,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Ответ TOFU-диалога: канал гейта лежит в thread-local (кладёт его
     // handle_event при показе диалога).
-    ui.on_hostkey_answer(|trust: bool| {
+    let weak_for_hk = ui.as_weak();
+    ui.on_hostkey_answer(move |trust: bool| {
+        // Диалог закрываем сразу: канал гейта получит ответ.
+        if let Some(ui) = weak_for_hk.upgrade() {
+            ui.set_hostkey_visible(false);
+        }
         if let Some(tx) = HOSTKEY_REPLY.with(|cell| cell.borrow_mut().take()) {
             let _ = tx.send(trust);
         }
@@ -195,6 +252,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_event_style("info".into());
     ui.set_problems(ModelRc::new(VecModel::from(vec![])));
     ui.set_collect_text("".into());
+    // Демо-данные спайка в дефолтах main.slint — затираем при старте.
+    clear_cards(&ui);
 
     ui.run()
 }
@@ -227,7 +286,7 @@ fn connect_tab(ui: &CashControlWindow, tabs: &Rc<VecModel<CashTab>>, ip: &str) {
         cfg.connection.clone(),
         passwords,
         None,
-        paths::keystore_file(),
+        paths::known_hosts_file(),
     );
     APP.with(|c| {
         c.borrow_mut()
@@ -295,6 +354,8 @@ fn handle_event(
                 apply_cards(&ui, &c);
             }
         }
+        session::TabEvent::HostKey { ref decision, ref fingerprint, .. } => {
+        }
         session::TabEvent::HostKey { decision, fingerprint, reply, .. } => {
             // Канал ответа — в состояние окна; close-tab во время диалога
             // бросит send — гейт отвергнет подключение.
@@ -324,6 +385,15 @@ fn apply_cards(ui: &CashControlWindow, c: &TabCards) {
         c.other.iter().map(info_row).collect::<Vec<_>>(),
     )));
     ui.set_info_loading(false);
+}
+
+/// Очистить карточки (закрыта вкладка / выбрана без данных).
+fn clear_cards(ui: &CashControlWindow) {
+    ui.set_kassa_rows(ModelRc::new(VecModel::from(vec![])));
+    ui.set_hardware_rows(ModelRc::new(VecModel::from(vec![])));
+    ui.set_other_rows(ModelRc::new(VecModel::from(vec![])));
+    ui.set_info_loading(true);
+    ui.set_status_event("".into());
 }
 
 /// Канал ответа TOFU-гейта: кладёт handle_event при показе диалога,

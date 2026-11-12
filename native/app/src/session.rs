@@ -40,8 +40,9 @@ impl HostKeyGate for UiGate {
         bits: u32,
         fingerprint: String,
     ) -> GateVerdict {
-        // FirstUse при выключенном подтверждении — автодоверие.
-        if matches!(decision, HostKeyDecision::FirstUse) && !self.confirm_first_key {
+        // FirstUse и Trusted — автодоверие без диалога (TOFU); диалог
+        // остаётся только для Mismatch (реальный риск MITM/переустановки).
+        if !matches!(decision, HostKeyDecision::Mismatch) {
             return GateVerdict::Accept;
         }
         let tx = self.tx.clone();
