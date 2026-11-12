@@ -319,6 +319,16 @@
   столе (инцидент с зависшим VncPreviewWidget). Шесть win32-тестов окон
   помечены skipif offscreen.
 
+### Срез 12 (Slint-приложение cc-app, живая сессия)
+- Имя теста, совпадающее с именем тестируемой функции в том же модуле, даёт E0061 «takes 0 arguments» — префикс `test_` обязателен.
+- `cc_ssh::shell_run` возвращает `ShellRunResult { stdout: Vec<u8>, exit_code }` — декодировать `from_utf8_lossy`; `exec` — `ExecResult { exit_code, stdout, stderr }`, `exit_code == 0` без `.success()`.
+- XML-маркеры в скриптах и парсерах — строго в одном регистре: ElementTree регистрозависим (`===CC4HW:keyboard===` ≠ lowercase).
+- Python исполняет батчи (probe/hw/extras) через **exec-канал**, не интерактивный PTY-shell: строка рамки больше ~4095 байт ломает канонический ввод PTY, шелл падает и закрывает канал. В cc-app тот же выбор — `SshSession::exec`.
+- known_hosts — `data/known_hosts` (python `default_known_hosts_path`); `data/.keystore` — ТОЛЬКО мастер-ключ, запись туда ключей хостов убивает расшифровку паролей (случай воспроизводился и чинился).
+- Slint: `PointerEventKind.up`/`PointerEventButton.middle`, поле `e.button`; `edited` без аргументов — текст через `self.text`; `ModelRc::new(VecModel::from(...))`. Демо-дефолты в `.slint`-разметке затирать при старте, иначе «призрачные» карточки.
+- Паника event loop гасит окно молча: hook → `data/cc-app-panic.log` обязателен при отладке UI.
+- `clamp(min, max)` паникует при min > max — пустой список вкладок (active=-1) обрабатывать до clamp.
+
 ### Стилистические и синтаксические запреты
 При построении текста категорически ЗАПРЕЩЕНЫ:
 - **Слова-паразиты и модальный мусор:** 
