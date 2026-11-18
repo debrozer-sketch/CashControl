@@ -228,17 +228,13 @@ fn tag_attr_first(xml: &str, name: &str) -> Option<String> {
 }
 
 /// dns_info.py: nameserver-строки /etc/resolv.conf через «, ».
-pub fn dns_row(conf: &str) -> Option<UiRow> {
-    let servers: Vec<&str> = conf
-        .lines()
+pub fn dns_servers(conf: &str) -> Vec<String> {
+    conf.lines()
         .filter_map(|l| l.trim().strip_prefix("nameserver "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .collect();
-    if servers.is_empty() {
-        return None;
-    }
-    Some(UiRow::new("DNS", servers.join(", "), "normal"))
+        .map(String::from)
+        .collect()
 }
 
 /// barcode_scanner.py: порты из scanner-XML; имя — usb_id_mapping по
@@ -321,6 +317,94 @@ pub fn extras_script() -> String {
     section("dns", "cat /etc/resolv.conf 2>/dev/null");
     s.push_str("echo \"\"\nexit 0\n");
     s
+}
+
+/// Целевые значения DNS в базе (паритет DNSFix.TARGET_VALUES из fixer.py).
+/// Источник истины для регистрации DNS — база catalog; /etc/resolv.conf
+/// udev переписывает при перезагрузке.
+pub const DNS_TARGETS: [(&str, &str); 2] = [("DNS1", "77.88.8.8"), ("DNS2", "192.168.0.254")];
+const PUBLIC_DNS: &str = "8.8.8.8";
+
+/// Значения DNS-ключей из catalog: значения либо причина отказа целиком.
+pub struct DnsDb {
+    pub values: [String; 2],
+    pub error: Option<String>,
+}
+
+/// Чтение DNS1/DNS2 из catalog через psql (порт _read_db из dns_info.py).
+/// «Ключа нет в таблице» — пустое значение, не ошибка; любой другой сбой
+/// psql — причина целиком, частичные данные не отдаём.
+pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
+    let mut values = [String::new(), String::new()];
+    for (i, (key, _)) in DNS_TARGETS.iter().enumerate() {
+        let Ok(cmd) = crate::psql::build_read_command(key) else {
+            return DnsDb { values: [String::new(), String::new()], error: Some(format!("команда psql для {key} не собрана")) };
+        };
+        let out = match ssh.exec(&cmd, Some(Duration::from_secs(10))).await {
+            Ok(r) => crate::psql::ExecOut {
+                exit_code: r.exit_code,
+                stdout: String::from_utf8_lossy(&r.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&r.stderr).into_owned(),
+            },
+            Err(e) => {
+                return DnsDb { values: [String::new(), String::new()], error: Some(e.to_string()) };
+            }
+        };
+        match crate::psql::interpret(&out, key) {
+            Ok(v) => values[i] = v,
+            Err(e) if e == format!("{key} не найден") => values[i] = String::new(),
+            Err(e) => {
+                return DnsDb { values: [String::new(), String::new()], error: Some(e) };
+            }
+        }
+    }
+    DnsDb { values, error: None }
+}
+
+/// Строка DNS для карточки «Прочее» с проверкой по базе (порт DnsCheck).
+/// База верна → обычная строка; расхождение → warning-fix с кнопкой
+/// «Исправить»; база недоступна → проверки по resolv.conf (8.8.8.8/пусто).
+pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
+    let servers = dns_servers(conf);
+    if db.error.is_none() {
+        let all_match = DNS_TARGETS.iter().enumerate().all(|(i, (_, want))| db.values[i] == *want);
+        if all_match {
+            return UiRow::new("DNS", servers.join(", "), "normal");
+        }
+        // База не в целевом состоянии: результат предсказуем (перезагрузка
+        // вернёт 8.8.8.8), поэтому дублируем факты без анализа resolv.
+        let mut wrong: Vec<String> = vec![];
+        if servers.iter().any(|s| s == PUBLIC_DNS) {
+            wrong.push(PUBLIC_DNS.to_string());
+        }
+        let mut missing = false;
+        for (i, (key, want)) in DNS_TARGETS.iter().enumerate() {
+            let v = &db.values[i];
+            if !v.is_empty() && v != want && !wrong.contains(v) {
+                wrong.push(v.clone());
+            }
+            if v.is_empty() {
+                missing = true;
+            }
+        }
+        let mut parts: Vec<String> = vec![];
+        if !wrong.is_empty() {
+            parts.push(format!("Некорректный DNS {}", wrong.join(", ")));
+        }
+        if missing {
+            parts.push("в БД записи нет".to_string());
+        }
+        return UiRow::new("DNS", parts.join(", "), "warning-fix");
+    }
+    // База недоступна (пgresql нет, psql нет, SSH умер) — проверяем
+    // фактический resolv.conf, это единственный источник.
+    if servers.is_empty() {
+        return UiRow::new("DNS", "Серверы DNS не заданы", "error");
+    }
+    if servers.iter().any(|s| s == PUBLIC_DNS) {
+        return UiRow::new("DNS", format!("Используется {PUBLIC_DNS}, нужно перенастроить"), "warning");
+    }
+    UiRow::new("DNS", servers.join(", "), "normal")
 }
 
 /// Разрез вывода добор-батча: key → содержимое секции (пустые отброшены).
@@ -424,9 +508,8 @@ pub async fn collect_all(ssh: &SshSession, usb: &UsbMap) -> SessionInfo {
 
     let mut other = Vec::new();
     if let Some(conf) = extras.get("dns") {
-        if let Some(r) = dns_row(conf) {
-            other.push(r);
-        }
+        let db = read_dns_db(ssh).await;
+        other.push(dns_check_row(conf, &db));
     }
     if let Some(props) = extras.get("loymax") {
         if let Some(r) = loymax_row(props) {
@@ -513,7 +596,38 @@ mod tests {
     #[test]
     fn test_dns_row() {
         let conf = "nameserver 172.18.0.202\nnameserver 77.88.8.8\n";
-        assert_eq!(dns_row(conf).unwrap().value, "172.18.0.202, 77.88.8.8");
+        assert_eq!(dns_servers(conf).join(", "), "172.18.0.202, 77.88.8.8");
+    }
+
+    #[test]
+    fn test_dns_check_row() {
+        let conf = "nameserver 172.18.0.202\nnameserver 77.88.8.8\n";
+        // база в целевом состоянии — обычная строка
+        let ok = DnsDb {
+            values: ["77.88.8.8".into(), "192.168.0.254".into()],
+            error: None,
+        };
+        let r = dns_check_row(conf, &ok);
+        assert_eq!((r.value.as_str(), r.style), ("172.18.0.202, 77.88.8.8", "normal"));
+        // в базе 8.8.8.8 и пустой DNS2 — warning-fix с кнопкой
+        let bad = DnsDb { values: ["8.8.8.8".into(), String::new()], error: None };
+        let r = dns_check_row(conf, &bad);
+        assert_eq!(r.style, "warning-fix");
+        assert_eq!(r.value, "Некорректный DNS 8.8.8.8, в БД записи нет");
+        // чужой сервер в базе — он и в тексте
+        let other = DnsDb { values: ["1.2.3.4".into(), "192.168.0.254".into()], error: None };
+        let r = dns_check_row(conf, &other);
+        assert_eq!(r.value, "Некорректный DNS 1.2.3.4");
+        // база недоступна: фолбэк на resolv — 8.8.8.8 → warning
+        let err = DnsDb { values: [String::new(), String::new()], error: Some("psql не найден".into()) };
+        let r = dns_check_row("nameserver 8.8.8.8", &err);
+        assert_eq!((r.value.as_str(), r.style), ("Используется 8.8.8.8, нужно перенастроить", "warning"));
+        // база недоступна и resolv пуст → error
+        let r = dns_check_row("", &err);
+        assert_eq!((r.value.as_str(), r.style), ("Серверы DNS не заданы", "error"));
+        // база недоступна, resolv нормальный → normal
+        let r = dns_check_row(conf, &err);
+        assert_eq!(r.style, "normal");
     }
 
     #[test]

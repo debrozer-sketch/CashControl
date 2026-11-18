@@ -6,6 +6,7 @@ mod config;
 mod hostkeys;
 mod keystore;
 mod paths;
+mod psql;
 mod registry;
 mod session;
 mod sessions;
@@ -478,6 +479,27 @@ fn main() -> Result<(), slint::PlatformError> {
                 "ssh" => {
                     let ip = active_ip(&ui);
                     launch_kitty(&ui, &ip);
+                }
+                other if other.starts_with("fix:") => {
+                    // Порт DNSFix: запись целевых значений в catalog одной
+                    // транзакцией; фактический resolv.conf перепишет udev
+                    // при перезагрузке кассы.
+                    let what = &other["fix:".len()..];
+                    if what == "DNS" {
+                        let ip = active_ip(&ui);
+                        match crate::psql::build_write_batch_command(&[
+                            ("DNS1", crate::collect::DNS_TARGETS[0].1),
+                            ("DNS2", crate::collect::DNS_TARGETS[1].1),
+                        ]) {
+                            Ok(cmd) => {
+                                notify(&ui, "…", &format!("{ip}: исправление DNS…"));
+                                exec_remote(&ui, &ip, &cmd, 30, false, "DNS в базе приведён к целевым значениям (77.88.8.8, 192.168.0.254)");
+                            }
+                            Err(e) => notify(&ui, "!", &format!("Команда исправления не собрана: {e}")),
+                        }
+                    } else {
+                        println!("fix: {what} — не реализовано");
+                    }
                 }
                 "winscp" => {
                     let ip = active_ip(&ui);

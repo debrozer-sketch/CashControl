@@ -1,7 +1,7 @@
 // CashControl — main window (Rust + Slint 1.18)
 // Геометрия снята со скриншота референса (клиентская область 960x639,
 // начало координат = внутренний левый верхний угол окна) и из PySide6-кода.
-import { ScrollView, TextEdit, ComboBox } from "std-widgets.slint";
+import { ScrollView, TextEdit, ComboBox, ListView } from "std-widgets.slint";
 
 export struct CashTab { ip: string, status: string }
 export struct InfoRow { label: string, value: string, style: string }
@@ -685,6 +685,10 @@ export component CashControlWindow inherits Window {
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Control) { root.hotkeys-visible = true; return accept; }
+            // Страховка «залипшей» шпаргалки: фокус мог уйти (клик по кнопке,
+            // открытие окна) и key-release до fs не дошёл — гасим на любом
+            // нажатии без Ctrl и при потере фокуса.
+            if (root.hotkeys-visible && !e.modifiers.control) { root.hotkeys-visible = false; }
             if (e.text == Key.Escape) {
                 if (root.add-open) { root.add-open = false; fs.focus(); return accept; }
                 if (root.editing-index >= 0) { root.editing-index = -1; fs.focus(); return accept; }
@@ -709,6 +713,9 @@ export component CashControlWindow inherits Window {
         key-released(e) => {
             if (e.text == Key.Control) { root.hotkeys-visible = false; }
             accept
+        }
+        changed has-focus => {
+            if (!self.has-focus) { root.hotkeys-visible = false; }
         }
 
         HorizontalLayout {
@@ -958,46 +965,76 @@ export component CashControlWindow inherits Window {
         }
     }
 
-    // Быстрое добавление кассы (Ctrl+T или «+»)
+    // Быстрое добавление кассы (Ctrl+T или «+»): центральное окно с ОК/Отмена.
     if root.add-open : Rectangle {
-        x: 61px;
-        y: 50px;
-        width: 260px;
-        height: 40px;
-        background: Theme.card-bg;
-        border-width: 1px;
-        border-color: Theme.plate-border;
-        border-radius: 8px;
-        HorizontalLayout {
-            padding: 8px;
-            spacing: 8px;
-            Rectangle {
-                horizontal-stretch: 1;
-                border-width: 1px;
-                border-color: Theme.accent;
-                border-radius: 4px;
-                ip-in := TextInput {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    font-size: 13px;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    single-line: true;
-                    init => { self.focus(); }
-                    edited => { self.text = root.normalize-ip(self.text); }
-                    accepted => {
-                        if (self.text != "") { root.add-tab-requested(self.text); }
-                        root.add-open = false;
-                        fs.focus();
+        width: parent.width;
+        height: parent.height;
+        add-catch := TouchArea { clicked => { root.add-open = false; fs.focus(); } }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 330px;
+            height: 150px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.plate-border;
+            border-radius: 8px;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000044;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                Text { text: "Подключение к кассе"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                Rectangle {
+                    height: 34px;
+                    border-width: 1px;
+                    border-color: add-ip.text != "" ? Theme.accent : Theme.plate-border;
+                    border-radius: 6px;
+                    add-ip := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        font-size: 13px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        init => { self.focus(); }
+                        edited => { self.text = root.normalize-ip(self.text); }
+                        accepted => {
+                            if (self.text != "") { root.add-tab-requested(self.text); root.add-open = false; fs.focus(); }
+                        }
+                    }
+                    if add-ip.text == "" : Text {
+                        x: 10px;
+                        text: "IP кассы";
+                        font-size: 13px;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        height: parent.height;
                     }
                 }
-                if ip-in.text == "" : Text {
-                    x: 8px;
-                    text: "IP кассы";
-                    font-size: 13px;
-                    color: Theme.text-3;
-                    vertical-alignment: center;
-                    height: parent.height;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    add-no := Rectangle {
+                        width: 88px; height: 30px;
+                        border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                        add-no-ta := TouchArea { clicked => { root.add-open = false; fs.focus(); } }
+                        Text { text: "Отмена"; font-size: 12px; color: Theme.text;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            opacity: add-no-ta.has-hover ? 1 : 0.85; }
+                    }
+                    add-yes := Rectangle {
+                        width: 88px; height: 30px;
+                        background: add-ip.text == "" ? Theme.plate-border
+                            : (add-yes-ta.has-hover ? #1a92e0 : Theme.accent);
+                        border-radius: 6px;
+                        add-yes-ta := TouchArea {
+                            enabled: add-ip.text != "";
+                            clicked => { root.add-tab-requested(add-ip.text); root.add-open = false; fs.focus(); }
+                        }
+                        Text { text: "ОК"; font-size: 12px; color: add-ip.text == "" ? Theme.text-3 : #FFFFFF;
+                            vertical-alignment: center; horizontal-alignment: center; }
+                    }
                 }
             }
         }
@@ -1735,4 +1772,413 @@ export component WizardWindow inherits Window {
             }
         }
     }
+}
+
+
+export struct DbRow {
+    cells: [string],
+}
+
+export struct DbTabEntry {
+    name: string,
+    kind: int,  // 0 таблица, 1 представление
+}
+
+export struct DbTabItem {
+    name: string,
+    active: bool,
+}
+
+component DbTabBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    callback close();
+    height: 30px;
+    background: root.active ? Theme.tab-active : ta.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            width: 18px;
+            Text {
+                text: "×";
+                color: ta2.has-hover ? Theme.error : Theme.text-3;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            ta2 := TouchArea { clicked => { root.close(); } }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component DbWindow inherits Window {
+    title: "PostgreSQL " + ip;
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 860px;
+    min-height: 520px;
+    background: Theme.window-bg;
+
+    in property <string> ip;
+    in property <string> host-label;
+    in property <[string]> bases;
+    in-out property <int> base-index;
+    in property <[DbTabEntry]> tables;
+    in-out property <string> search-text;
+    in property <[string]> table-info;
+    in property <string> info-caption;
+    in property <[DbTabItem]> tabs;
+    in-out property <string> filter-text;
+    in property <[string]> header;
+    in property <[DbRow]> rows;
+    in property <int> page;
+    in property <int> pages;
+    in property <int> total;
+    in property <[string]> page-sizes;
+    in-out property <int> page-size-index;
+    in property <string> conn-info;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> console-open;
+    in-out property <string> console-sql;
+
+    callback search-changed();
+    changed search-text => { root.search-changed(); }
+    callback base-changed(int);
+    callback table-selected(string);
+    callback tab-selected(int);
+    callback tab-close(int);
+    callback filter-apply();
+    callback filter-reset();
+    callback page-goto(int);
+    callback page-size-changed(int);
+    callback header-click(int);
+    callback refresh-tables();
+    callback console-toggle();
+    callback console-run();
+    callback close-db();
+
+    VerticalLayout {
+        spacing: 0px;
+        // Шапка: заголовок + хост + кнопки
+        Rectangle {
+            background: Theme.card-bg;
+            height: 46px;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 12px;
+                spacing: 8px;
+                Text {
+                    text: "PostgreSQL";
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.host-label;
+                    vertical-alignment: center;
+                    color: Theme.text-3;
+                }
+                Rectangle {}
+                ToolBtn {
+                    icon: "sync";
+                    clicked => { root.refresh-tables(); }
+                }
+                ToolBtn {
+                    icon: "code";
+                    clicked => { root.console-toggle(); }
+                }
+                ToolBtn {
+                    icon: "close";
+                    clicked => { root.close-db(); }
+                }
+            }
+        }
+        // SQL-консоль (складная)
+        Rectangle {
+            height: root.console-open ? 200px : 0px;
+            visible: root.console-open;
+            clip: true;
+            background: Theme.card-bg;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                TextEdit {
+                    text <=> root.console-sql;
+                    font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    PushBtn { text: "Выполнить (Ctrl+Enter)"; enabled: !root.busy; clicked => { root.console-run(); } }
+                    Text {
+                        text: "База: " + root.bases[root.base-index];
+                        vertical-alignment: center;
+                        color: Theme.text-3;
+                    }
+                }
+            }
+        }
+        // Рабочая область
+        HorizontalLayout {
+            spacing: 0px;
+            // Левая колонка: базы + поиск + таблицы + инфо
+            Rectangle {
+                width: 270px;
+                background: Theme.card-bg;
+                VerticalLayout {
+                    padding: 10px;
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 6px;
+                        background: Theme.window-bg;
+                        HorizontalLayout {
+                            padding: 4px;
+                            spacing: 6px;
+                            Text { text: "▚"; width: 18px; color: Theme.accent; vertical-alignment: center; horizontal-alignment: center; }
+                            ComboBox {
+                                model: root.bases;
+                                current-index <=> root.base-index;
+                                height: 26px;
+                                selected(text) => { root.base-changed(self.current-index); }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: Theme.plate-border;
+                        background: Theme.window-bg;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            Text { text: "⌕"; width: 16px; color: Theme.text-3; vertical-alignment: center; }
+                            TextInput {
+                                text <=> root.search-text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                color: Theme.text;
+                            }
+                        }
+                    }
+                    ListView {
+                        for t in root.tables: Rectangle {
+                            height: 26px;
+                            background: false ? Theme.hover : transparent;
+                            property <bool> is-view: t.kind != 0;
+                            Text {
+                                text: t.name;
+                                x: 8px;
+                                width: parent.width - 16px;
+                                color: t.kind == 0 ? Theme.text : Theme.text-3;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            TouchArea {
+                                clicked => { root.table-selected(t.name); }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.info-caption;
+                        color: Theme.text-3;
+                        font-size: 11px;
+                    }
+                    VerticalLayout {
+                        height: 96px;
+                        alignment: start;
+                        spacing: 2px;
+                        for line in root.table-info: Text {
+                            text: line;
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            overflow: elide;
+                            wrap: no-wrap;
+                        }
+                    }
+                }
+            }
+            // Правая часть: вкладки + фильтр + сетка + пагинация
+            VerticalLayout {
+                spacing: 0px;
+                Rectangle {
+                    height: 32px;
+                    background: Theme.window-bg;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        spacing: 2px;
+                        alignment: start;
+                        for tb[i] in root.tabs: DbTabBtn {
+                            text: tb.name;
+                            active: tb.active;
+                            clicked => { root.tab-selected(i); }
+                            close => { root.tab-close(i); }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 34px;
+                    background: Theme.card-bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            border-width: 1px;
+                            border-color: Theme.plate-border;
+                            background: Theme.window-bg;
+                            horizontal-stretch: 1;
+                            TextInput {
+                                text <=> root.filter-text;
+                                x: 8px;
+                                width: parent.width - 16px;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                color: Theme.text;
+                            }
+                        }
+                        PushBtn { text: "Применить"; enabled: !root.busy; clicked => { root.filter-apply(); } }
+                        PushBtn { text: "Сброс"; enabled: !root.busy; clicked => { root.filter-reset(); } }
+                    }
+                }
+                Rectangle {
+                    background: Theme.card-bg;
+                    clip: true;
+                    vertical-stretch: 1;
+                    Text {
+                        text: root.busy ? "Загрузка…" :
+                              (root.tabs.length == 0 ? "Выберите таблицу слева" :
+                              (root.rows.length == 0 ? "Нет строк" : ""));
+                        visible: root.busy || root.rows.length == 0;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    ScrollView {
+                        visible: root.rows.length > 0;
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 2px;
+                            spacing: 0px;
+                            Rectangle {
+                                height: 30px;
+                                HorizontalLayout {
+                                    for col[i] in root.header: Rectangle {
+                                        width: 170px;
+                                        property <string> c: col;
+                                        Text {
+                                            text: c;
+                                            x: 6px;
+                                            color: Theme.accent;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                            font-weight: 700;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.header-click(i); }
+                                        }
+                                    }
+                                }
+                            }
+                            for row in root.rows: Rectangle {
+                                height: 24px;
+                                HorizontalLayout {
+                                    for cell in row.cells: Rectangle {
+                                        width: 170px;
+                                        Text {
+                                            text: cell;
+                                            x: 6px;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                            font-size: 12px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Пагинация
+                Rectangle {
+                    height: 34px;
+                    background: Theme.card-bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        alignment: start;
+                        PushBtn { text: "«"; enabled: !root.busy && root.page > 1; clicked => { root.page-goto(1); } }
+                        PushBtn { text: "‹"; enabled: !root.busy && root.page > 1; clicked => { root.page-goto(root.page - 1); } }
+                        Text {
+                            text: root.pages > 0 ? ("Стр. " + root.page + " из " + root.pages) : "—";
+                            vertical-alignment: center;
+                            color: Theme.text-2;
+                        }
+                        PushBtn { text: "›"; enabled: !root.busy && root.page < root.pages; clicked => { root.page-goto(root.page + 1); } }
+                        PushBtn { text: "»"; enabled: !root.busy && root.page < root.pages; clicked => { root.page-goto(root.pages); } }
+                        Rectangle { width: 10px; }
+                        ComboBox {
+                            model: root.page-sizes;
+                            current-index <=> root.page-size-index;
+                            height: 26px;
+                            width: 110px;
+                            selected(text) => { root.page-size-changed(self.current-index); }
+                        }
+                        Rectangle {}
+                        Text {
+                            text: "Всего: " + root.total;
+                            vertical-alignment: center;
+                            color: Theme.text-2;
+                        }
+                    }
+                }
+            }
+        }
+        // Статус-бар
+        Rectangle {
+            height: 26px;
+            background: Theme.card-bg;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Text {
+                    text: root.busy ? "Выполняется…" : root.conn-info;
+                    vertical-alignment: center;
+                    color: root.busy ? Theme.accent : Theme.text-3;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                Rectangle {}
+                Text {
+                    text: root.status;
+                    vertical-alignment: center;
+                    color: Theme.text-3;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
 }
