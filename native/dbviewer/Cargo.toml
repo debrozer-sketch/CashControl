@@ -1,0 +1,31 @@
+[package]
+name = "cc-dbviewer"
+version = "0.1.0"
+edition = "2021"
+description = "PostgreSQL viewer (порт db_viewer из CashControl 3: Python/PySide6 -> Rust/Slint)"
+
+[lib]
+name = "dbviewer"
+path = "src/lib.rs"
+
+[dependencies]
+slint = { version = "1.18" }
+tokio = { version = "1", features = ["rt", "time", "net", "sync"] }
+tokio-postgres = "0.7"
+postgres-types = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+regex = "1"
+csv = "1"
+encoding_rs = "0.8"
+encoding_rs_io = "0.1"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+arboard = { version = "3", default-features = false }
+log = "0.4"
+
+[build-dependencies]
+slint-build = "1.18"
+
+[dev-dependencies]
+tempfile = "3"
+i-slint-backend-testing = "1.18"

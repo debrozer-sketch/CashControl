@@ -1,0 +1,87 @@
+import { LineEdit } from "std-widgets.slint";
+import { Pal, Tips } from "theme.slint";
+
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> checked: false;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Pal.sep;
+    background: !root.enabled ? transparent : ta.pressed ? Pal.bg3 : root.checked ? Pal.sel : ta.has-hover ? Pal.bg2 : transparent;
+    Image {
+        source: root.icon;
+        colorize: Pal.fg;
+        opacity: root.enabled ? 1.0 : 0.4;
+        width: 16px;
+        height: 16px;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            Tips.text = "";
+            root.clicked();
+        }
+        changed has-hover => {
+            if (!self.has-hover) {
+                Tips.text = "";
+            }
+        }
+    }
+    Timer {
+        interval: 600ms;
+        running: ta.has-hover && root.tip != "";
+        triggered => {
+            Tips.text = root.tip;
+            Tips.x = root.absolute-position.x;
+            Tips.y = root.absolute-position.y + root.height + 4px;
+        }
+    }
+}
+
+export component SearchEdit inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback edited(string);
+    callback accepted(string);
+    min-height: 32px;
+    min-width: 80px;
+    preferred-width: 80px;
+    horizontal-stretch: 1;
+    LineEdit {
+        width: root.width;
+        height: root.height;
+        text <=> root.text;
+        placeholder-text: root.placeholder;
+        edited(t) => { root.edited(t); }
+        accepted(t) => { root.accepted(t); }
+    }
+    if root.text != "": Rectangle {
+        x: parent.width - 26px;
+        width: 22px;
+        height: 22px;
+        y: (parent.height - self.height) / 2;
+        Image {
+            source: @image-url("icons/close.svg");
+            colorize: Pal.sub;
+            width: 10px;
+            height: 10px;
+        }
+        TouchArea {
+            clicked => {
+                root.text = "";
+                root.edited("");
+            }
+        }
+    }
+}
+
+// Некликабельная метка-подпись раздела
+export component Caption inherits Text {
+    color: Pal.sub;
+    font-size: Pal.fs-micro;
+}

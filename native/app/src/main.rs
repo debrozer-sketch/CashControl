@@ -14,6 +14,8 @@ mod vnc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 use std::sync::mpsc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -916,7 +918,7 @@ fn launch_db(ui: &CashControlWindow, ip: &str) {
         (a.cfg.programs.clone(), a.cfg.connection.clone())
     });
     let Some(p) = cfg.db_client_path.filter(|p| !p.trim().is_empty()) else {
-        notify(ui, "!", "Встроенный DB Viewer — в разработке (срез 15+)");
+        open_db_viewer(ui, ip);
         return;
     };
     if !std::path::Path::new(&p).is_file() {
@@ -1861,6 +1863,63 @@ fn stop_window_vnc(ip: &str) {
         win.hide().ok();
     }
     VNC_WIN.with(|w| *w.borrow_mut() = None);
+}
+
+
+
+// Встроенный DB Viewer (срез 16): крейт cc-dbviewer — полный порт
+// Python db_viewer (native/dbviewer/PORT_NOTES.md). Окно своё, состояния
+// не делят с главным окном ничего, кроме настроек, паролей и журнала.
+thread_local! {
+    // Сильная ссылка на окно: без неё Slint закрывает окно при drop
+    // handle, и показ без хранения работает ровно один кадр.
+    static DB_VIEWER: RefCell<Option<dbviewer::DbViewer>> = const { RefCell::new(None) };
+}
+
+fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
+    // Одно окно за раз: предыдущее закрываем, состояние вкладок не
+    // переживает переоткрытие — как в python-версии.
+    DB_VIEWER.with(|w| *w.borrow_mut() = None);
+
+    let (conn, passwords) = {
+        let key = crate::keystore::load_master_key().unwrap_or_default();
+        let a = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.clone());
+        let pw = crate::keystore::decrypt_passwords(&a.db_passwords_encrypted, &key);
+        (a, pw)
+    };
+    // Аудит записей на кассе — в журнал главного окна и в отладочный лог.
+    let weak = ui.as_weak();
+    let audit: dbviewer::AuditFn = Arc::new(move |ev| {
+        let weak = weak.clone();
+        let icon = if ev.result == "success" { "+" } else { "!" };
+        let msg = format!("{}: {} — {}", ev.action_name, ev.target, ev.detail);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                notify(&ui, icon, &msg);
+            }
+        });
+    });
+    let params = dbviewer::ViewerParams {
+        host: ip.to_string(),
+        port: conn.db_port,
+        user: conn.db_login.clone(),
+        passwords,
+        // None: список баз окно запрашивает само (database=None в toolbar.py:852).
+        database: None,
+        data_dir: crate::paths::data_dir(),
+        audit: Some(audit),
+    };
+    match dbviewer::DbViewer::new(params) {
+        Ok(viewer) => {
+            if let Err(e) = viewer.show() {
+                notify(ui, "!", &format!("PostgreSQL клиент: {e}"));
+                return;
+            }
+            DB_VIEWER.with(|w| *w.borrow_mut() = Some(viewer));
+            notify(ui, "+", &format!("PostgreSQL клиент: {ip}"));
+        }
+        Err(e) => notify(ui, "!", &format!("PostgreSQL клиент: {e}")),
+    }
 }
 
 fn vnc_show_none(ui: &CashControlWindow) {

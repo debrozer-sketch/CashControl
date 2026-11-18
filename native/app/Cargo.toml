@@ -13,6 +13,8 @@ serde_json = "1"
 cc-ssh = { path = "../ssh" }
 cc-core = { path = "../core" }
 cc-info = { path = "../info" }
+cc-db = { path = "../db" }
+cc-dbviewer = { path = "../dbviewer" }
 cc-crypto = { path = "../crypto" }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

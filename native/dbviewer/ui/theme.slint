@@ -1,0 +1,38 @@
+import { Palette } from "std-widgets.slint";
+
+export global Pal {
+    out property <color> fg: Palette.foreground;
+    out property <color> bg: Palette.background;
+    out property <color> bg2: Palette.alternate-background;
+    out property <color> bg3: Palette.control-background;
+    out property <color> sub: Palette.foreground.with-alpha(0.6);
+    out property <color> sep: Palette.border;
+    out property <color> accent: Palette.accent-background;
+    out property <color> sel: Palette.accent-background.with-alpha(0.28);
+    out property <color> warn: #f7a800;
+    out property <color> success: #2e9e5b;
+    out property <color> danger: #d13438;
+    in-out property <string> mono: "Consolas";
+    out property <length> fs: 13px;
+    out property <length> fs-hint: 12px;
+    out property <length> fs-micro: 11px;
+    out property <length> grid-fs: 12px;
+}
+
+export global Tips {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+}
+
+export struct CellData { text: string, is-null: bool, dirty: bool, editable: bool }
+export struct GridRow { cells: [CellData], selected: bool, alt: bool }
+export struct ColHead { name: string, width: length, sort: int }
+export struct TableItem { name: string, caption: string, header: bool }
+export struct MenuEntry { text: string, enabled: bool, separator: bool }
+export struct TabInfo { title: string, tip: string }
+export struct Toast { text: string, level: int }
+export struct HlRun { col: int, text: string, kind: int }
+export struct HlLine { runs: [HlRun] }
+export struct MapRow { source: string, target: int }
+export struct PrevRow { cells: [string] }

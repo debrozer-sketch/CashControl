@@ -1,0 +1,217 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Pal, CellData, GridRow, ColHead } from "theme.slint";
+
+export component DataGrid inherits Rectangle {
+    in property <[ColHead]> heads;
+    in property <[GridRow]> rows;
+    in property <length> total-w;
+    in property <bool> sortable: true;
+    in property <int> cur-row: -1;
+    in property <int> cur-col: -1;
+    out property <length> view-w: sv.visible-width;
+    callback header-clicked(int);
+    callback col-resized(int, length);
+    callback cell-pressed(int, int, bool, bool);
+    callback cell-double(int, int) -> bool;
+    callback edit-text-for(int, int) -> string;
+    callback cell-commit(int, int, string);
+    callback context(int, int, length, length);
+    callback key-delete();
+    callback key-nav(int);
+    callback viewport-changed(length);
+
+    property <int> er: -1;
+    property <int> ec: -1;
+    background: Pal.bg;
+    border-width: 1px;
+    border-color: Pal.sep;
+    clip: true;
+
+    changed view-w => { root.viewport-changed(root.view-w); }
+
+    public function begin-edit(r: int, c: int) {
+        root.er = r;
+        root.ec = c;
+    }
+    function commit(r: int, c: int, t: string) {
+        if (root.er == r && root.ec == c) {
+            root.er = -1;
+            root.ec = -1;
+            root.cell-commit(r, c, t);
+        }
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Delete) {
+                root.key-delete();
+                return accept;
+            }
+            if (e.text == Key.F2 || e.text == Key.Return) {
+                if (root.cur-row >= 0 && root.cur-col >= 0 && root.rows[root.cur-row].cells[root.cur-col].editable) {
+                    root.begin-edit(root.cur-row, root.cur-col);
+                }
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                root.key-nav(-1);
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                root.key-nav(1);
+                return accept;
+            }
+            reject
+        }
+        sv := ScrollView {
+            content-width: root.total-w;
+            content-height: root.height - 14px;
+            VerticalLayout {
+                width: root.total-w;
+                height: root.height - 14px;
+                spacing: 0;
+                // заголовок
+                Rectangle {
+                    height: 28px;
+                    background: Pal.bg2;
+                    HorizontalLayout {
+                        spacing: 0;
+                        for h[ci] in root.heads: Rectangle {
+                            width: h.width;
+                            border-width: 1px;
+                            border-color: Pal.sep;
+                            Text {
+                                x: 6px;
+                                width: parent.width - 24px;
+                                text: h.name;
+                                font-weight: 600;
+                                font-size: Pal.grid-fs;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                x: parent.width - 18px;
+                                text: h.sort == 1 ? "▲" : h.sort == 2 ? "▼" : "";
+                                font-size: 9px;
+                                color: Pal.sub;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                width: parent.width - 6px;
+                                enabled: root.sortable;
+                                clicked => { root.header-clicked(ci); }
+                            }
+                            grip := TouchArea {
+                                x: parent.width - 6px;
+                                width: 6px;
+                                mouse-cursor: col-resize;
+                                property <length> start-w;
+                                property <length> start-x;
+                                pointer-event(e) => {
+                                    if (e.kind == PointerEventKind.down) {
+                                        self.start-w = h.width;
+                                        self.start-x = self.absolute-position.x + self.mouse-x;
+                                    }
+                                }
+                                moved => {
+                                    if (self.pressed) {
+                                        root.col-resized(ci, max(30px, self.start-w + (self.absolute-position.x + self.mouse-x - self.start-x)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ListView {
+                    for row[ri] in root.rows: Rectangle {
+                        height: 26px;
+                        width: root.total-w;
+                        background: row.selected ? Pal.sel : row.alt ? Pal.bg2.with-alpha(0.5) : transparent;
+                        HorizontalLayout {
+                            spacing: 0;
+                            for cell[ci] in row.cells: Rectangle {
+                                width: root.heads[ci].width;
+                                background: cell.dirty ? Pal.warn.with-alpha(0.22) : transparent;
+                                border-width: (root.cur-row == ri && root.cur-col == ci) ? 1px : 0px;
+                                border-color: Pal.accent;
+                                Text {
+                                    x: 6px;
+                                    width: parent.width - 12px;
+                                    text: cell.text;
+                                    color: cell.is-null ? Pal.sub : Pal.fg;
+                                    font-italic: cell.is-null;
+                                    font-family: Pal.mono;
+                                    font-size: Pal.grid-fs;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                ta := TouchArea {
+                                    property <bool> armed;
+                                    pointer-event(e) => {
+                                        if (e.kind == PointerEventKind.down) {
+                                            fs.focus();
+                                            if (e.button == PointerEventButton.left) {
+                                                self.armed = row.selected && root.cur-row == ri && root.cur-col == ci && !e.modifiers.control && !e.modifiers.shift && root.er < 0;
+                                                root.cell-pressed(ri, ci, e.modifiers.control, e.modifiers.shift);
+                                            } else if (e.button == PointerEventButton.right) {
+                                                root.context(ri, ci, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                            }
+                                        }
+                                    }
+                                    clicked => {
+                                        if (self.armed) {
+                                            self.armed = false;
+                                            if (root.cell-double(ri, ci)) {
+                                                root.begin-edit(ri, ci);
+                                            }
+                                        }
+                                    }
+                                    double-clicked => {
+                                        if (root.cell-double(ri, ci)) {
+                                            root.begin-edit(ri, ci);
+                                        }
+                                    }
+                                }
+                                if root.er == ri && root.ec == ci: Rectangle {
+                                    background: Pal.bg;
+                                    border-width: 1px;
+                                    border-color: Pal.accent;
+                                    TextInput {
+                                        x: 4px;
+                                        width: parent.width - 8px;
+                                        height: parent.height;
+                                        vertical-alignment: center;
+                                        font-family: Pal.mono;
+                                        font-size: Pal.grid-fs;
+                                        color: Pal.fg;
+                                        single-line: true;
+                                        init => {
+                                            self.text = root.edit-text-for(ri, ci);
+                                            self.select-all();
+                                            self.focus();
+                                        }
+                                        accepted => { root.commit(ri, ci, self.text); }
+                                        key-pressed(e) => {
+                                            if (e.text == Key.Escape) {
+                                                root.er = -1;
+                                                root.ec = -1;
+                                                fs.focus();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                        changed has-focus => {
+                                            if (!self.has-focus) {
+                                                root.commit(ri, ci, self.text);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

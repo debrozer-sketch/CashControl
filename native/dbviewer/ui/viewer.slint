@@ -1,0 +1,514 @@
+import { ProgressIndicator, ListView } from "std-widgets.slint";
+import { Pal, Tips, TableItem, TabInfo, MenuEntry, Toast, ColHead, GridRow, HlLine, MapRow, PrevRow } from "theme.slint";
+import { IconBtn } from "widgets.slint";
+import { TablesPanel, TabStrip, DataPanelView, SqlConsole } from "panels.slint";
+import { ConfirmDialog, CellDialog, InputDialog, BookmarksDialog, CsvDialog, MenuOverlay, ToastStack } from "dialogs.slint";
+
+export { Pal } from "theme.slint";
+export { CellData, GridRow, ColHead, TableItem, MenuEntry, TabInfo, Toast, HlRun, HlLine, MapRow, PrevRow } from "theme.slint";
+
+export component ViewerWindow inherits Window {
+    title: "PostgreSQL клиент";
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Pal.bg;
+
+    // --- шапка / статус ---
+    in property <string> host-label;
+    in property <string> conn-label;
+    in property <bool> busy;
+    in-out property <bool> console-open: false;
+    in property <bool> has-tabs;
+    in property <[TabInfo]> tabs;
+    in property <int> tab-current;
+    in-out property <length> left-w: 260px;
+    callback refresh-clicked();
+    callback toggle-console();
+    callback tab-activate(int);
+    callback tab-close(int);
+    callback close-requested-ui();
+
+    // --- левая панель ---
+    in property <[string]> dbs;
+    in-out property <int> db-index;
+    in-out property <string> tables-search;
+    in property <[TableItem]> table-items;
+    in property <bool> has-info;
+    in property <string> info-title;
+    in property <string> info-kind;
+    in property <string> info-line1;
+    in property <string> info-line2;
+    in property <string> info-comment;
+    in property <string> info-error;
+    in property <bool> info-loading;
+    callback db-selected(string);
+    callback tables-search-edited(string);
+    callback table-clicked(int);
+    callback table-activated(int);
+    callback table-context(int, length, length);
+
+    // --- панель данных ---
+    in-out property <string> filter-text;
+    in-out property <string> search-text;
+    in property <[string]> search-cols;
+    in-out property <int> search-col-index;
+    in property <string> lbl-search;
+    in property <bool> lbl-search-err;
+    in-out property <bool> quick-checked;
+    in property <[string]> size-labels;
+    in-out property <int> size-index;
+    in property <string> lbl-page: "—";
+    in property <string> lbl-total;
+    in property <bool> prev-enabled;
+    in property <bool> next-enabled;
+    in property <bool> save-enabled;
+    in property <bool> cancel-enabled;
+    in property <bool> import-enabled: true;
+    in property <bool> delete-enabled: true;
+    in property <bool> panel-busy;
+    in property <[ColHead]> heads;
+    in property <[GridRow]> rows;
+    in property <length> total-w;
+    out property <length> grid-view-w: data-panel.view-w;
+    in property <int> cur-row: -1;
+    in property <int> cur-col: -1;
+    callback filter-edited(string);
+    callback apply-filter();
+    callback reset-filter();
+    callback import-csv();
+    callback export-csv();
+    callback export-json();
+    callback delete-rows();
+    callback cancel-edits();
+    callback save-edits();
+    callback search-edited(string);
+    callback search-accepted();
+    callback search-col-selected(int);
+    callback reset-search();
+    callback quick-toggled(bool);
+    callback prev-page();
+    callback next-page();
+    callback size-selected(int);
+    callback reload();
+    callback header-clicked(int);
+    callback col-resized(int, length);
+    callback cell-pressed(int, int, bool, bool);
+    callback cell-double(int, int) -> bool;
+    callback edit-text-for(int, int) -> string;
+    callback cell-commit(int, int, string);
+    callback grid-context(int, int, length, length);
+    callback key-delete();
+    callback key-nav(int);
+    callback grid-viewport(length);
+
+    // --- консоль ---
+    in-out property <string> editor-text;
+    out property <int> cursor-byte: console.cursor-byte;
+    out property <int> anchor-byte: console.anchor-byte;
+    public function set-cursor(b: int) { console.set-cursor(b); }
+    public function focus-editor() { console.focus-editor(); }
+    in property <[HlLine]> hl-lines;
+    in property <string> console-status;
+    in property <string> result-text;
+    in property <bool> running;
+    in-out property <bool> confirm-write: true;
+    in property <[ColHead]> res-heads;
+    in property <[GridRow]> res-rows;
+    in property <length> res-total-w;
+    out property <length> res-view-w: console.res-view-w;
+    in property <int> res-cur-row: -1;
+    in property <int> res-cur-col: -1;
+    in property <bool> comp-open;
+    in property <[string]> comp-items;
+    in property <int> comp-sel;
+    callback run();
+    callback cancel-run();
+    callback history-menu(length, length);
+    callback bookmark-menu(length, length);
+    callback res-export-csv();
+    callback res-export-json();
+    callback copy-result();
+    callback clear-editor();
+    callback confirm-toggled(bool);
+    callback editor-edited();
+    callback editor-key(int) -> bool;
+    callback comp-picked(int);
+    callback res-cell-pressed(int, int, bool, bool);
+    callback res-cell-double(int, int) -> bool;
+    callback res-context(int, int, length, length);
+    callback res-viewport(length);
+    callback res-edit-text-for(int, int) -> string;
+
+    // --- оверлеи ---
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-yes;
+    in property <bool> confirm-destructive;
+    callback confirm-result(bool);
+    in property <bool> cell-open;
+    in property <string> cell-title;
+    in property <string> cell-text;
+    callback cell-copy();
+    callback cell-close();
+    in property <bool> input-open;
+    in property <string> input-title;
+    in property <string> input-label;
+    in-out property <string> input-value;
+    callback input-result(bool, string);
+    in property <bool> bm-open;
+    in property <[string]> bm-items;
+    in-out property <int> bm-index: -1;
+    callback bm-delete(int);
+    callback bm-close();
+    in property <bool> menu-open;
+    in property <[MenuEntry]> menu-items;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    callback menu-picked(int);
+    callback menu-dismissed();
+    in property <[Toast]> toasts;
+    in property <bool> csv-open;
+    in-out property <string> csv-path;
+    in-out property <int> csv-enc-index;
+    in-out property <int> csv-delim-index;
+    in-out property <int> csv-header-index;
+    in-out property <bool> csv-empty-null: true;
+    in property <string> csv-error;
+    in property <[PrevRow]> csv-preview;
+    in property <int> csv-preview-cols;
+    in property <[MapRow]> csv-mapping;
+    in property <[string]> csv-targets;
+    in property <bool> csv-ok-enabled;
+    callback csv-browse();
+    callback csv-path-edited(string);
+    callback csv-enc-selected(int);
+    callback csv-delim-selected(int);
+    callback csv-header-selected(int);
+    callback csv-map-selected(int, int);
+    callback csv-empty-null-toggled(bool);
+    callback csv-accept();
+    callback csv-cancel();
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "l" || e.text == "L" || e.text == "\u{c}")) {
+                root.toggle-console();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            spacing: 0;
+            // шапка
+            Rectangle {
+                background: Pal.bg2;
+                height: 52px;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Pal.sep; }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    Text { text: "PostgreSQL"; font-size: 18px; font-weight: 600; vertical-alignment: center; }
+                    Text { text: root.host-label; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    IconBtn {
+                        icon: @image-url("icons/sync.svg");
+                        tip: "Обновить список таблиц";
+                        clicked => { root.refresh-clicked(); }
+                    }
+                    IconBtn {
+                        icon: @image-url("icons/code.svg");
+                        tip: "Консоль (Ctrl+L)";
+                        checked: root.console-open;
+                        clicked => { root.toggle-console(); }
+                    }
+                }
+            }
+            // тело: сплиттер 260/860
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0;
+                TablesPanel {
+                    width: root.left-w;
+                    dbs: root.dbs;
+                    db-index <=> root.db-index;
+                    search-text <=> root.tables-search;
+                    items: root.table-items;
+                    has-info: root.has-info;
+                    info-title: root.info-title;
+                    info-kind: root.info-kind;
+                    info-line1: root.info-line1;
+                    info-line2: root.info-line2;
+                    info-comment: root.info-comment;
+                    info-error: root.info-error;
+                    info-loading: root.info-loading;
+                    db-selected(v) => { root.db-selected(v); }
+                    search-edited(t) => { root.tables-search-edited(t); }
+                    item-clicked(i) => { root.table-clicked(i); }
+                    item-activated(i) => { root.table-activated(i); }
+                    item-context(i, x, y) => { root.table-context(i, x, y); }
+                }
+                Rectangle {
+                    width: 5px;
+                    background: split-ta.has-hover || split-ta.pressed ? Pal.sel : Pal.sep.with-alpha(0.4);
+                    split-ta := TouchArea {
+                        mouse-cursor: col-resize;
+                        property <length> start-w;
+                        property <length> start-x;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                self.start-w = root.left-w;
+                                self.start-x = self.absolute-position.x + self.mouse-x;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.left-w = max(160px, min(self.start-w + (self.absolute-position.x + self.mouse-x - self.start-x), root.width - 300px));
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if !root.has-tabs: Text {
+                        text: "Выберите таблицу слева";
+                        color: Pal.sub;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        visible: root.has-tabs;
+                        spacing: 0;
+                        TabStrip {
+                            tabs: root.tabs;
+                            current: root.tab-current;
+                            activate(i) => { root.tab-activate(i); }
+                            close(i) => { root.tab-close(i); }
+                        }
+                        data-panel := DataPanelView {
+                            vertical-stretch: 1;
+                            filter-text <=> root.filter-text;
+                            search-text <=> root.search-text;
+                            search-cols: root.search-cols;
+                            search-col-index <=> root.search-col-index;
+                            lbl-search: root.lbl-search;
+                            lbl-search-err: root.lbl-search-err;
+                            quick-checked <=> root.quick-checked;
+                            size-labels: root.size-labels;
+                            size-index <=> root.size-index;
+                            lbl-page: root.lbl-page;
+                            lbl-total: root.lbl-total;
+                            prev-enabled: root.prev-enabled;
+                            next-enabled: root.next-enabled;
+                            save-enabled: root.save-enabled;
+                            cancel-enabled: root.cancel-enabled;
+                            import-enabled: root.import-enabled;
+                            delete-enabled: root.delete-enabled;
+                            busy: root.panel-busy;
+                            heads: root.heads;
+                            rows: root.rows;
+                            total-w: root.total-w;
+                            cur-row: root.cur-row;
+                            cur-col: root.cur-col;
+                            filter-edited(t) => { root.filter-edited(t); }
+                            apply-filter => { root.apply-filter(); }
+                            reset-filter => { root.reset-filter(); }
+                            import-csv => { root.import-csv(); }
+                            export-csv => { root.export-csv(); }
+                            export-json => { root.export-json(); }
+                            delete-rows => { root.delete-rows(); }
+                            cancel-edits => { root.cancel-edits(); }
+                            save-edits => { root.save-edits(); }
+                            search-edited(t) => { root.search-edited(t); }
+                            search-accepted => { root.search-accepted(); }
+                            search-col-selected(i) => { root.search-col-selected(i); }
+                            reset-search => { root.reset-search(); }
+                            quick-toggled(b) => { root.quick-toggled(b); }
+                            prev-page => { root.prev-page(); }
+                            next-page => { root.next-page(); }
+                            size-selected(i) => { root.size-selected(i); }
+                            reload => { root.reload(); }
+                            header-clicked(c) => { root.header-clicked(c); }
+                            col-resized(c, w) => { root.col-resized(c, w); }
+                            cell-pressed(r, c, a, b) => { root.cell-pressed(r, c, a, b); }
+                            cell-double(r, c) => { return root.cell-double(r, c); }
+                            edit-text-for(r, c) => { return root.edit-text-for(r, c); }
+                            cell-commit(r, c, t) => { root.cell-commit(r, c, t); }
+                            context(r, c, x, y) => { root.grid-context(r, c, x, y); }
+                            key-delete => { root.key-delete(); }
+                            key-nav(d) => { root.key-nav(d); }
+                            viewport-changed(w) => { root.grid-viewport(w); }
+                        }
+                    }
+                }
+            }
+            // консоль: выдвижная панель 0 <-> 300
+            Rectangle {
+                height: root.console-open ? 300px : 0px;
+                clip: true;
+                background: Pal.bg;
+                animate height { duration: 180ms; easing: ease-in-out; }
+                Rectangle { height: 1px; background: Pal.sep; }
+                console := SqlConsole {
+                    y: 0;
+                    height: 300px;
+                    editor-text <=> root.editor-text;
+                    hl-lines: root.hl-lines;
+                    status-text: root.console-status;
+                    result-text: root.result-text;
+                    running: root.running;
+                    confirm-write <=> root.confirm-write;
+                    comp-open: root.comp-open;
+                    heads: root.res-heads;
+                    rows: root.res-rows;
+                    total-w: root.res-total-w;
+                    cur-row: root.res-cur-row;
+                    cur-col: root.res-cur-col;
+                    run => { root.run(); }
+                    cancel => { root.cancel-run(); }
+                    history-menu(x, y) => { root.history-menu(x, y); }
+                    bookmark-menu(x, y) => { root.bookmark-menu(x, y); }
+                    export-csv => { root.res-export-csv(); }
+                    export-json => { root.res-export-json(); }
+                    copy-result => { root.copy-result(); }
+                    clear-editor => { root.clear-editor(); }
+                    confirm-toggled(b) => { root.confirm-toggled(b); }
+                    editor-edited => { root.editor-edited(); }
+                    editor-key(k) => { return root.editor-key(k); }
+                    cell-pressed(r, c, a, b) => { root.res-cell-pressed(r, c, a, b); }
+                    cell-double(r, c) => { return root.res-cell-double(r, c); }
+                    edit-text-for(r, c) => { return root.res-edit-text-for(r, c); }
+                    context(r, c, x, y) => { root.res-context(r, c, x, y); }
+                    viewport-changed(w) => { root.res-viewport(w); }
+                    changed cursor-x => { root.comp-x = self.cursor-x; }
+                    changed cursor-y => { root.comp-y = self.cursor-y + self.line-h + 4px; }
+                }
+            }
+            // статус-бар
+            Rectangle {
+                height: 26px;
+                background: Pal.bg2;
+                Rectangle { height: 1px; background: Pal.sep; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text { text: root.conn-label; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    if root.busy: ProgressIndicator { indeterminate: true; width: 90px; height: 12px; y: (parent.height - self.height) / 2; }
+                }
+            }
+        }
+    }
+
+    property <length> comp-x;
+    property <length> comp-y;
+
+    // комплитер
+    if root.comp-open: Rectangle {
+        x: min(root.comp-x, root.width - 260px);
+        y: min(root.comp-y, root.height - self.height - 4px);
+        width: 260px;
+        height: min(root.comp-items.length * 22px + 8px, 320px);
+        background: Pal.bg;
+        border-width: 1px;
+        border-color: Pal.sep;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000050;
+        ListView {
+            for it[i] in root.comp-items: Rectangle {
+                height: 22px;
+                background: i == root.comp-sel ? Pal.sel : transparent;
+                Text { x: 8px; text: it; font-family: Pal.mono; font-size: 12px; vertical-alignment: center; overflow: elide; width: parent.width - 16px; }
+                TouchArea { clicked => { root.comp-picked(i); } }
+            }
+        }
+    }
+
+    if root.menu-open: MenuOverlay {
+        width: root.width;
+        height: root.height;
+        items: root.menu-items;
+        mx: root.menu-x;
+        my: root.menu-y;
+        picked(i) => { root.menu-picked(i); }
+        dismissed => { root.menu-dismissed(); }
+    }
+    if root.cell-open: CellDialog {
+        width: root.width;
+        height: root.height;
+        title: root.cell-title;
+        text: root.cell-text;
+        copy => { root.cell-copy(); }
+        close => { root.cell-close(); }
+    }
+    if root.csv-open: CsvDialog {
+        width: root.width;
+        height: root.height;
+        path <=> root.csv-path;
+        enc-index <=> root.csv-enc-index;
+        delim-index <=> root.csv-delim-index;
+        header-index <=> root.csv-header-index;
+        empty-null <=> root.csv-empty-null;
+        error: root.csv-error;
+        preview: root.csv-preview;
+        preview-cols: root.csv-preview-cols;
+        mapping: root.csv-mapping;
+        targets: root.csv-targets;
+        ok-enabled: root.csv-ok-enabled;
+        browse => { root.csv-browse(); }
+        path-edited(t) => { root.csv-path-edited(t); }
+        enc-selected(i) => { root.csv-enc-selected(i); }
+        delim-selected(i) => { root.csv-delim-selected(i); }
+        header-selected(i) => { root.csv-header-selected(i); }
+        map-selected(r, t) => { root.csv-map-selected(r, t); }
+        empty-null-toggled(b) => { root.csv-empty-null-toggled(b); }
+        accept => { root.csv-accept(); }
+        cancel => { root.csv-cancel(); }
+    }
+    if root.bm-open: BookmarksDialog {
+        width: root.width;
+        height: root.height;
+        items: root.bm-items;
+        index <=> root.bm-index;
+        delete-clicked(i) => { root.bm-delete(i); }
+        close => { root.bm-close(); }
+    }
+    if root.input-open: InputDialog {
+        width: root.width;
+        height: root.height;
+        title: root.input-title;
+        label: root.input-label;
+        value <=> root.input-value;
+        result(ok, t) => { root.input-result(ok, t); }
+    }
+    if root.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: root.confirm-title;
+        text: root.confirm-text;
+        yes: root.confirm-yes;
+        destructive: root.confirm-destructive;
+        result(ok) => { root.confirm-result(ok); }
+    }
+    ToastStack {
+        x: root.width - 380px;
+        y: 60px;
+        width: 360px;
+        height: 200px;
+        toasts: root.toasts;
+    }
+    if Tips.text != "": Rectangle {
+        x: min(Tips.x, root.width - self.width - 4px);
+        y: Tips.y;
+        width: tip-text.preferred-width + 16px;
+        height: 24px;
+        background: Pal.bg;
+        border-width: 1px;
+        border-color: Pal.sep;
+        border-radius: 4px;
+        tip-text := Text { x: 8px; text: Tips.text; font-size: 12px; vertical-alignment: center; }
+    }
+}
