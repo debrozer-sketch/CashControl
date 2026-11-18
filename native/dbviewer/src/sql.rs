@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use crate::consts::MAX_TABLE_ROWS;
 use crate::db::{Conn, DbError, DbResult};
 use crate::format::{py_float, qi, qtable};
-use crate::value::CellValue;
+use crate::value::{CellValue, CellValueExt};
 
 // ---------- каталог запросов (дословно из sql.py) ----------
 

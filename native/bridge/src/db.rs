@@ -25,8 +25,12 @@ fn db_error(err: DbError) -> PyErr {
     PyRuntimeError::new_err(format!("{tag}: {err}"))
 }
 
-/// Ячейка -> Python-значение (NULL -> None).
+/// Ячейка -> Python-значение (NULL -> None). Дата/время/numeric —
+/// строки в формате `str()` python-объектов (psycopg2 возвращал
+/// datetime/date/Decimal — текстовое представление совпадает), JSON —
+/// распарсенный dict/list.
 fn cell_to_py(py: Python<'_>, cell: cc_db::CellValue) -> PyObject {
+    use chrono::Timelike;
     match cell {
         cc_db::CellValue::Null => py.None(),
         cc_db::CellValue::Bool(v) => v.into_py(py),
@@ -34,6 +38,33 @@ fn cell_to_py(py: Python<'_>, cell: cc_db::CellValue) -> PyObject {
         cc_db::CellValue::Float(v) => v.into_py(py),
         cc_db::CellValue::Text(v) => v.into_py(py),
         cc_db::CellValue::Bytes(v) => v.into_py(py),
+        cc_db::CellValue::Decimal(v) => v.into_py(py),
+        cc_db::CellValue::Date(d) => d.format("%Y-%m-%d").to_string().into_py(py),
+        cc_db::CellValue::Time(t) => {
+            let us = t.nanosecond() / 1000;
+            let s = if us == 0 {
+                t.format("%H:%M:%S").to_string()
+            } else {
+                format!("{}.{:06}", t.format("%H:%M:%S"), us)
+            };
+            s.into_py(py)
+        }
+        cc_db::CellValue::Timestamp(dt) => {
+            let us = dt.nanosecond() / 1000;
+            let s = if us == 0 {
+                dt.format("%Y-%m-%d %H:%M:%S").to_string()
+            } else {
+                format!("{}.{:06}", dt.format("%Y-%m-%d %H:%M:%S"), us)
+            };
+            s.into_py(py)
+        }
+        cc_db::CellValue::Json(v) => match py
+            .import("json")
+            .and_then(|m| m.call_method1("loads", (v.to_string(),)))
+        {
+            Ok(obj) => obj.into(),
+            Err(_) => v.to_string().into_py(py),
+        },
     }
 }
 

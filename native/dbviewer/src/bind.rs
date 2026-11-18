@@ -55,6 +55,7 @@ pub fn bind(app: &Rc<App>) {
         }
     });
     on!(on_cell_pressed, |a, r, c, ctrl, shift| a.cell_pressed(false, r, c, ctrl, shift));
+    on!(on_cell_dragged, |a, r, c| a.cell_dragged(false, r, c));
     {
         let a = app.clone();
         ui.on_cell_double(move |r, c| a.cell_double(false, r, c));
@@ -85,6 +86,7 @@ pub fn bind(app: &Rc<App>) {
     }
     on!(on_comp_picked, |a, i| a.apply_completion(i.max(0) as usize));
     on!(on_res_cell_pressed, |a, r, c, ctrl, shift| a.cell_pressed(true, r, c, ctrl, shift));
+    on!(on_res_cell_dragged, |a, r, c| a.cell_dragged(true, r, c));
     {
         let a = app.clone();
         ui.on_res_cell_double(move |r, c| a.cell_double(true, r, c));
@@ -99,6 +101,8 @@ pub fn bind(app: &Rc<App>) {
     on!(on_confirm_result, |a, ok| a.confirm_result(ok));
     on!(on_cell_copy, |a| a.cell_copy());
     on!(on_cell_close, |a| a.ui().set_cell_open(false));
+    on!(on_edit_apply, |a, t| a.edit_dialog_apply(t.to_string()));
+    on!(on_edit_close, |a| a.ui().set_edit_open(false));
     on!(on_input_result, |a, ok, t| a.input_result(ok, t.to_string()));
     on!(on_bm_delete, |a, i| a.bm_delete(i));
     on!(on_bm_close, |a| a.ui().set_bm_open(false));

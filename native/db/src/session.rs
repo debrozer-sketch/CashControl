@@ -9,9 +9,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use thiserror::Error;
 use tokio_postgres::{Client, NoTls, Row};
 use zeroize::Zeroizing;
+
+use crate::decode::cell_value;
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -41,85 +44,26 @@ fn describe(err: &tokio_postgres::Error) -> String {
     }
 }
 
-/// Python-совместимое значение ячейки.
+/// Python-совместимое значение ячейки: паритет типов, которые отдаёт
+/// psycopg2/cashcore (None/bool/int/float/Decimal/str/bytes/dict|list/
+/// date/time/datetime). Декодирование — `decode.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
     Null,
     Bool(bool),
     Int(i64),
     Float(f64),
+    /// numeric: точное текстовое представление (паритет `str(Decimal)`).
+    Decimal(String),
     Text(String),
     Bytes(Vec<u8>),
-}
-
-/// Числовая строка numeric-колонки: бинарный формат Postgres —
-/// base-10000 разряды + вес + знак + dscale. Паритет str(Decimal)
-/// psycopg2 (единиц масштаба — dscale, даже нулевые хвосты).
-#[derive(Debug)]
-struct NumStr(String);
-
-impl<'a> tokio_postgres::types::FromSql<'a> for NumStr {
-    fn from_sql(
-        _: &tokio_postgres::types::Type,
-        raw: &'a [u8],
-    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
-        fn u16_at(raw: &[u8], off: usize) -> Option<u16> {
-            Some(u16::from_be_bytes(raw.get(off..off + 2)?.try_into().ok()?))
-        }
-        // Заголовок: ndigits, weight, sign, dscale; NaN — без разрядов.
-        let ndigits = u16_at(raw, 0).ok_or("numeric: короткий заголовок")? as usize;
-        let weight = i16::from_be_bytes(raw.get(2..4).ok_or("numeric: вес")?.try_into()?);
-        let sign = u16_at(raw, 4).ok_or("numeric: знак")?;
-        let dscale = u16_at(raw, 6).ok_or("numeric: dscale")?;
-        if sign == 0xC000 {
-            return Ok(NumStr("NaN".into()));
-        }
-        let mut digits = Vec::with_capacity(ndigits);
-        for i in 0..ndigits {
-            digits.push(u16_at(raw, 8 + i * 2).ok_or("numeric: разряд")?);
-        }
-        if sign != 0x0000 && sign != 0x4000 {
-            return Err(format!("numeric: неизвестный знак {sign:#06x}").into());
-        }
-
-        // Целая часть: разряды 0..=weight (каждый — 4 цифры с ведущими
-        // нулями, кроме самого старшего).
-        let mut out = String::new();
-        if sign == 0x4000 {
-            out.push('-');
-        }
-        let int_groups = weight + 1;
-        if int_groups <= 0 {
-            out.push('0');
-        } else {
-            for i in 0..int_groups as usize {
-                let d = digits.get(i).copied().unwrap_or(0);
-                if i == 0 {
-                    out.push_str(&d.to_string());
-                } else {
-                    out.push_str(&format!("{d:04}"));
-                }
-            }
-        }
-        // Дробная часть: dscale цифр из групп после точки.
-        if dscale > 0 {
-            out.push('.');
-            let start = int_groups.max(0) as usize;
-            let mut frac = String::new();
-            for d in digits.iter().skip(start) {
-                frac.push_str(&format!("{d:04}"));
-            }
-            out.push_str(&frac.chars().take(dscale as usize).collect::<String>());
-            while out.len() - out.rfind('.').map(|p| p + 1).unwrap_or(0) < dscale as usize {
-                out.push('0');
-            }
-        }
-        Ok(NumStr(out))
-    }
-
-    fn accepts(ty: &tokio_postgres::types::Type) -> bool {
-        *ty == tokio_postgres::types::Type::NUMERIC
-    }
+    /// json/jsonb-объект или массив и любой PG-массив (python: dict/list).
+    Json(serde_json::Value),
+    Date(NaiveDate),
+    Time(NaiveTime),
+    /// timestamp / timestamptz. Сессия работает в UTC (SET TimeZone='UTC'),
+    /// поэтому момент хранится как UTC-наивное значение.
+    Timestamp(NaiveDateTime),
 }
 
 /// Строка результата: значения по индексу (потребители читают
@@ -142,99 +86,6 @@ pub struct QueryFull {
 /// таблицы); None → NULL. Текстовый параметр совместим с любой
 /// колонкой после каста.
 pub type SqlParams = [Option<String>];
-
-/// Конверсия ячейки по типу колонки; NULL→None обязан дойти как Null.
-pub fn cell_value(row: &Row, index: usize) -> CellValue {
-    let column = &row.columns()[index];
-    match column.type_().name() {
-        "bool" => row
-            .try_get::<_, Option<bool>>(index)
-            .map(|v| v.map(CellValue::Bool).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        "int2" | "int4" | "int8" => row
-            .try_get::<_, Option<i64>>(index)
-            .map(|v| v.map(CellValue::Int).unwrap_or(CellValue::Null))
-            .unwrap_or_else(|_| {
-                // int2/int4 приходят как i32/i16 — пробуем шире.
-                row.try_get::<_, Option<i32>>(index)
-                    .map(|v| v.map(|n| CellValue::Int(n as i64)).unwrap_or(CellValue::Null))
-                    .unwrap_or(CellValue::Null)
-            }),
-        "float4" | "float8" => row
-            .try_get::<_, Option<f64>>(index)
-            .map(|v| v.map(CellValue::Float).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        "text" | "varchar" | "name" | "citext" => row
-            .try_get::<_, Option<String>>(index)
-            .map(|v| v.map(CellValue::Text).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        "json" | "jsonb" => row
-            .try_get::<_, Option<serde_json::Value>>(index)
-            .map(|v| {
-                v.map(|json| CellValue::Text(json.to_string()))
-                    .unwrap_or(CellValue::Null)
-            })
-            .unwrap_or(CellValue::Null),
-        "bytea" => row
-            .try_get::<_, Option<Vec<u8>>>(index)
-            .map(|v| v.map(CellValue::Bytes).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        "timestamp" | "timestamptz" | "date" | "time" => row
-            .try_get::<_, Option<chrono::NaiveDateTime>>(index)
-            .map(|v| {
-                v.map(|dt| CellValue::Text(dt.format("%Y-%m-%d %H:%M:%S%.f").to_string()))
-                    .unwrap_or(CellValue::Null)
-            })
-            .unwrap_or_else(|_| {
-                // timestamptz — Offset/DateTime с зоной; отдаём ISO-строку.
-                row.try_get::<_, Option<chrono::DateTime<chrono::Utc>>>(index)
-                    .map(|v| {
-                        v.map(|dt| CellValue::Text(dt.to_rfc3339()))
-                            .unwrap_or(CellValue::Null)
-                    })
-                    .unwrap_or(CellValue::Null)
-            }),
-        // numeric — бинарный декодер (base-10000 digits, weight/sign/
-        // dscale): паритет str(Decimal) psycopg2. uuid — канонический
-        // hex. Остальная экзотика — заглушка: запрос не валится
-        // (полный generic-маппинг — срез 4б, кандидат: simple_query).
-        "numeric" => row
-            .try_get::<_, Option<NumStr>>(index)
-            .map(|v| v.map(|n| CellValue::Text(n.0)).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        "uuid" => row
-            .try_get::<_, Option<uuid::Uuid>>(index)
-            .map(|v| v.map(|u| CellValue::Text(u.to_string())).unwrap_or(CellValue::Null))
-            .unwrap_or(CellValue::Null),
-        _ => {
-            struct NullProbe;
-            impl<'a> tokio_postgres::types::FromSql<'a> for NullProbe {
-                fn from_sql(
-                    _: &tokio_postgres::types::Type,
-                    _: &'a [u8],
-                ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
-                    Ok(NullProbe)
-                }
-                fn from_sql_null(
-                    _: &tokio_postgres::types::Type,
-                ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
-                    Ok(NullProbe)
-                }
-                fn accepts(_: &tokio_postgres::types::Type) -> bool {
-                    true
-                }
-            }
-            match row.try_get::<_, Option<NullProbe>>(index) {
-                Ok(Some(_)) => CellValue::Text(format!(
-                    "<{}:{}>",
-                    column.type_().name(),
-                    column.name()
-                )),
-                _ => CellValue::Null,
-            }
-        }
-    }
-}
 
 pub struct DbSession {
     host: String,

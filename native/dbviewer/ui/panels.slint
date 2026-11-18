@@ -200,6 +200,19 @@ export component DataPanelView inherits Rectangle {
     in property <length> total-w;
     in property <int> cur-row: -1;
     in property <int> cur-col: -1;
+    // Триггер редактора ячейки со стороны хоста (см. grid.slint).
+    in property <int> edit-req-r: -1;
+    in property <int> edit-req-c: -1;
+    in property <int> edit-req-seq: 0;
+    // Всплывающий редактор ячейки (grid.slint): позиция/размер от хоста.
+    in property <bool> edit-open;
+    in-out property <string> edit-value;
+    in property <length> edit-x: 0px;
+    in property <length> edit-y: 0px;
+    in property <length> edit-w: 320px;
+    in property <length> edit-h: 150px;
+    callback edit-apply(string);
+    callback edit-close();
     out property <length> view-w: grid.view-w;
     callback filter-edited(string);
     callback apply-filter();
@@ -222,6 +235,7 @@ export component DataPanelView inherits Rectangle {
     callback header-clicked(int);
     callback col-resized(int, length);
     callback cell-pressed(int, int, bool, bool);
+    callback cell-dragged(int, int);
     callback cell-double(int, int) -> bool;
     callback edit-text-for(int, int) -> string;
     callback cell-commit(int, int, string);
@@ -292,12 +306,24 @@ export component DataPanelView inherits Rectangle {
             total-w: root.total-w;
             cur-row: root.cur-row;
             cur-col: root.cur-col;
+            edit-req-r: root.edit-req-r;
+            edit-req-c: root.edit-req-c;
+            edit-req-seq: root.edit-req-seq;
+            edit-open: root.edit-open;
+            edit-value <=> root.edit-value;
+            edit-x: root.edit-x;
+            edit-y: root.edit-y;
+            edit-w: root.edit-w;
+            edit-h: root.edit-h;
             header-clicked(c) => { root.header-clicked(c); }
             col-resized(c, w) => { root.col-resized(c, w); }
             cell-pressed(r, c, ctrl, shift) => { root.cell-pressed(r, c, ctrl, shift); }
+            cell-dragged(r, c) => { root.cell-dragged(r, c); }
             cell-double(r, c) => { return root.cell-double(r, c); }
             edit-text-for(r, c) => { return root.edit-text-for(r, c); }
             cell-commit(r, c, t) => { root.cell-commit(r, c, t); }
+            edit-apply(t) => { root.edit-apply(t); }
+            edit-close => { root.edit-close(); }
             context(r, c, x, y) => { root.context(r, c, x, y); }
             key-delete => { root.key-delete(); }
             key-nav(d) => { root.key-nav(d); }
@@ -360,6 +386,7 @@ export component SqlConsole inherits Rectangle {
     // 1 вверх, 2 вниз, 3 Ctrl+Enter, 4 Ctrl+Space, 5 Enter, 6 Tab, 7 Esc
     callback editor-key(int) -> bool;
     callback cell-pressed(int, int, bool, bool);
+    callback cell-dragged(int, int);
     callback cell-double(int, int) -> bool;
     callback context(int, int, length, length);
     callback viewport-changed(length);
@@ -496,6 +523,7 @@ export component SqlConsole inherits Rectangle {
             cur-row: root.cur-row;
             cur-col: root.cur-col;
             cell-pressed(r, c, ctrl, shift) => { root.cell-pressed(r, c, ctrl, shift); }
+            cell-dragged(r, c) => { root.cell-dragged(r, c); }
             cell-double(r, c) => { return root.cell-double(r, c); }
             edit-text-for(r, c) => { return root.edit-text-for(r, c); }
             context(r, c, x, y) => { root.context(r, c, x, y); }

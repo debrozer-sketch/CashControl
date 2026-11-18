@@ -15,6 +15,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::console::{CompletionData, History};
 use crate::consts::*;
 use crate::db::{spawn_job, Conn, ConnFactory, DbResult, JobHandle};
+use crate::value::CellValueExt;
 use crate::grid::GridModel;
 use crate::settings::Settings;
 use crate::sql::{Meta, Order, Quick, SQL_DATABASES};

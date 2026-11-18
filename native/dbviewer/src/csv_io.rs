@@ -8,7 +8,7 @@ use encoding_rs_io::DecodeReaderBytesBuilder;
 use serde_json::{Map, Value};
 
 use crate::format::{fmt, hex, py_dumps};
-use crate::value::CellValue;
+use crate::value::{CellValue, CellValueExt};
 
 pub const ENCODINGS: [&str; 3] = ["utf-8", "cp1251", "utf-8-sig"];
 pub const DELIMITERS: [&str; 3] = [";", ",", "\t"];

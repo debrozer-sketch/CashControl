@@ -11,6 +11,7 @@ use crate::consts::*;
 use crate::db::{Conn, DbError};
 use crate::format::qtable;
 use crate::sql::*;
+use crate::value::CellValueExt;
 use crate::{TableItem};
 
 pub fn kind_label(k: &str) -> &str {

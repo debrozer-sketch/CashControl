@@ -406,22 +406,6 @@ pub fn human_msg(raw: &str, fallback: &str) -> String {
     }
 }
 
-pub fn human_pg(e: &tokio_postgres::Error) -> String {
-    if let Some(db) = e.as_db_error() {
-        let m = if !db.message().is_empty() {
-            db.message().to_string()
-        } else {
-            db.detail().unwrap_or("").to_string()
-        };
-        return human_msg(&m, "Error");
-    }
-    use std::error::Error;
-    let mut s = e.to_string();
-    if let Some(src) = e.source() {
-        s = format!("{s}: {src}");
-    }
-    human_msg(&s, "Error")
-}
 
 pub fn micros(t: &NaiveTime) -> u32 {
     t.nanosecond() / 1000

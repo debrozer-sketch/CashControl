@@ -16,6 +16,7 @@ cc-ssh = { path = "../ssh" }
 cc-vt100 = { path = "../vt100" }
 async-trait = "0.1"
 pyo3 = { version = "0.24", features = ["extension-module"] }
+chrono = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 

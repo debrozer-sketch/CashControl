@@ -796,6 +796,7 @@ dependencies = [
  "cc-info",
  "cc-ssh",
  "cc-vt100",
+ "chrono",
  "pyo3",
  "tokio",
  "tokio-util",
@@ -884,13 +885,13 @@ name = "cc-dbviewer"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "cc-db",
  "chrono",
  "csv",
  "encoding_rs",
  "encoding_rs_io",
  "i-slint-backend-testing",
  "log",
- "postgres-types",
  "regex",
  "rfd",
  "serde_json",
@@ -898,7 +899,6 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tokio",
- "tokio-postgres",
 ]
 
 [[package]]

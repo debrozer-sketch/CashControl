@@ -74,6 +74,10 @@ export component ViewerWindow inherits Window {
     out property <length> grid-view-w: data-panel.view-w;
     in property <int> cur-row: -1;
     in property <int> cur-col: -1;
+    // Триггер редактора ячейки со стороны хоста (panel → grid).
+    in-out property <int> edit-req-r: -1;
+    in-out property <int> edit-req-c: -1;
+    in-out property <int> edit-req-seq: 0;
     callback filter-edited(string);
     callback apply-filter();
     callback reset-filter();
@@ -95,6 +99,7 @@ export component ViewerWindow inherits Window {
     callback header-clicked(int);
     callback col-resized(int, length);
     callback cell-pressed(int, int, bool, bool);
+    callback cell-dragged(int, int);
     callback cell-double(int, int) -> bool;
     callback edit-text-for(int, int) -> string;
     callback cell-commit(int, int, string);
@@ -136,6 +141,7 @@ export component ViewerWindow inherits Window {
     callback editor-key(int) -> bool;
     callback comp-picked(int);
     callback res-cell-pressed(int, int, bool, bool);
+    callback res-cell-dragged(int, int);
     callback res-cell-double(int, int) -> bool;
     callback res-context(int, int, length, length);
     callback res-viewport(length);
@@ -153,6 +159,14 @@ export component ViewerWindow inherits Window {
     in property <string> cell-text;
     callback cell-copy();
     callback cell-close();
+    in property <bool> edit-open;
+    in-out property <string> edit-value;
+    in property <length> edit-x: 0px;
+    in property <length> edit-y: 0px;
+    in property <length> edit-w: 320px;
+    in property <length> edit-h: 150px;
+    callback edit-apply(string);
+    callback edit-close();
     in property <bool> input-open;
     in property <string> input-title;
     in property <string> input-label;
@@ -314,6 +328,15 @@ export component ViewerWindow inherits Window {
                             total-w: root.total-w;
                             cur-row: root.cur-row;
                             cur-col: root.cur-col;
+                            edit-req-r: root.edit-req-r;
+                            edit-req-c: root.edit-req-c;
+                            edit-req-seq: root.edit-req-seq;
+                            edit-open: root.edit-open;
+                            edit-value <=> root.edit-value;
+                            edit-x: root.edit-x;
+                            edit-y: root.edit-y;
+                            edit-w: root.edit-w;
+                            edit-h: root.edit-h;
                             filter-edited(t) => { root.filter-edited(t); }
                             apply-filter => { root.apply-filter(); }
                             reset-filter => { root.reset-filter(); }
@@ -335,9 +358,12 @@ export component ViewerWindow inherits Window {
                             header-clicked(c) => { root.header-clicked(c); }
                             col-resized(c, w) => { root.col-resized(c, w); }
                             cell-pressed(r, c, a, b) => { root.cell-pressed(r, c, a, b); }
+                            cell-dragged(r, c) => { root.cell-dragged(r, c); }
                             cell-double(r, c) => { return root.cell-double(r, c); }
                             edit-text-for(r, c) => { return root.edit-text-for(r, c); }
                             cell-commit(r, c, t) => { root.cell-commit(r, c, t); }
+                            edit-apply(t) => { root.edit-apply(t); }
+                            edit-close => { root.edit-close(); }
                             context(r, c, x, y) => { root.grid-context(r, c, x, y); }
                             key-delete => { root.key-delete(); }
                             key-nav(d) => { root.key-nav(d); }
@@ -380,6 +406,7 @@ export component ViewerWindow inherits Window {
                     editor-edited => { root.editor-edited(); }
                     editor-key(k) => { return root.editor-key(k); }
                     cell-pressed(r, c, a, b) => { root.res-cell-pressed(r, c, a, b); }
+                    cell-dragged(r, c) => { root.res-cell-dragged(r, c); }
                     cell-double(r, c) => { return root.res-cell-double(r, c); }
                     edit-text-for(r, c) => { return root.res-edit-text-for(r, c); }
                     context(r, c, x, y) => { root.res-context(r, c, x, y); }

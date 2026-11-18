@@ -11,7 +11,7 @@ use crate::consts::*;
 use crate::csv_io;
 use crate::db::Conn;
 use crate::sql::{DbCol, SQL_COMPLETION};
-use crate::value::CellValue;
+use crate::value::{CellValue, CellValueExt};
 use crate::{HlLine, HlRun};
 
 pub enum ConsoleRes {

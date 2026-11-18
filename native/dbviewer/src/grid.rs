@@ -10,7 +10,7 @@ use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 
 use crate::format::{editable_kind, fmt, kind, parse_value};
 use crate::sql::DbCol;
-use crate::value::CellValue;
+use crate::value::{CellValue, CellValueExt};
 use crate::{CellData, ColHead, GridRow};
 
 pub const MAX_COL_W: f32 = 400.0;
@@ -36,6 +36,9 @@ pub struct GridState {
     pub anchor: Option<usize>,
     pub cur: Option<(usize, usize)>,
     pub widths: Vec<f32>,
+    /// Ширины выставлены вручную (перетаскивание разделителя): автоподгонка
+    /// и пересчёт при перезагрузке страницы выключены до смены таблицы.
+    pub manual: bool,
     pub source: Option<(String, String)>,
     pub sort: Option<(usize, bool)>, // (колонка, desc)
 }
@@ -161,6 +164,15 @@ impl GridState {
         self.cur = Some((r, c));
     }
 
+    /// Протяжка мышью с зажатой ЛКМ: расширить выделение от якорной строки
+    /// (как shift-клик). Вызывается только пока TouchArea держит кнопку.
+    pub fn drag_to(&mut self, r: usize, c: usize) {
+        if r >= self.rows.len() {
+            return;
+        }
+        self.press(r, c, false, true);
+    }
+
     /// `_initial_width`: по заголовку и первым 200 строкам, [60, 400].
     pub fn initial_width(&self, c: usize) -> f32 {
         let hdr = self.columns[c].name.chars().count() as f32 * CHAR_W + 28.0;
@@ -172,23 +184,25 @@ impl GridState {
         w.clamp(MIN_COL_W, MAX_COL_W)
     }
 
-    /// `_fit_columns`: свободную ширину делить между колонками поровну.
+    /// Вписать ширины в вьюпорт: и излишек, и нехватку распределить между
+    /// колонками, чтобы все колонки были видны без горизонтальной прокрутки.
+    /// Ручные ширины (`manual`) не трогаются — их выставил оператор.
     pub fn fit_columns(&mut self, viewport_w: f32) {
+        if self.manual {
+            return;
+        }
         let n = self.widths.len();
         if n == 0 {
             return;
         }
+        let target = (viewport_w - 2.0).max(30.0 * n as f32);
         let used: f32 = self.widths.iter().sum();
-        let extra = viewport_w - used - 2.0;
-        if extra <= 0.0 {
+        if used <= 0.0 {
             return;
         }
-        let add = (extra / n as f32).floor();
-        if add <= 0.0 {
-            return;
-        }
+        let k = target / used;
         for w in &mut self.widths {
-            *w += add;
+            *w = (*w * k).clamp(30.0, MAX_COL_W);
         }
     }
 
@@ -247,13 +261,27 @@ impl GridModel {
             let mut s = self.state.borrow_mut();
             let source = s.source.take();
             let sort = s.sort.take();
+            // Та же таблица (те же имена колонок) — ширины и ручной режим
+            // сохраняются: перезагрузка страницы, сортировка, фильтр не
+            // сбрасывают то, что выставил оператор. Смена таблицы —
+            // раскладка заново по начальным оценкам.
+            let same_table = source.is_some()
+                && s.widths.len() == columns.len()
+                && s.columns.iter().map(|c| &c.name).eq(columns.iter().map(|c| &c.name));
+            let carried = same_table.then(|| (std::mem::take(&mut s.widths), s.manual));
             *s = GridState { columns, pk, rows, readonly, source, sort, ..Default::default() };
             // строки короче набора колонок дополняются NULL (защита P3)
             let n = s.columns.len();
             for r in &mut s.rows {
                 r.resize(n, CellValue::Null);
             }
-            s.widths = (0..n).map(|c| s.initial_width(c)).collect();
+            match carried {
+                Some((w, m)) => {
+                    s.widths = w;
+                    s.manual = m;
+                }
+                None => s.widths = (0..n).map(|c| s.initial_width(c)).collect(),
+            }
         }
         self.rebuild_heads();
         self.notify.reset();
@@ -298,6 +326,9 @@ impl GridModel {
             let mut s = self.state.borrow_mut();
             if c < s.widths.len() {
                 s.widths[c] = w;
+                // Ручная раскладка: автоподгонка и пересчёт при перезагрузке
+                // этой таблицы больше не трогают ширины.
+                s.manual = true;
             }
         }
         if let Some(mut h) = self.heads.row_data(c) {
@@ -444,12 +475,71 @@ mod tests {
     }
 
     #[test]
+    fn drag_select() {
+        let mut s = state();
+        s.press(1, 0, false, false);
+        // протяжка вверх и вниз расширяет диапазон от якорной строки
+        s.drag_to(0, 1);
+        assert_eq!(s.selected.iter().copied().collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(s.cur, Some((0, 1)));
+        s.press(1, 0, false, false);
+        s.drag_to(1, 0);
+        assert_eq!(s.selected.iter().copied().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
     fn widths() {
         let mut s = state();
         let w = s.initial_width(1);
         assert!((MIN_COL_W..=MAX_COL_W).contains(&w));
         s.widths = vec![100.0, 100.0, 100.0];
+        // вписывание: излишек растягивается на все колонки
         s.fit_columns(500.0);
-        assert!(s.total_width() > 300.0 && s.total_width() <= 500.0);
+        assert!((s.total_width() - 498.0).abs() < 3.0, "{}", s.total_width());
+        // нехватка сжимается: все колонки остаются видимыми
+        s.manual = false;
+        s.widths = vec![300.0, 300.0, 300.0];
+        s.fit_columns(400.0);
+        assert!(s.total_width() <= 400.0, "{}", s.total_width());
+        // ручная раскладка автоподгонкой не трогается
+        s.manual = true;
+        s.fit_columns(100.0);
+        assert!((s.total_width() - 398.0).abs() < 1.0, "{}", s.total_width());
+    }
+
+    #[test]
+    fn set_model_keeps_widths_for_same_table() {
+        let m = GridModel::new();
+        m.state.borrow_mut().source = Some(("public".into(), "t".into()));
+        m.set_model(
+            vec![col("id", "integer"), col("name", "text")],
+            vec!["id".into()],
+            vec![vec![CellValue::Int(1), CellValue::Text("a".into())]],
+            false,
+        );
+        m.set_col_width(1, 250.0);
+        assert!(m.state.borrow().manual);
+        // та же таблица: ширина и ручной режим переживают перезагрузку
+        m.set_model(
+            vec![col("id", "integer"), col("name", "text")],
+            vec!["id".into()],
+            vec![vec![CellValue::Int(2), CellValue::Text("b".into())]],
+            false,
+        );
+        {
+            let s = m.state.borrow();
+            assert_eq!(s.widths[1], 250.0);
+            assert!(s.manual);
+        }
+        // другая таблица: раскладка заново, ручной режим снят
+        m.set_model(
+            vec![col("x", "integer"), col("y", "text")],
+            vec![],
+            vec![],
+            true,
+        );
+        let s = m.state.borrow();
+        assert!(!s.manual);
+        assert_ne!(s.widths[1], 250.0);
     }
 }

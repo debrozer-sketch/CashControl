@@ -10,7 +10,7 @@ use crate::csv_io;
 use crate::db::Conn;
 use crate::format::{fmt, py_dumps_indent, qtable};
 use crate::sql::*;
-use crate::value::CellValue;
+use crate::value::{CellValue, CellValueExt};
 
 impl App {
     // ---------- вспомогательное ----------
@@ -531,32 +531,91 @@ impl App {
             let Some(id) = self.active_id() else { return };
             (self.tab_grid(id).unwrap(), Some(id))
         };
+        let (r, c) = (r.max(0) as usize, c.max(0) as usize);
+        // Повторный клик по уже текущей ячейке (без модификаторов) —
+        // открыть: редактируемая — редактор, иначе просмотр. Определяем ДО
+        // press, состояние предыдущего клика живёт в Rust, а не в
+        // пересоздаваемых делегатах ListView.
+        let repeat = {
+            let st = grid.state.borrow();
+            !ctrl && !shift && st.selected.contains(&r) && st.cur == Some((r, c))
+        };
         {
             let mut st = grid.state.borrow_mut();
-            st.press(r.max(0) as usize, c.max(0) as usize, ctrl, shift);
+            st.press(r, c, ctrl, shift);
         }
         grid.changed_all();
         let ui = self.ui();
-        let st = grid.state.borrow();
-        if which_console {
-            ui.set_res_cur_row(st.cur.map(|c| c.0 as i32).unwrap_or(-1));
-            ui.set_res_cur_col(st.cur.map(|c| c.1 as i32).unwrap_or(-1));
-        } else if let Some(id) = id {
-            drop(st);
+        {
+            let st = grid.state.borrow();
+            if which_console {
+                ui.set_res_cur_row(st.cur.map(|c| c.0 as i32).unwrap_or(-1));
+                ui.set_res_cur_col(st.cur.map(|c| c.1 as i32).unwrap_or(-1));
+            }
+        }
+        if let Some(id) = id {
+            self.render_cursor(id);
+        }
+        drop(ui);
+        if repeat {
+            self.open_cell(which_console, r, c);
+        }
+    }
+
+    /// Протяжка с зажатой ЛКМ: расширить выделение от якорной строки.
+    pub fn cell_dragged(&self, which_console: bool, r: i32, c: i32) {
+        let Some(grid) = self.grid_for(which_console) else { return };
+        let (r, c) = (r.max(0) as usize, c.max(0) as usize);
+        {
+            let mut st = grid.state.borrow_mut();
+            st.drag_to(r, c);
+        }
+        grid.changed_all();
+        if let Some(id) = self.active_id() {
             self.render_cursor(id);
         }
     }
 
-    /// Двойной клик: редактируемая — редактор, иначе просмотр ячейки.
+    /// Открыть ячейку: редактируемая — редактор (длинное значение — в
+    /// диалоге-окне, короткое — инлайн), иначе диалог просмотра.
+    fn open_cell(&self, which_console: bool, r: usize, c: usize) {
+        let Some(grid) = self.grid_for(which_console) else { return };
+        if grid.state.borrow().editable(c) {
+            self.open_editor(which_console, r, c);
+        } else {
+            self.show_cell_dialog(which_console, r, c);
+        }
+    }
+
+    /// Редактор ячейки: много данных (перевод строки или >40 символов) —
+    /// всплывающее окно, прижатое к ячейке, иначе инлайн-редактирование.
+    fn open_editor(&self, which_console: bool, r: usize, c: usize) {
+        if needs_popup(self.grid_for(which_console).as_deref(), r, c) {
+            self.show_edit_popup(which_console, r, c);
+        } else {
+            let ui = self.ui();
+            ui.set_edit_req_r(r as i32);
+            ui.set_edit_req_c(c as i32);
+            ui.set_edit_req_seq(ui.get_edit_req_seq() + 1);
+        }
+    }
+
+    /// Двойной клик / F2 / Enter: `true` — открыть инлайн-редактор,
+    /// `false` — хост сам обработал (диалог просмотра или окно редактора).
     pub fn cell_double(self: &Rc<Self>, which_console: bool, r: i32, c: i32) -> bool {
         let grid = self.grid_for(which_console);
         let Some(grid) = grid else { return false };
-        let editable = grid.state.borrow().editable(c.max(0) as usize);
-        if editable {
-            return true;
+        let (r, c) = (r.max(0) as usize, c.max(0) as usize);
+        let editable = grid.state.borrow().editable(c);
+        if !editable {
+            self.show_cell_dialog(which_console, r, c);
+            return false;
         }
-        self.show_cell_dialog(which_console, r.max(0) as usize, c.max(0) as usize);
-        false
+        if needs_popup(Some(&grid), r, c) {
+            self.show_edit_popup(which_console, r, c);
+            return false;
+        }
+        true
     }
 
     fn grid_for(&self, console: bool) -> Option<Rc<crate::grid::GridModel>> {
@@ -622,6 +681,51 @@ impl App {
         ui.set_cell_title(title.into());
         ui.set_cell_text(text.into());
         ui.set_cell_open(true);
+    }
+
+    /// Всплывающее окно редактирования: прижато к ячейке, размер карты —
+    /// по объёму текста, многострочный ввод с переносом слов. Сохранение —
+    /// Ctrl+Enter, клик мимо окна или потеря фокуса; Esc — отмена.
+    pub fn show_edit_popup(&self, console: bool, r: usize, c: usize) {
+        let Some(g) = self.grid_for(console) else { return };
+        let st = g.state.borrow();
+        if r >= st.rows.len() || c >= st.columns.len() || c >= st.widths.len() {
+            return;
+        }
+        let mut text = st.cell_text(r, c);
+        if let CellValue::Json(j) = &st.rows[r][c] {
+            if !st.edits.contains_key(&(r, c)) {
+                text = py_dumps_indent(j, 2);
+            }
+        }
+        // позиция ячейки без учёта прокрутки: сумма ширин колонок слева,
+        // по вертикали — заголовок 28px + строки по 26px (grid.slint)
+        let x: f32 = st.widths.iter().take(c).sum();
+        let y = 28.0 + r as f32 * 26.0;
+        drop(st);
+        let (w, h) = edit_dialog_size(&text);
+        let ui = self.ui();
+        ui.set_edit_value(text.into());
+        ui.set_edit_x(x);
+        ui.set_edit_y(y);
+        ui.set_edit_w(w);
+        ui.set_edit_h(h);
+        ui.set_edit_open(true);
+    }
+
+    /// Применить правку из всплывающего окна: та же ветка, что инлайн-коммит.
+    pub fn edit_dialog_apply(&self, text: String) {
+        let Some(id) = self.active_id() else { return };
+        let Some(g) = self.tab_grid(id) else { return };
+        let (r, c) = {
+            let s = g.state.borrow();
+            s.cur.unwrap_or((0, 0))
+        };
+        g.state.borrow_mut().apply_edit(r, c, &text);
+        g.changed_row(r);
+        self.render_dirty(id);
+        let ui = self.ui();
+        ui.set_edit_open(false);
     }
 
     pub fn cell_copy(&self) {
@@ -883,4 +987,57 @@ pub enum WriteKind {
 #[allow(dead_code)]
 fn _unused(_: &str) -> String {
     fmt(&CellValue::Null)
+}
+
+/// Порог «много данных»: длиннее или многострочное — редактор в окне.
+pub const EDIT_POPUP_LEN: usize = 40;
+/// Ширина символа 12px mono (согласована с grid.slint CHAR_W) и высота строки.
+const EDIT_CHAR_W: f32 = 7.4;
+const EDIT_LINE_H: f32 = 17.0;
+
+/// Нужен ли всплывающий редактор: длинный или многострочный текст —
+/// инлайн-редактор однострочный, переводы строк в нём теряются.
+fn needs_popup(grid: Option<&crate::grid::GridModel>, r: usize, c: usize) -> bool {
+    let Some(g) = grid else { return false };
+    let text = g.state.borrow().cell_text(r, c);
+    text.contains('\n') || text.chars().count() > EDIT_POPUP_LEN
+}
+
+/// Размер карты окна редактора под объём текста: ширина — по самой длинной
+/// строке, высота — по числу строк; обе зажаты в разумные пределы.
+pub fn edit_dialog_size(text: &str) -> (f32, f32) {
+    let mut max_len = 0usize;
+    let mut lines = 0usize;
+    for line in text.split('\n') {
+        lines += 1;
+        max_len = max_len.max(line.chars().count());
+    }
+    if lines == 0 {
+        lines = 1;
+    }
+    let w = (max_len as f32 * EDIT_CHAR_W + 44.0).clamp(320.0, 720.0);
+    let h = (lines as f32 * EDIT_LINE_H + 90.0).clamp(150.0, 540.0);
+    (w, h)
+}
+
+#[cfg(test)]
+mod edit_dialog_tests {
+    use super::*;
+
+    #[test]
+    fn edit_dialog_size_adapts() {
+        // короткий текст — минимальная карта
+        let (w, h) = edit_dialog_size("abc");
+        assert_eq!((w, h), (320.0, 150.0));
+        // длинная строка расширяет ширину до предела
+        let long = "x".repeat(200);
+        assert_eq!(edit_dialog_size(&long).0, 720.0);
+        // много строк растягивают высоту до предела
+        let many = "ab\n".repeat(100);
+        assert_eq!(edit_dialog_size(&many).1, 540.0);
+        // широкий юникод считается по символам, не по байтам
+        let uni = "ф".repeat(50);
+        let (w, _) = edit_dialog_size(&uni);
+        assert!((w - (50.0 * EDIT_CHAR_W + 44.0)).abs() < 0.01, "{}", w);
+    }
 }

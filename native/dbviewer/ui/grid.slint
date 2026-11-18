@@ -8,10 +8,27 @@ export component DataGrid inherits Rectangle {
     in property <bool> sortable: true;
     in property <int> cur-row: -1;
     in property <int> cur-col: -1;
+    // Открытие редактора по требованию хоста (клик по текущей ячейке):
+    // seq меняется — открываем ячейку (r, c). Свойства, а не вызов,
+    // потому что public function из Rust не вызывается.
+    in property <int> edit-req-r: -1;
+    in property <int> edit-req-c: -1;
+    in property <int> edit-req-seq: 0;
+    // Всплывающий редактор, прижатый к ячейке: позиция (edit-x/y) — координаты
+    // ячейки без прокрутки, размер (edit-w/h) хост считает по объёму текста.
+    in property <bool> edit-open;
+    in-out property <string> edit-value;
+    in property <length> edit-x: 0px;
+    in property <length> edit-y: 0px;
+    in property <length> edit-w: 320px;
+    in property <length> edit-h: 150px;
+    callback edit-apply(string);
+    callback edit-close();
     out property <length> view-w: sv.visible-width;
     callback header-clicked(int);
     callback col-resized(int, length);
     callback cell-pressed(int, int, bool, bool);
+    callback cell-dragged(int, int);
     callback cell-double(int, int) -> bool;
     callback edit-text-for(int, int) -> string;
     callback cell-commit(int, int, string);
@@ -28,6 +45,16 @@ export component DataGrid inherits Rectangle {
     clip: true;
 
     changed view-w => { root.viewport-changed(root.view-w); }
+    changed edit-open => {
+        if (root.edit-open) {
+            pop-ti.focus();
+        }
+    }
+    changed edit-req-seq => {
+        if (root.edit-req-r >= 0 && root.edit-req-c >= 0 && root.edit-req-seq > 0) {
+            root.begin-edit(root.edit-req-r, root.edit-req-c);
+        }
+    }
 
     public function begin-edit(r: int, c: int) {
         root.er = r;
@@ -48,8 +75,12 @@ export component DataGrid inherits Rectangle {
                 return accept;
             }
             if (e.text == Key.F2 || e.text == Key.Return) {
-                if (root.cur-row >= 0 && root.cur-col >= 0 && root.rows[root.cur-row].cells[root.cur-col].editable) {
-                    root.begin-edit(root.cur-row, root.cur-col);
+                if (root.cur-row >= 0 && root.cur-col >= 0) {
+                    // F2/Enter — как двойной клик: хост решает, инлайн или
+                    // окно для длинного значения; false = уже обработано
+                    if (root.cell-double(root.cur-row, root.cur-col)) {
+                        root.begin-edit(root.cur-row, root.cur-col);
+                    }
                 }
                 return accept;
             }
@@ -146,24 +177,20 @@ export component DataGrid inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 ta := TouchArea {
-                                    property <bool> armed;
                                     pointer-event(e) => {
                                         if (e.kind == PointerEventKind.down) {
                                             fs.focus();
                                             if (e.button == PointerEventButton.left) {
-                                                self.armed = row.selected && root.cur-row == ri && root.cur-col == ci && !e.modifiers.control && !e.modifiers.shift && root.er < 0;
                                                 root.cell-pressed(ri, ci, e.modifiers.control, e.modifiers.shift);
                                             } else if (e.button == PointerEventButton.right) {
                                                 root.context(ri, ci, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                             }
                                         }
                                     }
-                                    clicked => {
-                                        if (self.armed) {
-                                            self.armed = false;
-                                            if (root.cell-double(ri, ci)) {
-                                                root.begin-edit(ri, ci);
-                                            }
+                                    // протяжка с зажатой ЛКМ — расширить выделение
+                                    moved => {
+                                        if (self.pressed) {
+                                            root.cell-dragged(ri, ci);
                                         }
                                     }
                                     double-clicked => {
@@ -209,6 +236,60 @@ export component DataGrid inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    // Всплывающий редактор поверх грида: растёт из ячейки (edit-x/y),
+    // зажат в пределах видимой области, координаты округлены — иначе
+    // субпиксельная позиция даёт размазанный шрифт. Без if-элемента:
+    // условный элемент не видит root-свойства из вложенных скоупов.
+    pop := Rectangle {
+        visible: root.edit-open;
+        x: Math.floor(Math.max(2, Math.min((root.edit-x - sv.content-x) / 1px, (root.width - root.edit-w - 2px) / 1px)) + 0.5) * 1px;
+        y: Math.floor(Math.max(2, Math.min((root.edit-y - sv.content-y) / 1px, (root.height - root.edit-h - 2px) / 1px)) + 0.5) * 1px;
+        width: Math.min(root.edit-w, root.width - 4px);
+        height: Math.min(root.edit-h, root.height - 4px);
+        background: Pal.bg;
+        border-width: 2px;
+        border-color: Pal.accent;
+        border-radius: 4px;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000038;
+        pop-ta := TouchArea { } // глотает клики внутри окна
+        pop-sv := Flickable {
+            x: 6px; y: 4px;
+            width: parent.width - 12px;
+            height: parent.height - 8px;
+            content-height: pop-ti.preferred-height;
+            content-width: self.width;
+            pop-ti := TextInput {
+                width: pop-sv.width;
+                single-line: false;
+                wrap: word-wrap;
+                text <=> root.edit-value;
+                font-family: Pal.mono;
+                font-size: Pal.grid-fs;
+                color: Pal.fg;
+                vertical-alignment: top;
+                accepted => {
+                    root.edit-apply(self.text);
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.edit-close();
+                        return accept;
+                    }
+                    if (e.modifiers.control && e.text == Key.Return) {
+                        root.edit-apply(self.text);
+                        return accept;
+                    }
+                    reject
+                }
+                changed has-focus => {
+                    if (!self.has-focus && root.edit-open) {
+                        root.edit-apply(self.text);
                     }
                 }
             }

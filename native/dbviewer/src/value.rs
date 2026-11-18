@@ -1,44 +1,39 @@
-//! Значения ячеек. Паритет python-типов, которые отдаёт cashcore:
+//! Значения ячеек: реэкспорт общего `cc_db::CellValue` (волна 0).
+//! Паритет python-типов, которые отдаёт cashcore:
 //! None/bool/int/float/Decimal/str/bytes/dict|list/date/time/datetime.
-
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
-use serde_json::Value;
 
 use crate::format::{hex, py_dumps, py_float};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum CellValue {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    /// numeric: точное текстовое представление (паритет `str(Decimal)`).
-    Decimal(String),
-    Text(String),
-    Bytes(Vec<u8>),
-    /// json/jsonb-объект или массив и любой PG-массив (python: dict/list).
-    Json(Value),
-    Date(NaiveDate),
-    Time(NaiveTime),
-    /// timestamp / timestamptz. Сессия работает в UTC (SET TimeZone='UTC'),
-    /// поэтому момент хранится как UTC-наивное значение.
-    Timestamp(NaiveDateTime),
+pub use cc_db::CellValue;
+
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+
+/// Хелперы python-паритета поверх внешнего типа (cc_db::CellValue):
+/// расширение трейтом, у чужого enum нельзя объявить inherent-impl.
+pub trait CellValueExt {
+    fn is_null(&self) -> bool;
+    /// Текст для сравнения/логики (`str(v)` без форматирования дат).
+    fn as_str(&self) -> String;
+    fn as_i64(&self) -> Option<i64>;
+    fn as_bool(&self) -> Option<bool>;
+    /// `_py_to_param`: значение -> строковый параметр моста (None -> NULL).
+    /// Строка — универсальная форма для `(($n::text)::type)`.
+    fn to_param(&self) -> Option<String>;
 }
 
-impl CellValue {
-    pub fn is_null(&self) -> bool {
+impl CellValueExt for CellValue {
+    fn is_null(&self) -> bool {
         matches!(self, CellValue::Null)
     }
 
-    /// Текст для сравнения/логики (`str(v)` без форматирования дат).
-    pub fn as_str(&self) -> String {
+    fn as_str(&self) -> String {
         match self {
             CellValue::Text(s) | CellValue::Decimal(s) => s.clone(),
             other => crate::format::fmt(other),
         }
     }
 
-    pub fn as_i64(&self) -> Option<i64> {
+    fn as_i64(&self) -> Option<i64> {
         match self {
             CellValue::Int(i) => Some(*i),
             CellValue::Float(f) => Some(*f as i64),
@@ -47,16 +42,14 @@ impl CellValue {
         }
     }
 
-    pub fn as_bool(&self) -> Option<bool> {
+    fn as_bool(&self) -> Option<bool> {
         match self {
             CellValue::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
-    /// `_py_to_param`: значение -> строковый параметр моста (None -> NULL).
-    /// Строка — универсальная форма для `(($n::text)::type)`.
-    pub fn to_param(&self) -> Option<String> {
+    fn to_param(&self) -> Option<String> {
         Some(match self {
             CellValue::Null => return None,
             CellValue::Bool(b) => (if *b { "true" } else { "false" }).into(),

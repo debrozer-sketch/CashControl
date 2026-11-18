@@ -5,6 +5,8 @@
 //! сервере через CancelRequest, соединение живёт), классификация
 //! ошибок, конверсия строк в Python-совместимые значения.
 
+pub mod decode;
 pub mod session;
 
-pub use session::{cell_value, CellValue, DbError, DbSession, QueryResult};
+pub use decode::{cell_value, decode, decode_numeric};
+pub use session::{CellValue, DbError, DbSession, QueryFull, QueryResult, SqlParams};
