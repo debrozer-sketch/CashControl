@@ -7,6 +7,9 @@ pub mod font;
 pub mod input;
 pub mod kernel;
 pub mod screen;
+pub mod window;
+
+pub use window::{open_terminal_window, TermParams, TermWindow, TermStatus};
 
 #[cfg(test)]
 mod tests;
