@@ -828,22 +828,27 @@ fn auth_password_for(ip: &str) -> Option<String> {
 /// пароль вкладки; без него клиент спросит сам. Синхронизацию hostkeys
 /// KiTTY (реестр) не переносим — KiTTY спросит ключ сама.
 fn launch_kitty(ui: &CashControlWindow, ip: &str) {
+    // Встроенный терминал: основной путь кнопки SSH (окно cc-termui).
+    if ip.is_empty() {
+        notify(ui, "!", "SSH: нет активной вкладки с IP");
+        return;
+    }
+    open_terminal(ui, ip);
+    // KiTTY — только по явно заданному пути (Настройки → Программы);
+    // без пути и без комплекта запускаем встроенный терминал.
     let cfg_path = APP.with(|c| {
         let a = c.borrow();
         let a = a.as_ref().unwrap();
         a.cfg.programs.ssh_client_path.clone()
     });
-    let exe = cfg_path
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            let p = paths::soft_dir().join("kitty.exe");
-            p.is_file().then_some(p)
-        });
-    let Some(exe) = exe else {
-        notify(ui, "!", "KiTTY не найдена: soft/kitty.exe или Настройки → Программы");
+    let Some(path) = cfg_path.filter(|p| !p.trim().is_empty()) else {
         return;
     };
+    let exe = std::path::PathBuf::from(&path);
+    if !exe.is_file() {
+        notify(ui, "!", &format!("KiTTY: файл не найден ({path})"));
+        return;
+    }
     let login_at_host = format!(
         "{}@{}",
         APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_login.clone()),
