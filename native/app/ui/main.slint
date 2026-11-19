@@ -653,6 +653,7 @@ export component CashControlWindow inherits Window {
         { id: "reboot", icon: "power", label: "Ребут" },
         { id: "vnc", icon: "eye", label: "VNC" },
         { id: "ssh", icon: "terminal", label: "SSH" },
+        { id: "term", icon: "terminal", label: "Терминал" },
         { id: "winscp", icon: "folder", label: "WinSCP" },
         { id: "db", icon: "library", label: "БД" },
         { id: "logs", icon: "download", label: "Логи" },
@@ -665,8 +666,8 @@ export component CashControlWindow inherits Window {
         { key: "R", text: "Рестарт" }, { key: "Shift+R", text: "Ребут" }, { key: "V", text: "VNC" },
     ];
     property <[LegendItem]> legend-b: [
-        { key: "Shift+V", text: "Клиент" }, { key: "T", text: "Вкладка" }, { key: "F5", text: "Обновить" },
-        { key: "F7", text: "Клавиатура" }, { key: "F8", text: "Команды" }, { key: "F9", text: "Настройки" },
+        { key: "Shift+V", text: "Клиент" }, { key: "Shift+T", text: "Терминал" }, { key: "T", text: "Вкладка" },
+        { key: "F5", text: "Обновить" }, { key: "F7", text: "Клавиатура" }, { key: "F9", text: "Настройки" },
     ];
 
     init => { Theme.dark = root.dark-mode; fs.focus(); }
@@ -706,7 +707,11 @@ export component CashControlWindow inherits Window {
                 if (k == "d" || k == "в") { root.action("db"); return accept; }
                 if (k == "r" || k == "к") { root.action(e.modifiers.shift ? "reboot" : "restart"); return accept; }
                 if (k == "v" || k == "м") { root.action(e.modifiers.shift ? "vnc-external" : "vnc"); return accept; }
-                if (k == "t" || k == "е") { root.add-open = true; return accept; }
+                if (k == "t" || k == "е") {
+                    if (e.modifiers.shift) { root.action("term"); }
+                    else { root.add-open = true; }
+                    return accept;
+                }
             }
             reject
         }

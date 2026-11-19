@@ -480,6 +480,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     let ip = active_ip(&ui);
                     launch_kitty(&ui, &ip);
                 }
+                "term" => {
+                    let ip = active_ip(&ui);
+                    if ip.is_empty() {
+                        notify(&ui, "!", "Терминал: нет активной вкладки с IP");
+                    } else {
+                        open_terminal(&ui, &ip);
+                    }
+                }
                 other if other.starts_with("fix:") => {
                     // Порт DNSFix: запись целевых значений в catalog одной
                     // транзакцией; фактический resolv.conf перепишет udev
@@ -1941,6 +1949,42 @@ fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
             notify(ui, "+", &format!("PostgreSQL клиент: {ip}"));
         }
         Err(e) => notify(ui, "!", &format!("PostgreSQL клиент: {e}")),
+    }
+}
+
+// Окна терминала (cc-termui): по окну на IP; повторный вызов — фокус.
+// Окно держит само себя (сильная ссылка утекает в open_terminal_window),
+// поэтому в реестре достаточно слабых ссылок.
+thread_local! {
+    static TERMINALS: RefCell<HashMap<String, slint::Weak<cc_termui::TermWindow>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn open_terminal(ui: &CashControlWindow, ip: &str) {
+    if let Some(w) = TERMINALS.with(|m| m.borrow().get(ip).cloned()) {
+        if let Some(win) = w.upgrade() {
+            win.show().ok();
+            return;
+        }
+    }
+    let (conn, passwords) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.connection.clone(), a.passwords.clone())
+    });
+    let params = cc_termui::TermParams {
+        host: ip.to_string(),
+        ssh_port: conn.ssh_port,
+        login: conn.ssh_login.clone(),
+        passwords,
+        known_hosts: paths::known_hosts_file(),
+    };
+    match cc_termui::open_terminal_window(params) {
+        Ok(weak) => {
+            TERMINALS.with(|m| m.borrow_mut().insert(ip.to_string(), weak));
+            notify(ui, "+", &format!("Терминал: {ip}"));
+        }
+        Err(e) => notify(ui, "!", &format!("Терминал: {e}")),
     }
 }
 
