@@ -34,7 +34,7 @@ struct TerminalShared {
     fonts: Arc<Mutex<MonoFont>>,
     last_copied: Arc<Mutex<Option<String>>>,
     weak: slint::Weak<TermWindow>,
-    connect: ConnectParams,
+    connect: Mutex<ConnectParams>,
 }
 
 #[derive(Clone)]
@@ -66,16 +66,17 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
         fonts: Arc::new(Mutex::new(font)),
         last_copied: Arc::new(Mutex::new(None)),
         weak: ui.as_weak(),
-        connect: ConnectParams {
+        connect: Mutex::new(ConnectParams {
             host: params.host,
             ssh_port: params.ssh_port,
             login: params.login,
             passwords: params.passwords,
             known_hosts: params.known_hosts,
-        },
+        }),
     };
     ui.set_cols(COLS as i32);
     ui.set_rows(ROWS as i32);
+    ui.set_ip(shared.connect.lock().unwrap().host.as_str().into());
 
     wire(&shared);
     connect(&shared);
@@ -88,73 +89,18 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
 }
 
 fn connect(shared: &TerminalShared) {
+    let (host, port) = {
+        let c = shared.connect.lock().unwrap();
+        (c.host.clone(), c.ssh_port)
+    };
     let status = TermStatus {
-        text: format!("подключение к {}:{}…", shared.connect.host, shared.connect.ssh_port).into(),
+        text: format!("подключение к {host}:{port}…").into(),
         connected: false,
     };
     if let Some(ui) = shared.weak.upgrade() {
         ui.set_status(status);
     }
-    let host = shared.connect.host.clone();
-    let port = shared.connect.ssh_port;
-    let login = shared.connect.login.clone();
-    let passwords = shared.connect.passwords.clone();
-    let known_hosts = shared.connect.known_hosts.clone();
-    let pty_slot = shared.pty_slot.clone();
-    let ssh_slot = shared.ssh_slot.clone();
-    let kernels = shared.kernels.clone();
-    let weak = shared.weak.clone();
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        rt.block_on(async move {
-            let (events, _rx) = EventBus::new(16);
-            let ssh = Arc::new(SshSession::new(
-                host,
-                port,
-                login,
-                passwords,
-                known_hosts,
-                Arc::new(AutoTrustGate),
-                events,
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_secs(10),
-                2,
-                Some(std::time::Duration::from_secs(15)),
-                3,
-                std::time::Duration::from_millis(300),
-            ));
-            let connect_result = ssh.connect().await;
-            let mut pty = None;
-            let status_text = match &connect_result {
-                Ok(_) => match ssh.pty_open(COLS as u32, ROWS as u32, "xterm-256color").await {
-                    Ok(session) => {
-                        pty = Some(session);
-                        format!("подключено: {}", ssh.host())
-                    }
-                    Err(e) => format!("ошибка pty: {e}"),
-                },
-                Err(e) => format!("ошибка подключения: {e}"),
-            };
-            *ssh_slot.lock().unwrap() = Some(ssh);
-            let connected = pty.is_some();
-            *pty_slot.lock().unwrap() = pty;
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_status(TermStatus {
-                        text: status_text.into(),
-                        connected,
-                    });
-                }
-            });
-        });
-        // Runtime переживает функцию: читатель-таски russh живут в нём.
-        std::mem::forget(rt);
-    });
-    let _ = kernels;
+    spawn_connect(&shared.connect, &shared.pty_slot, &shared.ssh_slot, &shared.weak);
 }
 
 fn wire(shared: &TerminalShared) {
@@ -498,9 +444,60 @@ fn wire(shared: &TerminalShared) {
         });
     }
 
+    // --- Ручной ввод IP / переподключение: единый разрыв + подключение.
+    {
+        let (pty_slot, ssh_slot, weak) = (
+            shared.pty_slot.clone(),
+            shared.ssh_slot.clone(),
+            shared.weak.clone(),
+        );
+        let connect_slot: Arc<Mutex<ConnectParams>> = Arc::new(Mutex::new(
+            shared.connect.lock().unwrap().clone(),
+        ));
+        // Смена host из connect-to должна видеть и reconnect.
+        shared.weak.upgrade().map(|ui| {
+            let connect_slot = connect_slot.clone();
+            let pty_slot = pty_slot.clone();
+            let ssh_slot = ssh_slot.clone();
+            let weak = weak.clone();
+            ui.on_connect_to(move |host| {
+                let host = host.trim().to_string();
+                if host.is_empty() {
+                    return;
+                }
+                disconnect(&pty_slot, &ssh_slot);
+                connect_slot.lock().unwrap().host = host.clone();
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_ip(host.as_str().into());
+                    ui.set_status(TermStatus {
+                        text: format!("подключение к {host}…").into(),
+                        connected: false,
+                    });
+                }
+                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+            });
+        });
+        shared.weak.upgrade().map(|ui| {
+            let connect_slot = connect_slot.clone();
+            let pty_slot = pty_slot.clone();
+            let ssh_slot = ssh_slot.clone();
+            let weak = weak.clone();
+            ui.on_reconnect(move || {
+                let host = connect_slot.lock().unwrap().host.clone();
+                disconnect(&pty_slot, &ssh_slot);
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status(TermStatus {
+                        text: format!("подключение к {host}…").into(),
+                        connected: false,
+                    });
+                }
+                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+            });
+        });
+    }
+
     // --- Закрытие окна: Slint 1.18 не даёт close_requested, отслеживаем
     // видимость в poll-таймере (X-кнопка прячет окно) и рвём соединение.
-    // Было видно → стало не видно: teardown один раз.
     {
         let pty_slot = shared.pty_slot.clone();
         let ssh_slot = shared.ssh_slot.clone();
@@ -518,23 +515,95 @@ fn wire(shared: &TerminalShared) {
                     return;
                 }
                 if flag.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    if let Some(pty) = pty_slot.lock().unwrap().take() {
-                        pty.close();
-                    }
-                    if let Some(ssh) = ssh_slot.lock().unwrap().take() {
-                        std::thread::spawn(move || {
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .expect("tokio runtime");
-                            rt.block_on(async { ssh.disconnect().await });
-                        });
-                    }
+                    disconnect(&pty_slot, &ssh_slot);
                 }
             },
         );
         std::mem::forget(timer);
     }
+}
+
+/// Разрыв: PTY сразу, SSH-сессия — в отдельном потоке.
+fn disconnect(
+    pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
+    ssh_slot: &Arc<Mutex<Option<Arc<SshSession>>>>,
+) {
+    if let Some(pty) = pty_slot.lock().unwrap().take() {
+        pty.close();
+    }
+    if let Some(ssh) = ssh_slot.lock().unwrap().take() {
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async { ssh.disconnect().await });
+        });
+    }
+}
+
+/// Запуск подключения в отдельном потоке (первичный/переподключение/смена IP).
+fn spawn_connect(
+    connect_slot: &Mutex<ConnectParams>,
+    pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
+    ssh_slot: &Arc<Mutex<Option<Arc<SshSession>>>>,
+    weak: &slint::Weak<TermWindow>,
+) {
+    let (host, port, login, passwords, known_hosts) = {
+        let c = connect_slot.lock().unwrap();
+        (c.host.clone(), c.ssh_port, c.login.clone(), c.passwords.clone(), c.known_hosts.clone())
+    };
+    let (pty_slot, ssh_slot, weak) = (pty_slot.clone(), ssh_slot.clone(), weak.clone());
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(async move {
+            let (events, _rx) = EventBus::new(16);
+            let ssh = Arc::new(SshSession::new(
+                host.clone(),
+                port,
+                login,
+                passwords,
+                known_hosts,
+                Arc::new(AutoTrustGate),
+                events,
+                std::time::Duration::from_secs(10),
+                std::time::Duration::from_secs(10),
+                2,
+                Some(std::time::Duration::from_secs(15)),
+                3,
+                std::time::Duration::from_millis(300),
+            ));
+            let connect_result = ssh.connect().await;
+            let mut pty = None;
+            let status_text = match &connect_result {
+                Ok(_) => match ssh.pty_open(COLS as u32, ROWS as u32, "xterm-256color").await {
+                    Ok(session) => {
+                        pty = Some(session);
+                        format!("подключено: {}", ssh.host())
+                    }
+                    Err(e) => format!("ошибка pty: {e}"),
+                },
+                Err(e) => format!("ошибка подключения: {e}"),
+            };
+            *ssh_slot.lock().unwrap() = Some(ssh);
+            let connected = pty.is_some();
+            *pty_slot.lock().unwrap() = pty;
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status(TermStatus {
+                        text: status_text.into(),
+                        connected,
+                    });
+                }
+            });
+        });
+        // Runtime переживает функцию: читатель-таски russh живут в нём.
+        std::mem::forget(rt);
+    });
 }
 
 fn log_key(msg: &str) {
