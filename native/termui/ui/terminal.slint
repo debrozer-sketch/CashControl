@@ -1,0 +1,96 @@
+// Спайк-окно терминала: растровый экран + FocusScope для клавиатуры.
+
+export struct TermStatus {
+    text: string,
+    connected: bool,
+}
+
+export component TermWindow inherits Window {
+    title: "Терминал (spike)";
+    background: #101418;
+    preferred-width: 900px;
+    preferred-height: 560px;
+    forward-focus: keys;
+
+    in property <image> screen;
+    in property <TermStatus> status;
+    in property <int> cols;
+    in property <int> rows;
+
+    callback key-input(KeyEvent) -> bool;
+    callback scroll-lines(int);
+    callback size-changed();
+    callback mouse-press(float, float, bool);
+    callback mouse-drag(float, float);
+    callback mouse-release(float, float);
+    callback mouse-paste();
+
+    changed width => { root.size-changed(); }
+    changed height => { root.size-changed(); }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(e) => {
+            return root.key-input(e) ? accept : reject;
+        }
+        VerticalLayout {
+            spacing: 0px;
+            term-image := Image {
+                source: root.screen;
+                image-rendering: pixelated;
+                vertical-stretch: 1;
+
+                property <length> cell-w: self.width / max(root.cols, 1);
+                property <length> cell-h: self.height / max(root.rows, 1);
+
+                TouchArea {
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            root.mouse-press(
+                                (self.mouse-x / parent.cell-w),
+                                (self.mouse-y / parent.cell-h),
+                                e.modifiers.shift);
+                        }
+                        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                            root.mouse-paste();
+                        }
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                            root.mouse-release(
+                                (self.mouse-x / parent.cell-w),
+                                (self.mouse-y / parent.cell-h));
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.mouse-drag(
+                                (self.mouse-x / parent.cell-w),
+                                (self.mouse-y / parent.cell-h));
+                        }
+                    }
+                    scroll-event(e) => {
+                        root.scroll-lines(e.delta-y > 0 ? 3 : -3);
+                        return accept;
+                    }
+                }
+            }
+            Rectangle {
+                height: 26px;
+                background: root.status.connected ? #14351f : #3a1a1a;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    alignment: start;
+                    Text {
+                        text: root.status.text;
+                        color: root.status.connected ? #b5e0c0 : #e0b0b0;
+                        vertical-alignment: center;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+

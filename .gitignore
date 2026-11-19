@@ -72,3 +72,7 @@ src/cashcontrol/core/native/cashcore.pyd
 
 # cargo
 native/target/
+
+# termui: runtime artifacts
+native/termui_known_hosts*
+native/termui_keys.log
