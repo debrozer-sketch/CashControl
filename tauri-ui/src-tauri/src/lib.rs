@@ -564,7 +564,8 @@ fn get_app_info() -> serde_json::Value {
     serde_json::json!({
         "name": "CashControl",
         "version": env!("CARGO_PKG_VERSION"),
-        "engine": "Tauri v2 + Rust"
+        "engine": "Tauri v2 + Rust",
+        "shots_dir": app_root().join("docs").join("screenshots").display().to_string()
     })
 }
 

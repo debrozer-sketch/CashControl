@@ -2184,8 +2184,37 @@ window.addEventListener("blur", hideHotkeyHint);
 const helpTreeEl = document.getElementById("helpTree");
 const helpContentEl = document.getElementById("helpContent");
 
+let helpShotsDir = null;
+
+async function resolveHelpShots() {
+  if (helpShotsDir !== null || !invoke) return helpShotsDir;
+  try {
+    const info = await invoke("get_app_info");
+    helpShotsDir = info.shots_dir || "";
+  } catch {
+    helpShotsDir = "";
+  }
+  return helpShotsDir;
+}
+
+function fixHelpImages(root) {
+  const dir = helpShotsDir;
+  if (!dir || !root || !window.__TAURI__) return;
+  root.querySelectorAll('img[src^="screenshots/"]').forEach((img) => {
+    const name = img.getAttribute("src").slice("screenshots/".length);
+    try {
+      img.src = __TAURI__.core.convertFileSrc(dir + "/" + name);
+    } catch {}
+  });
+}
+
 function initHelpDialog() {
   if (!helpTreeEl || !helpContentEl || !Array.isArray(window.HELP_TREE)) return;
+  resolveHelpShots().then(() => {
+    if (helpTreeEl.querySelector(".help-tree-item.active")) {
+      fixHelpImages(helpContentEl);
+    }
+  });
   helpTreeEl.innerHTML = "";
   let firstBtn = null;
 
@@ -2193,6 +2222,7 @@ function initHelpDialog() {
     helpTreeEl.querySelectorAll(".help-tree-item.active").forEach((el) => el.classList.remove("active"));
     btn.classList.add("active");
     helpContentEl.innerHTML = pageHtml || "";
+    fixHelpImages(helpContentEl);
     helpContentEl.scrollTop = 0;
   };
 
