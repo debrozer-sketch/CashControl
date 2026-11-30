@@ -50,7 +50,7 @@ LZMAUseSeparateProcess=yes
 
 ; Appearance
 WizardStyle=modern
-SetupIconFile={#SourceDir}\icon.ico
+SetupIconFile={#SourceDir}\bin\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 
 ; Windows version check
@@ -81,9 +81,9 @@ Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\P
 
 [Icons]
 ; Start menu shortcut
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\icon.ico"; Tasks: startmenuicon
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; Tasks: startmenuicon
 ; Desktop shortcut
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 ; Uninstall in Start menu
 Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"; Tasks: startmenuicon
 

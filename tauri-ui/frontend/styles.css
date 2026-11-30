@@ -1684,3 +1684,140 @@ html[data-theme^="vice"] .info-card h3 {
   gap: 8px;
   margin-top: 8px;
 }
+
+/* ── Единое скругление и затухающие разделители для всех модалок ── */
+.modal-box,
+.modal-settings,
+.modal-help,
+.modal-kb,
+.modal-wizard,
+.ctx-menu {
+  border-radius: var(--radius-panel, 12px);
+  border: 1px solid var(--border-primary);
+  overflow: hidden;
+}
+
+.modal-box input,
+.modal-box select,
+.modal-box textarea,
+.lv-toolbar select,
+.lv-toolbar input,
+.kb-head-left select,
+.kb-edit-bar input,
+.kb-key,
+.settings-nav-btn,
+.help-tree-item {
+  border-radius: var(--radius-control, 8px);
+}
+
+/* Убираем сплошные прямые линии у шапок и футеров модалок -> затухающий градиент */
+.settings-head,
+.help-modal-head {
+  position: relative;
+  border-bottom: none;
+  padding: 12px 18px;
+}
+.settings-head::after,
+.help-modal-head::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
+}
+
+.settings-footer {
+  position: relative;
+  border-top: none;
+  padding: 12px 18px;
+}
+.settings-footer::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
+}
+
+/* Боковое меню в Настройках, Конструкторе и Справке — как скруглённая карточка с отступом */
+.settings-layout,
+.help-layout {
+  padding: 10px;
+  gap: 10px;
+  background: var(--bg-primary);
+}
+.settings-sidebar,
+.help-sidebar {
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel, 12px);
+  overflow: hidden;
+  padding: 8px;
+}
+.help-sidebar-title {
+  border-radius: var(--radius-control, 8px);
+  margin-bottom: 6px;
+}
+.settings-pages,
+.help-content {
+  padding: 6px 8px;
+}
+.settings-card {
+  border-radius: var(--radius-panel, 12px);
+}
+
+/* Журнал и логи: скруглённые вкладки-пилюли без прямых стыков */
+.lv-tabs {
+  border-bottom: none;
+  padding: 10px 16px 6px;
+  gap: 8px;
+}
+.lv-tab {
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid transparent;
+  padding: 6px 14px;
+}
+.lv-tab.active {
+  border-color: var(--border-primary);
+  background: var(--bg-surface);
+}
+.lv-toolbar {
+  position: relative;
+  border-bottom: none;
+  padding: 8px 16px 12px;
+}
+.lv-toolbar::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
+}
+
+/* Автономное окно БД и VNC: мягкие затухающие разделители и скругления */
+.db-topbar,
+.vnc-shell-bar {
+  border-bottom: none;
+  position: relative;
+}
+.db-topbar::after,
+.vnc-shell-bar::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
+}
+.db-sidebar {
+  border-right: none;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel, 12px);
+  margin: 8px 0 8px 8px;
+}

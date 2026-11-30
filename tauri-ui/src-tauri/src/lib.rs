@@ -28,7 +28,10 @@ fn find_ancestor(start: &Path, marker: &str) -> Option<PathBuf> {
 fn app_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            if dir.join("version.txt").exists() && dir.join("runtime").exists() {
+            if dir.join("version.txt").exists()
+                || dir.join("bin").join("version.txt").exists()
+                || (dir.join("bin").is_dir() && dir.join("data").is_dir())
+            {
                 return dir.to_path_buf();
             }
             if let Some(found) = find_ancestor(dir, "version.txt") {

@@ -15,9 +15,16 @@ pub fn app_root() -> PathBuf {
         .parent()
         .expect("exe dir")
         .to_path_buf();
-    // dist-раскладка: version.txt + runtime/ рядом с exe (см.
-    // _runtime_layout_root в path_resolver.py).
-    if exe_dir.join("version.txt").exists() && exe_dir.join("runtime").exists() {
+    // dist-раскладка v4: бинарники в <root>\bin\, version.txt рядом с ними.
+    if exe_dir.file_name().map(|n| n == "bin").unwrap_or(false)
+        && exe_dir.join("version.txt").exists()
+    {
+        if let Some(root) = exe_dir.parent() {
+            return root.to_path_buf();
+        }
+    }
+    // exe лежит прямо в корне рядом с version.txt (или старая dist-раскладка).
+    if exe_dir.join("version.txt").exists() {
         return exe_dir;
     }
     // dev: exe в native/target/{debug,release}/... — ищем pyproject.toml вверх.

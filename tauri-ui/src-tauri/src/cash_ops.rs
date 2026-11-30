@@ -1517,6 +1517,7 @@ pub fn launch_terminal(ip: &str, app_root: &Path, data_dir: &Path) -> Result<Str
             candidates.push(dir.join(exe_name));
         }
     }
+    candidates.push(app_root.join("bin").join(exe_name));
     candidates.push(app_root.join(exe_name));
     candidates.push(app_root.join("native").join("target").join("release").join(exe_name));
     candidates.push(app_root.join("native").join("target").join("debug").join(exe_name));
@@ -1619,6 +1620,7 @@ pub fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> Result
             candidates.push(dir.join(exe_name));
         }
     }
+    candidates.push(app_root.join("bin").join(exe_name));
     candidates.push(app_root.join(exe_name));
     candidates.push(app_root.join("native").join("target").join("release").join(exe_name));
     candidates.push(app_root.join("native").join("target").join("debug").join(exe_name));
