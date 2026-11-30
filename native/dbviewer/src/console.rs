@@ -7,15 +7,145 @@ use std::sync::OnceLock;
 
 use crate::consts::HISTORY_LIMIT;
 
-pub const SQL_KEYWORDS: &[&str] = &["SELECT","FROM","WHERE","GROUP","BY","ORDER","HAVING","LIMIT","OFFSET","JOIN","LEFT","RIGHT","INNER","OUTER","FULL","CROSS","ON","AND","OR","NOT","NULL","AS","DISTINCT","INSERT","INTO","VALUES","UPDATE","SET","DELETE","CREATE","TABLE","INDEX","VIEW","DROP","ALTER","BEGIN","COMMIT","ROLLBACK","TRANSACTION","CASE","WHEN","THEN","ELSE","END","UNION","ALL","EXISTS","IN","LIKE","ILIKE","BETWEEN","IS","TRUE","FALSE","CAST","RETURNING","WITH","RECURSIVE","ASC","DESC","PRIMARY","KEY","FOREIGN","REFERENCES","UNIQUE","CHECK","DEFAULT","USING","INTERSECT","EXCEPT","OVER","PARTITION","FILTER"];
-pub const SQL_TYPES: &[&str] = &["INT","INTEGER","BIGINT","SMALLINT","SERIAL","TEXT","VARCHAR","CHAR","BOOLEAN","BOOL","NUMERIC","DECIMAL","REAL","DOUBLE","FLOAT","DATE","TIME","TIMESTAMP","UUID","JSON","JSONB","BYTEA","MONEY","INET","INTERVAL"];
-pub const SQL_FUNCS: &[&str] = &["COUNT","SUM","AVG","MIN","MAX","COALESCE","NULLIF","NOW","CURRENT_DATE","CURRENT_TIMESTAMP","UPPER","LOWER","LENGTH","SUBSTRING","TRIM","ROUND","ABS","GREATEST","LEAST","ARRAY_AGG","STRING_AGG","GENERATE_SERIES","TO_CHAR","TO_DATE","TO_TIMESTAMP","EXTRACT"];
+pub const SQL_KEYWORDS: &[&str] = &[
+    "SELECT",
+    "FROM",
+    "WHERE",
+    "GROUP",
+    "BY",
+    "ORDER",
+    "HAVING",
+    "LIMIT",
+    "OFFSET",
+    "JOIN",
+    "LEFT",
+    "RIGHT",
+    "INNER",
+    "OUTER",
+    "FULL",
+    "CROSS",
+    "ON",
+    "AND",
+    "OR",
+    "NOT",
+    "NULL",
+    "AS",
+    "DISTINCT",
+    "INSERT",
+    "INTO",
+    "VALUES",
+    "UPDATE",
+    "SET",
+    "DELETE",
+    "CREATE",
+    "TABLE",
+    "INDEX",
+    "VIEW",
+    "DROP",
+    "ALTER",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "TRANSACTION",
+    "CASE",
+    "WHEN",
+    "THEN",
+    "ELSE",
+    "END",
+    "UNION",
+    "ALL",
+    "EXISTS",
+    "IN",
+    "LIKE",
+    "ILIKE",
+    "BETWEEN",
+    "IS",
+    "TRUE",
+    "FALSE",
+    "CAST",
+    "RETURNING",
+    "WITH",
+    "RECURSIVE",
+    "ASC",
+    "DESC",
+    "PRIMARY",
+    "KEY",
+    "FOREIGN",
+    "REFERENCES",
+    "UNIQUE",
+    "CHECK",
+    "DEFAULT",
+    "USING",
+    "INTERSECT",
+    "EXCEPT",
+    "OVER",
+    "PARTITION",
+    "FILTER",
+];
+pub const SQL_TYPES: &[&str] = &[
+    "INT",
+    "INTEGER",
+    "BIGINT",
+    "SMALLINT",
+    "SERIAL",
+    "TEXT",
+    "VARCHAR",
+    "CHAR",
+    "BOOLEAN",
+    "BOOL",
+    "NUMERIC",
+    "DECIMAL",
+    "REAL",
+    "DOUBLE",
+    "FLOAT",
+    "DATE",
+    "TIME",
+    "TIMESTAMP",
+    "UUID",
+    "JSON",
+    "JSONB",
+    "BYTEA",
+    "MONEY",
+    "INET",
+    "INTERVAL",
+];
+pub const SQL_FUNCS: &[&str] = &[
+    "COUNT",
+    "SUM",
+    "AVG",
+    "MIN",
+    "MAX",
+    "COALESCE",
+    "NULLIF",
+    "NOW",
+    "CURRENT_DATE",
+    "CURRENT_TIMESTAMP",
+    "UPPER",
+    "LOWER",
+    "LENGTH",
+    "SUBSTRING",
+    "TRIM",
+    "ROUND",
+    "ABS",
+    "GREATEST",
+    "LEAST",
+    "ARRAY_AGG",
+    "STRING_AGG",
+    "GENERATE_SERIES",
+    "TO_CHAR",
+    "TO_DATE",
+    "TO_TIMESTAMP",
+    "EXTRACT",
+];
 
 /// `_WRITE_RE`: запрос, меняющий данные.
 pub fn is_write(sql: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:update|insert|delete|drop|alter|truncate|grant|revoke)\b").unwrap()
+        Regex::new(
+            r"(?is)\b(?:update|insert|delete|drop|alter|truncate|grant|revoke|create|copy|do|call|merge|vacuum)\b|\bselect\b[\s\S]*\binto\b",
+        )
+        .unwrap()
     })
     .is_match(sql)
 }
@@ -110,7 +240,8 @@ pub fn multi_statement(sql: &str) -> bool {
                 cur_has = true;
                 i = j + 1;
                 while i < n {
-                    if c[i] == '$' && i + tl <= n && c[i..i + tl].iter().collect::<String>() == tag {
+                    if c[i] == '$' && i + tl <= n && c[i..i + tl].iter().collect::<String>() == tag
+                    {
                         i += tl;
                         break;
                     }
@@ -178,7 +309,11 @@ impl History {
         }
         self.pos += if up { -1 } else { 1 };
         self.pos = self.pos.clamp(-1, self.items.len() as i32 - 1);
-        Some(if self.pos >= 0 { Some(self.items[self.pos as usize].clone()) } else { None })
+        Some(if self.pos >= 0 {
+            Some(self.items[self.pos as usize].clone())
+        } else {
+            None
+        })
     }
     /// Пункт меню истории: 80 символов, `\n` -> ⏎.
     pub fn menu_labels(&self) -> Vec<String> {
@@ -240,20 +375,29 @@ pub fn candidates(data: &CompletionData, word: &str) -> Vec<String> {
     let mut cands: Vec<String>;
     if let Some((tbl, prefix)) = word.rsplit_once('.') {
         let tbl = tbl.trim().trim_matches('"');
-        let cols = data
-            .idx
-            .get(tbl)
-            .map(|i| &data.columns[*i].1)
-            .or_else(|| {
-                let suf = format!(".{tbl}");
-                data.columns.iter().find(|(k, _)| k.ends_with(&suf)).map(|(_, v)| v)
-            });
+        let cols = data.idx.get(tbl).map(|i| &data.columns[*i].1).or_else(|| {
+            let suf = format!(".{tbl}");
+            data.columns
+                .iter()
+                .find(|(k, _)| k.ends_with(&suf))
+                .map(|(_, v)| v)
+        });
         let lp = prefix.to_lowercase();
         cands = cols
-            .map(|c| c.iter().filter(|x| x.to_lowercase().starts_with(&lp)).cloned().collect())
+            .map(|c| {
+                c.iter()
+                    .filter(|x| x.to_lowercase().starts_with(&lp))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
     } else {
-        cands = data.tables.iter().filter(|t| t.to_lowercase().starts_with(&lw)).cloned().collect();
+        cands = data
+            .tables
+            .iter()
+            .filter(|t| t.to_lowercase().starts_with(&lw))
+            .cloned()
+            .collect();
         if word.is_empty() {
             cands = data.tables.iter().take(200).cloned().collect();
         }
@@ -313,7 +457,11 @@ pub fn highlight(text: &str) -> Vec<Hl> {
     let mut out = vec![Hl::None; chars.len()];
     for (rx, hl) in rules {
         for m in rx.find_iter(text) {
-            for slot in out.iter_mut().take(byte_to_char[m.end()]).skip(byte_to_char[m.start()]) {
+            for slot in out
+                .iter_mut()
+                .take(byte_to_char[m.end()])
+                .skip(byte_to_char[m.start()])
+            {
                 *slot = *hl;
             }
         }
@@ -346,7 +494,11 @@ pub fn highlight_lines(text: &str) -> Vec<Vec<Run>> {
         let line = lines.last_mut().unwrap();
         match line.last_mut() {
             Some(r) if r.hl == cls[i] && r.col + r.text.chars().count() == col => r.text.push(*ch),
-            _ => line.push(Run { col, text: ch.to_string(), hl: cls[i] }),
+            _ => line.push(Run {
+                col,
+                text: ch.to_string(),
+                hl: cls[i],
+            }),
         }
         col += 1;
     }
@@ -383,6 +535,9 @@ mod tests {
         assert!(is_write("drop table x"));
         assert!(!is_write("select * from updates"));
         assert!(is_write("select 1 -- update"));
+        assert!(is_write("create table t (id int)"));
+        assert!(is_write("copy t from program 'id'"));
+        assert!(is_write("select * into backup from t"));
         assert_eq!(preview("a   b\n c"), "a b c");
     }
 
@@ -401,7 +556,7 @@ mod tests {
         assert_eq!(h.navigate(false, false), None);
         h.pos = 2;
         assert_eq!(h.navigate(false, false), Some(Some("a".into()))); // кламп
-        assert!(!h.push("x") == false);
+        assert!(h.push("x"));
         assert!(!h.push("x"));
         for i in 0..150 {
             h.push(&format!("q{i}"));

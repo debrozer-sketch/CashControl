@@ -92,6 +92,22 @@ mod tests {
     }
 
     #[test]
+    fn db_tokens_decrypt() {
+        let key = load_master_key().expect("master key");
+        let cfg = std::fs::read_to_string(crate::paths::config_file()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&cfg).unwrap();
+        let tokens: Vec<String> = v["connection"]["db_passwords_encrypted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().into())
+            .collect();
+        let got = decrypt_passwords(&tokens, &key);
+        println!("db tokens: {} -> {}", tokens.len(), got.len());
+        assert_eq!(got.len(), tokens.len());
+    }
+
+    #[test]
     #[ignore] // живой keystore машины разработчика
     fn real_keystore_decrypts() {
         let key = load_master_key().expect("master key");

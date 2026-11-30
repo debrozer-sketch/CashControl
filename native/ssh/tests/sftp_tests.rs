@@ -27,6 +27,8 @@ struct MockOps {
     opendir_pages: Vec<Vec<(String, FileAttributes)>>,
     page_pos: std::sync::atomic::AtomicUsize,
     fail_readdir_eof: bool,
+    /// Данные для read_chunk: срез [offset..offset+len].
+    read_data: Vec<u8>,
 }
 
 impl MockOps {
@@ -59,8 +61,12 @@ impl SftpOps for MockOps {
         self.mkdir_calls.lock().unwrap().push((path, mode));
         Ok(())
     }
-    async fn rmdir(&self, _path: String) -> Result<(), SftpError> { Ok(()) }
-    async fn remove(&self, _path: String) -> Result<(), SftpError> { Ok(()) }
+    async fn rmdir(&self, _path: String) -> Result<(), SftpError> {
+        Ok(())
+    }
+    async fn remove(&self, _path: String) -> Result<(), SftpError> {
+        Ok(())
+    }
     async fn rename(&self, old: String, new: String) -> Result<(), SftpError> {
         self.rename_calls.lock().unwrap().push((old, new));
         Ok(())
@@ -68,17 +74,28 @@ impl SftpOps for MockOps {
     async fn posix_rename(&self, _old: String, _new: String) -> Result<(), SftpError> {
         Err(SftpError::Protocol("not used in task 1".into()))
     }
-    async fn open(&self, _path: String, _flags: OpenFlags, _attrs: FileAttributes) -> Result<String, SftpError> {
+    async fn open(
+        &self,
+        _path: String,
+        _flags: OpenFlags,
+        _attrs: FileAttributes,
+    ) -> Result<String, SftpError> {
         Ok("h".into())
     }
-    async fn close_handle(&self, _handle: String) -> Result<(), SftpError> { Ok(()) }
-    async fn read(&self, _handle: String, _offset: u64, _len: u32) -> Result<Vec<u8>, SftpError> {
-        Ok(vec![])
+    async fn close_handle(&self, _handle: String) -> Result<(), SftpError> {
+        Ok(())
+    }
+    async fn read(&self, _handle: String, offset: u64, len: u32) -> Result<Vec<u8>, SftpError> {
+        let start = offset.min(self.read_data.len() as u64) as usize;
+        let end = (start + len as usize).min(self.read_data.len());
+        Ok(self.read_data[start..end].to_vec())
     }
     async fn write(&self, _handle: String, _offset: u64, _data: Vec<u8>) -> Result<(), SftpError> {
         Ok(())
     }
-    async fn opendir(&self, _path: String) -> Result<String, SftpError> { Ok("dh".into()) }
+    async fn opendir(&self, _path: String) -> Result<String, SftpError> {
+        Ok("dh".into())
+    }
     async fn readdir(&self, _handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError> {
         use std::sync::atomic::Ordering::SeqCst;
         if self.fail_readdir_eof {
@@ -90,7 +107,9 @@ impl SftpOps for MockOps {
             None => Err(SftpError::Protocol("eof".into())),
         }
     }
-    async fn close_dir(&self, _handle: String) -> Result<(), SftpError> { Ok(()) }
+    async fn close_dir(&self, _handle: String) -> Result<(), SftpError> {
+        Ok(())
+    }
 }
 
 fn sftp() -> cc_ssh::sftp::KernelSftp {
@@ -107,14 +126,8 @@ fn error_tags_match_bridge_contract() {
     assert_eq!(SftpError::Timeout.to_string(), "timeout");
     assert_eq!(SftpError::Cancelled.to_string(), "cancelled");
     assert_eq!(SftpError::NotFound.to_string(), "not_found");
-    assert_eq!(
-        SftpError::PermissionDenied.to_string(),
-        "permission_denied"
-    );
-    assert_eq!(
-        SftpError::Protocol("x".into()).to_string(),
-        "protocol: x"
-    );
+    assert_eq!(SftpError::PermissionDenied.to_string(), "permission_denied");
+    assert_eq!(SftpError::Protocol("x".into()).to_string(), "protocol: x");
 }
 
 // ---- once-слот (вне channel_limit, паритет pty_slots) ----
@@ -122,15 +135,46 @@ fn error_tags_match_bridge_contract() {
 #[test]
 fn slot_single_open_then_already_open() {
     let slots = SftpSlots::default();
-    slots
-        .open()
-        .expect("первый open занимает слот");
-    assert!(matches!(
-        slots.open().err(),
-        Some(SftpError::AlreadyOpen)
-    ));
+    slots.open().expect("первый open занимает слот");
+    assert!(matches!(slots.open().err(), Some(SftpError::AlreadyOpen)));
     slots.close_active("тест");
     slots.open().expect("после close слот свободен");
+}
+
+// ---- потоковые handle-операции (файловый менеджер) ----
+
+#[tokio::test]
+async fn streaming_handle_read_write_close() {
+    let ops = MockOps {
+        read_data: (0u8..=99).collect(),
+        ..Default::default()
+    };
+    let sftp = cc_ssh::sftp::KernelSftp::new(Arc::new(ops));
+
+    let handle = sftp.open_read_handle("/f").await.expect("handle");
+    assert_eq!(handle, "h");
+    assert_eq!(
+        sftp.read_chunk(&handle, 40, 10).await.unwrap(),
+        (40u8..50).collect::<Vec<u8>>()
+    );
+    // EOF за концом файла — пустой ответ, не ошибка.
+    assert!(sftp.read_chunk(&handle, 500, 10).await.unwrap().is_empty());
+    sftp.write_chunk(&handle, 0, vec![9, 9, 9]).await.unwrap();
+    sftp.close_handle(&handle).await.unwrap();
+
+    let w = sftp
+        .open_write_handle("/f", true)
+        .await
+        .expect("handle на запись");
+    assert_eq!(w, "h");
+
+    // mtime и canonicalize: контракт через setstat/stat_follow-канал.
+    sftp.set_mtime("/f", 1_700_000_000).await.unwrap();
+    // Дефолтная реализация canonicalize у мока — ошибка протокола.
+    assert!(matches!(
+        sftp.canonicalize("/f").await,
+        Err(SftpError::Protocol(_))
+    ));
 }
 
 // ---- операции поверх SftpOps ----
@@ -141,18 +185,16 @@ async fn stat_uses_lstat_and_maps_not_found() {
     let sftp = cc_ssh::sftp::KernelSftp::new(mock.clone());
     let meta = sftp.stat("/tmp/x").await.expect("stat ok");
     assert_eq!(meta.size, Some(123));
-    assert_eq!(*mock.lstat_calls.lock().unwrap(), vec!["/tmp/x".to_string()]);
+    assert_eq!(
+        *mock.lstat_calls.lock().unwrap(),
+        vec!["/tmp/x".to_string()]
+    );
 }
 
 #[test]
 fn list_dir_returns_entries_with_types() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let entries = rt.block_on(async {
-        sftp()
-            .list_dir("/tmp")
-            .await
-            .expect("list_dir ok")
-    });
+    let entries = rt.block_on(async { sftp().list_dir("/tmp").await.expect("list_dir ok") });
     assert_eq!(entries.len(), 2);
     let first: &SftpEntry = &entries[0];
     assert_eq!(first.name, "a.txt");
@@ -177,7 +219,10 @@ async fn rename_is_plain_without_overwrite() {
     let mock = Arc::new(MockOps::default());
     let sftp = cc_ssh::sftp::KernelSftp::new(mock.clone());
     sftp.rename("/a", "/b").await.expect("rename ok");
-    assert_eq!(*mock.rename_calls.lock().unwrap(), vec![("/a".to_string(), "/b".to_string())]);
+    assert_eq!(
+        *mock.rename_calls.lock().unwrap(),
+        vec![("/a".to_string(), "/b".to_string())]
+    );
 }
 
 #[tokio::test]
@@ -185,7 +230,9 @@ async fn chmod_and_chown_go_through_setstat() {
     let mock = Arc::new(MockOps::default());
     let sftp = cc_ssh::sftp::KernelSftp::new(mock.clone());
     sftp.chmod("/f", 0o600).await.expect("chmod ok");
-    sftp.chown("/f", Some(1000), Some(1000)).await.expect("chown ok");
+    sftp.chown("/f", Some(1000), Some(1000))
+        .await
+        .expect("chown ok");
 }
 
 // ---- сериализация: вторая операция ждёт первую (Mutex), но
@@ -234,17 +281,26 @@ impl SftpOps for Recorded {
     async fn mkdir(&self, _path: String, _mode: Option<u32>) -> Result<(), SftpError> {
         Ok(())
     }
-    async fn rmdir(&self, _path: String) -> Result<(), SftpError> { Ok(()) }
+    async fn rmdir(&self, _path: String) -> Result<(), SftpError> {
+        Ok(())
+    }
     async fn remove(&self, path: String) -> Result<(), SftpError> {
         self.removed.lock().unwrap().push(path);
         Ok(())
     }
-    async fn rename(&self, _old: String, _new: String) -> Result<(), SftpError> { Ok(()) }
+    async fn rename(&self, _old: String, _new: String) -> Result<(), SftpError> {
+        Ok(())
+    }
     async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError> {
         self.posix_renames.lock().unwrap().push((old, new));
         Ok(())
     }
-    async fn open(&self, path: String, flags: OpenFlags, _a: FileAttributes) -> Result<String, SftpError> {
+    async fn open(
+        &self,
+        path: String,
+        flags: OpenFlags,
+        _a: FileAttributes,
+    ) -> Result<String, SftpError> {
         self.opened.lock().unwrap().push((path.clone(), flags));
         Ok(path)
     }
@@ -267,11 +323,15 @@ impl SftpOps for Recorded {
         self.writes.lock().unwrap().push((handle, offset, data));
         Ok(())
     }
-    async fn opendir(&self, _path: String) -> Result<String, SftpError> { Ok("dh".into()) }
+    async fn opendir(&self, _path: String) -> Result<String, SftpError> {
+        Ok("dh".into())
+    }
     async fn readdir(&self, _handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError> {
         Err(SftpError::Protocol("eof".into()))
     }
-    async fn close_dir(&self, _handle: String) -> Result<(), SftpError> { Ok(()) }
+    async fn close_dir(&self, _handle: String) -> Result<(), SftpError> {
+        Ok(())
+    }
 }
 
 fn temp_file(name: &str, size: usize) -> PathBuf {
@@ -294,7 +354,10 @@ async fn upload_streams_blocks_to_temp_then_posix_rename() {
     let opened = rec.opened.lock().unwrap();
     assert_eq!(opened.len(), 1);
     let (remote_path, flags) = &opened[0];
-    assert!(remote_path.starts_with("/tmp/remote.bin.remfiles-part-"), "temp: {remote_path}");
+    assert!(
+        remote_path.starts_with("/tmp/remote.bin.remfiles-part-"),
+        "temp: {remote_path}"
+    );
     assert!(flags.contains(OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE));
 
     let writes = rec.writes.lock().unwrap();
@@ -343,7 +406,10 @@ async fn upload_cancel_removes_temp_and_does_not_rename() {
     assert!(removed[0].starts_with("/tmp/r.bin.remfiles-part-"));
 
     let progress = sftp.drain_progress();
-    assert!(progress.last().is_some_and(|e| e.cancelled), "событие отмены");
+    assert!(
+        progress.last().is_some_and(|e| e.cancelled),
+        "событие отмены"
+    );
     std::fs::remove_file(&local).unwrap();
 }
 
@@ -354,40 +420,79 @@ async fn posix_rename_unsupported_falls_back_to_remove_plus_rename() {
     }
     #[async_trait::async_trait]
     impl SftpOps for NoPosixRen {
-        async fn lstat(&self, _p: String) -> Result<FileAttributes, SftpError> { Ok(attrs()) }
-        async fn setstat(&self, _p: String, _a: FileAttributes) -> Result<(), SftpError> { Ok(()) }
-        async fn mkdir(&self, _p: String, _m: Option<u32>) -> Result<(), SftpError> { Ok(()) }
-        async fn rmdir(&self, _p: String) -> Result<(), SftpError> { Ok(()) }
+        async fn lstat(&self, _p: String) -> Result<FileAttributes, SftpError> {
+            Ok(attrs())
+        }
+        async fn setstat(&self, _p: String, _a: FileAttributes) -> Result<(), SftpError> {
+            Ok(())
+        }
+        async fn mkdir(&self, _p: String, _m: Option<u32>) -> Result<(), SftpError> {
+            Ok(())
+        }
+        async fn rmdir(&self, _p: String) -> Result<(), SftpError> {
+            Ok(())
+        }
         async fn remove(&self, p: String) -> Result<(), SftpError> {
             self.inner.removed.lock().unwrap().push(p);
             Ok(())
         }
         async fn rename(&self, o: String, n: String) -> Result<(), SftpError> {
-            self.inner.posix_renames.lock().unwrap().push((o.clone(), n.clone()));
+            self.inner
+                .posix_renames
+                .lock()
+                .unwrap()
+                .push((o.clone(), n.clone()));
             Ok(())
         }
         async fn posix_rename(&self, _o: String, _n: String) -> Result<(), SftpError> {
             Err(SftpError::Protocol("extension failed".into()))
         }
-        async fn open(&self, p: String, f: OpenFlags, a: FileAttributes) -> Result<String, SftpError> {
+        async fn open(
+            &self,
+            p: String,
+            f: OpenFlags,
+            a: FileAttributes,
+        ) -> Result<String, SftpError> {
             self.inner.open(p, f, a).await
         }
-        async fn close_handle(&self, h: String) -> Result<(), SftpError> { self.inner.close_handle(h).await }
-        async fn read(&self, h: String, o: u64, l: u32) -> Result<Vec<u8>, SftpError> { self.inner.read(h, o, l).await }
-        async fn write(&self, h: String, o: u64, d: Vec<u8>) -> Result<(), SftpError> { self.inner.write(h, o, d).await }
-        async fn opendir(&self, p: String) -> Result<String, SftpError> { self.inner.opendir(p).await }
-        async fn readdir(&self, h: String) -> Result<Vec<(String, FileAttributes)>, SftpError> { self.inner.readdir(h).await }
-        async fn close_dir(&self, h: String) -> Result<(), SftpError> { self.inner.close_dir(h).await }
+        async fn close_handle(&self, h: String) -> Result<(), SftpError> {
+            self.inner.close_handle(h).await
+        }
+        async fn read(&self, h: String, o: u64, l: u32) -> Result<Vec<u8>, SftpError> {
+            self.inner.read(h, o, l).await
+        }
+        async fn write(&self, h: String, o: u64, d: Vec<u8>) -> Result<(), SftpError> {
+            self.inner.write(h, o, d).await
+        }
+        async fn opendir(&self, p: String) -> Result<String, SftpError> {
+            self.inner.opendir(p).await
+        }
+        async fn readdir(&self, h: String) -> Result<Vec<(String, FileAttributes)>, SftpError> {
+            self.inner.readdir(h).await
+        }
+        async fn close_dir(&self, h: String) -> Result<(), SftpError> {
+            self.inner.close_dir(h).await
+        }
     }
 
-    let rec = Arc::new(NoPosixRen { inner: Recorded::new(vec![]) });
+    let rec = Arc::new(NoPosixRen {
+        inner: Recorded::new(vec![]),
+    });
     let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
     let local = temp_file("cc4_up_fallback.bin", 10);
-    sftp.upload(&local, "/tmp/r.bin", TransferOptions::default(), CancellationToken::new())
-        .await
-        .expect("upload ok через фолбэк");
+    sftp.upload(
+        &local,
+        "/tmp/r.bin",
+        TransferOptions::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("upload ok через фолбэк");
     // фолбэк: remove(new) + rename(temp, new)
-    assert_eq!(rec.inner.removed.lock().unwrap().last().map(String::as_str), Some("/tmp/r.bin"));
+    assert_eq!(
+        rec.inner.removed.lock().unwrap().last().map(String::as_str),
+        Some("/tmp/r.bin")
+    );
     std::fs::remove_file(&local).unwrap();
 }
 
@@ -428,7 +533,9 @@ async fn write_file_atomic_uses_temp_and_posix_rename() {
     assert_eq!(renames[0].1, "/tmp/f.txt");
     // режим выставлен на temp
     let setstats = rec.setstats.lock().unwrap();
-    assert!(setstats.iter().any(|(p, a)| p.starts_with("/tmp/f.txt.remfiles-part-") && a.permissions == Some(0o600)));
+    assert!(setstats
+        .iter()
+        .any(|(p, a)| p.starts_with("/tmp/f.txt.remfiles-part-") && a.permissions == Some(0o600)));
 }
 
 #[tokio::test]
@@ -437,7 +544,10 @@ async fn read_file_within_limit_returns_all() {
     let rec = Arc::new(Recorded::new(payload.clone()));
     let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
 
-    let data = sftp.read_file("/tmp/big.bin", 20_000).await.expect("read ok");
+    let data = sftp
+        .read_file("/tmp/big.bin", 20_000)
+        .await
+        .expect("read ok");
     assert_eq!(data, payload);
 }
 
@@ -461,14 +571,22 @@ async fn progress_queue_is_bounded_and_final_survives() {
     let sftp = cc_ssh::sftp::KernelSftp::new(rec.clone());
     let local = temp_file("cc4_up_flood.bin", 4 * 1024 * 1024); // 128 блоков
 
-    sftp.upload(&local, "/tmp/r.bin", TransferOptions::default(), CancellationToken::new())
-        .await
-        .expect("upload ok");
+    sftp.upload(
+        &local,
+        "/tmp/r.bin",
+        TransferOptions::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("upload ok");
 
     let progress = sftp.drain_progress();
-    assert!(progress.len() <= 33, "cap 32 + финальное: {}", progress.len());
+    assert!(
+        progress.len() <= 33,
+        "cap 32 + финальное: {}",
+        progress.len()
+    );
     let last = progress.last().unwrap();
     assert!(last.done && last.transferred == 4 * 1024 * 1024);
     std::fs::remove_file(&local).unwrap();
 }
-

@@ -1,17 +1,17 @@
 pub mod app;
 pub mod bind;
+pub mod console;
 pub mod consolectl;
 pub mod consts;
 pub mod csv_dlg;
-pub mod panel;
-pub mod tables;
-pub mod console;
 pub mod csv_io;
 pub mod db;
 pub mod format;
 pub mod grid;
+pub mod panel;
 pub mod settings;
 pub mod sql;
+pub mod tables;
 pub mod value;
 slint::include_modules!();
 
@@ -29,7 +29,13 @@ pub struct DbViewer {
 impl DbViewer {
     pub fn new(params: ViewerParams) -> Result<Self, slint::PlatformError> {
         let win = ViewerWindow::new()?;
-        let mono = if cfg!(windows) { "Consolas" } else if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
+        let mono = if cfg!(windows) {
+            "Consolas"
+        } else if cfg!(target_os = "macos") {
+            "Menlo"
+        } else {
+            "DejaVu Sans Mono"
+        };
         win.global::<Pal>().set_mono(mono.into());
         let app = app::App::new(&win, params);
         Ok(DbViewer { win, app })

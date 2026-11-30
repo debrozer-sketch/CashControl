@@ -14,7 +14,7 @@ use russh::client;
 use russh::ChannelMsg;
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::session::{SshError, Shared};
+use crate::session::{Shared, SshError};
 
 /// Результат shell-команды: слитый вывод и код выхода.
 #[derive(Debug, Clone)]
@@ -63,6 +63,7 @@ pub(crate) struct ShellSession {
     shared: Arc<Shared>,
     channel_limit: Arc<Semaphore>,
     channel: Mutex<Option<russh::Channel<client::Msg>>>,
+    run_lock: tokio::sync::Mutex<()>,
     seq: AtomicU64,
     default_timeout: Duration,
 }
@@ -77,6 +78,7 @@ impl ShellSession {
             shared,
             channel_limit,
             channel: Mutex::new(None),
+            run_lock: tokio::sync::Mutex::new(()),
             seq: AtomicU64::new(0),
             default_timeout,
         }
@@ -117,9 +119,13 @@ impl ShellSession {
         command: &str,
         timeout: Option<Duration>,
     ) -> Result<ShellRunResult, SshError> {
-        let _permit = self.channel_limit.clone().acquire_owned().await.map_err(|_| {
-            SshError::Disconnected("пул каналов закрыт".into())
-        })?;
+        let _run_guard = self.run_lock.lock().await;
+        let _permit = self
+            .channel_limit
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| SshError::Disconnected("пул каналов закрыт".into()))?;
         let effective = timeout.unwrap_or(self.default_timeout);
         let seq = self.seq.fetch_add(1, Ordering::SeqCst);
         let token = format!("RF{seq}_{:08x}", seq as u32 ^ 0x9E3779B9);
@@ -134,7 +140,7 @@ impl ShellSession {
             .await
             .is_err()
         {
-            self.abort_channel().await;
+            let _ = channel.close().await;
             return Err(SshError::CommandTimeout);
         }
 
@@ -152,11 +158,11 @@ impl ShellSession {
             }
             let msg = tokio::select! {
                 _ = self.shared.token.cancelled() => {
-                    self.abort_channel().await;
+                    let _ = channel.close().await;
                     return Err(SshError::Disconnected("сессия прервана".into()));
                 }
                 _ = tokio::time::sleep_until(deadline) => {
-                    self.abort_channel().await;
+                    let _ = channel.close().await;
                     return Err(SshError::CommandTimeout);
                 }
                 m = channel.wait() => m,
@@ -167,19 +173,10 @@ impl ShellSession {
                 // "Интерактивный shell завершился"). Close — то же.
                 Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
                     *self.channel.lock().await = None;
-                    return Err(SshError::Disconnected(
-                        "shell-канал закрыт сервером".into(),
-                    ));
+                    return Err(SshError::Disconnected("shell-канал закрыт сервером".into()));
                 }
                 Some(_) => {}
             }
-        }
-    }
-
-    /// Сбросить канал (таймаут/отмена): следующий run откроет новый.
-    async fn abort_channel(&self) {
-        if let Some(ch) = self.channel.lock().await.take() {
-            let _ = ch.close().await;
         }
     }
 }

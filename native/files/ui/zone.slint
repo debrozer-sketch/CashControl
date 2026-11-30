@@ -1,0 +1,543 @@
+import { ListView, LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { Pal, Tips, TabInfo, Crumb, FileRow, ZoneView } from "theme.slint";
+import { IconBtn } from "widgets.slint";
+
+// ---------- вкладки зоны ----------
+component TabBar inherits Rectangle {
+    in property <[TabInfo]> tabs;
+    in property <int> current;
+    in property <bool> active-zone;
+    callback activate(int);
+    callback close(int);
+    callback add();
+    callback menu(int, length, length);
+    height: 34px;
+    background: Pal.bg2;
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Pal.sep;
+    }
+    Flickable {
+        x: 0;
+        width: parent.width - 34px;
+        content-width: root.tabs.length * 168px;
+        HorizontalLayout {
+            alignment: start;
+            for t[i] in root.tabs: Rectangle {
+                width: 168px;
+                background: i == root.current ? Pal.bg : ta.has-hover ? Pal.bg3 : transparent;
+                Rectangle {
+                    y: 0px;
+                    height: 2px;
+                    background: i == root.current ? (root.active-zone ? Pal.accent : Pal.sub) : transparent;
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 4px;
+                    spacing: 6px;
+                    Image {
+                        source: t.kind == 1 ? @image-url("icons/server.svg") : t.kind == 2 ? @image-url("icons/server.svg") : @image-url("icons/pc.svg");
+                        colorize: t.kind == 2 ? Pal.warn : Pal.sub;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: t.title;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        font-weight: i == root.current ? 600 : 400;
+                    }
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3px;
+                        background: cta.has-hover ? Pal.sel : transparent;
+                        Image {
+                            source: @image-url("icons/close.svg");
+                            colorize: Pal.sub;
+                            width: 9px;
+                            height: 9px;
+                        }
+                        cta := TouchArea { clicked => { root.close(i); } }
+                    }
+                }
+                ta := TouchArea {
+                    width: parent.width - 28px;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            if (e.button == PointerEventButton.left) {
+                                root.activate(i);
+                            } else if (e.button == PointerEventButton.right) {
+                                root.menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            } else if (e.button == PointerEventButton.middle) {
+                                root.close(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    IconBtn {
+        x: parent.width - 32px;
+        y: 1px;
+        width: 30px;
+        height: 30px;
+        icon: @image-url("icons/add.svg");
+        tip: "Новая вкладка (Ctrl+T)";
+        clicked => { root.add(); }
+    }
+}
+
+// ---------- адресная строка: крошки <-> правка ----------
+component AddressBar inherits Rectangle {
+    in property <[Crumb]> crumbs;
+    in property <string> path;
+    callback submitted(string);
+    callback crumb(string);
+    callback activate();
+    property <bool> editing: false;
+    height: 30px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.editing ? Pal.accent : Pal.sep;
+    background: Pal.bg;
+    clip: true;
+
+    public function begin-edit() {
+        root.editing = true;
+        ti.text = root.path;
+        ti.focus();
+        ti.select-all();
+    }
+
+    if !root.editing: Flickable {
+        interactive: false;
+        content-width: crumb-row.preferred-width + 12px;
+        content-x: min(0px, self.width - crumb-row.preferred-width - 12px);
+        crumb-row := HorizontalLayout {
+            x: 4px;
+            alignment: start;
+            spacing: 0;
+            for c[i] in root.crumbs: HorizontalLayout {
+                spacing: 0;
+                Rectangle {
+                    width: ct.preferred-width + 12px;
+                    border-radius: 3px;
+                    background: cta.has-hover ? Pal.sel : transparent;
+                    ct := Text {
+                        text: c.label;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        color: i == root.crumbs.length - 1 ? Pal.fg : Pal.sub;
+                        font-weight: i == root.crumbs.length - 1 ? 600 : 400;
+                    }
+                    cta := TouchArea {
+                        clicked => {
+                            root.activate();
+                            root.crumb(c.path);
+                        }
+                    }
+                }
+                if i < root.crumbs.length - 1: Text {
+                    text: "›";
+                    color: Pal.sub;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    // клик по пустому месту -> режим правки
+    if !root.editing: TouchArea {
+        z: -1;
+        clicked => {
+            root.activate();
+            root.begin-edit();
+        }
+    }
+    ti := TextInput {
+        x: root.editing ? 8px : -5000px;
+        width: parent.width - 16px;
+        height: parent.height;
+        vertical-alignment: center;
+        font-size: Pal.fs;
+        color: Pal.fg;
+        single-line: true;
+        accepted => {
+            root.editing = false;
+            root.submitted(self.text);
+        }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.editing = false;
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.editing = false;
+            }
+        }
+    }
+}
+
+// ---------- зона ----------
+export component Zone inherits Rectangle {
+    in property <ZoneView> v;
+    in property <[TabInfo]> tabs;
+    in property <int> tab-current;
+    in property <[Crumb]> crumbs;
+    in property <[FileRow]> rows;
+    in-out property <string> filter-text;
+    callback activate-zone();
+    callback tab-activate(int);
+    callback tab-close(int);
+    callback tab-new();
+    callback tab-menu(int, length, length);
+    callback row-clicked(int, bool, bool);
+    callback row-context(int, length, length);
+    callback header-clicked(int);
+    callback go-back();
+    callback go-forward();
+    callback go-up();
+    callback go-home();
+    callback refresh();
+    callback path-submitted(string);
+    callback crumb-clicked(string);
+    callback connection-menu(length, length);
+    callback favorites-menu(length, length);
+    callback toggle-hidden();
+    callback filter-edited(string);
+    callback retry();
+    callback focus-main();
+    callback list-width-changed(length);
+    // drag-and-drop: координаты — относительно окна
+    callback drag-move(length, length);
+    callback drag-drop(length, length);
+
+    property <length> row-h: 24px;
+    in property <bool> wide: true;
+    background: Pal.bg;
+    border-width: 1px;
+    border-color: root.v.active ? Pal.accent.with-alpha(0.6) : Pal.sep;
+
+    out property <length> list-w: lv.width;
+    changed list-w => { root.list-width-changed(root.list-w); }
+
+    public function edit-address() {
+        addr.begin-edit();
+    }
+
+    // прокрутка списка так, чтобы курсор был виден
+    property <int> cur-row: root.v.cursor-row;
+    changed cur-row => {
+        if (root.v.cursor-row >= 0) {
+            if (root.v.cursor-row * root.row-h < -lv.content-y) {
+                lv.content-y = -root.v.cursor-row * root.row-h;
+            } else if ((root.v.cursor-row + 1) * root.row-h > -lv.content-y + lv.height) {
+                lv.content-y = -((root.v.cursor-row + 1) * root.row-h - lv.height);
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 0;
+        TabBar {
+            tabs: root.tabs;
+            current: root.tab-current;
+            active-zone: root.v.active;
+            activate(i) => { root.activate-zone(); root.tab-activate(i); }
+            close(i) => { root.activate-zone(); root.tab-close(i); }
+            add => { root.activate-zone(); root.tab-new(); }
+            menu(i, x, y) => { root.activate-zone(); root.tab-menu(i, x, y); }
+        }
+        // навигация
+        Rectangle {
+            height: 42px;
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 4px;
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/left.svg"); tip: "Назад (Alt+←)"; enabled: root.v.can-back; clicked => { root.activate-zone(); root.go-back(); } }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/right.svg"); tip: "Вперёд (Alt+→)"; enabled: root.v.can-fwd; clicked => { root.activate-zone(); root.go-forward(); } }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/up.svg"); tip: "Вверх (Backspace)"; enabled: root.v.can-up; clicked => { root.activate-zone(); root.go-up(); } }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/home.svg"); tip: "Домашняя папка"; clicked => { root.activate-zone(); root.go-home(); } }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/refresh.svg"); tip: "Обновить (Ctrl+R)"; clicked => { root.activate-zone(); root.refresh(); } }
+                // источник: ПК / сервер
+                Rectangle {
+                    min-width: 120px;
+                    max-width: 200px;
+                    preferred-width: src-t.preferred-width + 46px;
+                    height: 28px;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: Pal.sep;
+                    background: src-ta.has-hover ? Pal.bg2 : Pal.bg3;
+                    Image {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        source: root.v.source-kind == 0 ? @image-url("icons/pc.svg") : @image-url("icons/server.svg");
+                        colorize: root.v.source-kind == 2 ? Pal.warn : Pal.fg;
+                        width: 14px;
+                        height: 14px;
+                    }
+                    src-t := Text {
+                        x: 28px;
+                        width: parent.width - 46px;
+                        text: root.v.source-label;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        font-weight: 600;
+                    }
+                    Text {
+                        x: parent.width - 16px;
+                        text: "▾";
+                        color: Pal.sub;
+                        vertical-alignment: center;
+                    }
+                    src-ta := TouchArea {
+                        clicked => {
+                            root.activate-zone();
+                            root.connection-menu(self.absolute-position.x, self.absolute-position.y + self.height);
+                        }
+                    }
+                }
+                addr := AddressBar {
+                    horizontal-stretch: 1;
+                    crumbs: root.crumbs;
+                    path: root.v.path;
+                    activate => { root.activate-zone(); }
+                    submitted(p) => { root.path-submitted(p); root.focus-main(); }
+                    crumb(p) => { root.crumb-clicked(p); }
+                }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/star.svg"); tip: "Избранные папки (Ctrl+D — добавить)"; clicked => { root.activate-zone(); root.favorites-menu(self.absolute-position.x - 220px, self.absolute-position.y + self.height); } }
+                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/eye.svg"); tip: "Скрытые файлы (Ctrl+H)"; checked: root.v.show-hidden; clicked => { root.activate-zone(); root.toggle-hidden(); } }
+            }
+        }
+        // фильтр
+        Rectangle {
+            height: 30px;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-bottom: 4px;
+                spacing: 6px;
+                Image {
+                    source: @image-url("icons/filter.svg");
+                    colorize: root.v.filter-active ? Pal.accent : Pal.sub;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                }
+                LineEdit {
+                    text <=> root.filter-text;
+                    placeholder-text: "Фильтр: подстрока или маска (*.log; *.txt | старый*)";
+                    font-size: Pal.fs-hint;
+                    edited(t) => { root.filter-edited(t); }
+                    accepted(_t) => { root.focus-main(); }
+                }
+            }
+        }
+        // заголовок колонок
+        Rectangle {
+            height: 26px;
+            background: Pal.bg2;
+            border-width: 1px;
+            border-color: Pal.sep;
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 6px;
+                spacing: 0;
+                for col[ci] in [ "Имя", "Размер", "Изменён", "Права" ]: Rectangle {
+                    visible: ci < 3 || root.wide;
+                    min-width: ci == 0 ? 60px : ci == 1 ? 84px : ci == 2 ? 136px : (root.wide ? 92px : 0px);
+                    max-width: ci == 0 ? 100000px : ci == 1 ? 84px : ci == 2 ? 136px : (root.wide ? 92px : 0px);
+                    preferred-width: ci == 0 ? 200px : ci == 1 ? 84px : ci == 2 ? 136px : (root.wide ? 92px : 0px);
+                    horizontal-stretch: ci == 0 ? 1 : 0;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 20px;
+                        text: col;
+                        font-weight: 600;
+                        font-size: Pal.fs-hint;
+                        horizontal-alignment: ci == 1 ? right : left;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: parent.width - 14px;
+                        text: root.v.sort-col == ci ? (root.v.sort-asc ? "▲" : "▼") : "";
+                        font-size: 9px;
+                        color: Pal.sub;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.activate-zone(); root.header-clicked(ci); } }
+                }
+            }
+        }
+        // список
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            lv := ListView {
+                for r[i] in root.rows: Rectangle {
+                    height: root.row-h;
+                    background: r.cursor && root.v.active ? Pal.accent.with-alpha(0.22) : r.selected ? Pal.sel : (i == 0 || i != 0) && ta.has-hover ? Pal.bg2.with-alpha(0.7) : transparent;
+                    border-width: r.cursor ? 1px : 0px;
+                    border-color: root.v.active ? Pal.accent : Pal.sub.with-alpha(0.6);
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        spacing: 0;
+                        Rectangle {
+                            width: 22px;
+                            Image {
+                                x: 0;
+                                y: (parent.height - self.height) / 2;
+                                source: r.kind == 1 || r.kind == 4 ? @image-url("icons/folder.svg") : r.kind == 2 ? @image-url("icons/up.svg") : r.kind == 3 ? @image-url("icons/link.svg") : @image-url("icons/file.svg");
+                                colorize: r.kind == 1 || r.kind == 4 ? Pal.warn : r.kind == 2 ? Pal.sub : Pal.sub;
+                                width: 15px;
+                                height: 15px;
+                                opacity: r.hidden ? 0.5 : 1.0;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: r.name;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            font-size: Pal.fs;
+                            font-weight: r.selected ? 700 : (r.kind == 1 || r.kind == 4) ? 600 : 400;
+                            color: r.selected ? Pal.danger : r.hidden ? Pal.sub : Pal.fg;
+                        }
+                        Text {
+                            width: 84px;
+                            text: r.size;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: r.selected ? Pal.danger : Pal.sub;
+                            font-size: Pal.fs-hint;
+                        }
+                        Text {
+                            width: 136px;
+                            text: r.modified;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: Pal.sub;
+                            font-size: Pal.fs-hint;
+                        }
+                        if root.wide: Text {
+                            width: 92px;
+                            text: r.mode;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: Pal.sub;
+                            font-family: Pal.mono;
+                            font-size: 11px;
+                        }
+                        Rectangle { width: 6px; }
+                    }
+                    ta := TouchArea {
+                        property <bool> left-pressed: false;
+                        moved => {
+                            if (self.left-pressed) {
+                                root.drag-move(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                root.activate-zone();
+                                root.focus-main();
+                                self.left-pressed = e.button == PointerEventButton.left;
+                                if (e.button == PointerEventButton.left) {
+                                    root.row-clicked(i, e.modifiers.control, e.modifiers.shift);
+                                } else if (e.button == PointerEventButton.right) {
+                                    root.row-context(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                if (self.left-pressed) {
+                                    root.drag-drop(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                                self.left-pressed = false;
+                            }
+                        }
+                    }
+                }
+            }
+            if root.v.loading: ProgressIndicator {
+                y: 0;
+                width: parent.width;
+                height: 3px;
+                indeterminate: true;
+            }
+            if root.v.error != "": Rectangle {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: err-l.preferred-height + 22px;
+                background: Pal.bg;
+                border-width: 1px;
+                border-color: Pal.danger;
+                border-radius: 6px;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #00000030;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    err-l := Text {
+                        text: root.v.error;
+                        wrap: word-wrap;
+                        color: Pal.danger;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Rectangle {
+                        width: 84px;
+                        height: 26px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Pal.sep;
+                        background: rta.has-hover ? Pal.bg2 : Pal.bg3;
+                        Text { text: "Повторить"; vertical-alignment: center; horizontal-alignment: center; }
+                        rta := TouchArea { clicked => { root.retry(); } }
+                    }
+                }
+            }
+            if root.v.has-tab && root.rows.length == 0 && !root.v.loading && root.v.error == "": Text {
+                text: "Папка пуста";
+                color: Pal.sub;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.v.quick != "": Rectangle {
+                x: 10px;
+                y: parent.height - 30px;
+                width: qt.preferred-width + 20px;
+                height: 24px;
+                background: Pal.accent;
+                border-radius: 4px;
+                qt := Text {
+                    text: root.v.quick;
+                    color: white;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        // статус зоны
+        Rectangle {
+            height: 24px;
+            background: Pal.bg2;
+            Rectangle { y: 0px; height: 1px; background: Pal.sep; }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text { text: root.v.summary; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                Text { text: root.v.selected-summary; color: Pal.danger; font-size: Pal.fs-hint; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

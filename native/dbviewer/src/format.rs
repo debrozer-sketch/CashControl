@@ -40,7 +40,11 @@ pub fn py_float(f: f64) -> String {
         return if f > 0.0 { "inf".into() } else { "-inf".into() };
     }
     if f == 0.0 {
-        return if f.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+        return if f.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
     }
     // `{:e}` даёт кратчайшие значащие цифры: "1.2345e2"
     let e = format!("{f:e}");
@@ -55,7 +59,11 @@ pub fn py_float(f: f64) -> String {
             if n <= exp + 1 {
                 format!("{}{}.0", digits, "0".repeat((exp + 1 - n) as usize))
             } else {
-                format!("{}.{}", &digits[..(exp + 1) as usize], &digits[(exp + 1) as usize..])
+                format!(
+                    "{}.{}",
+                    &digits[..(exp + 1) as usize],
+                    &digits[(exp + 1) as usize..]
+                )
             }
         } else {
             format!("0.{}{}", "0".repeat((-exp - 1) as usize), digits)
@@ -67,7 +75,11 @@ pub fn py_float(f: f64) -> String {
         } else {
             format!("{}.{}", &digits[..1], &digits[1..])
         };
-        format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+        format!(
+            "{sign}{m}e{}{:02}",
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        )
     }
 }
 
@@ -216,7 +228,15 @@ pub fn kind(t: &str) -> Kind {
     }
     let sw = |ps: &[&str]| ps.iter().any(|p| t.starts_with(p));
     if sw(&[
-        "smallint", "integer", "bigint", "int2", "int4", "int8", "oid", "serial", "bigserial",
+        "smallint",
+        "integer",
+        "bigint",
+        "int2",
+        "int4",
+        "int8",
+        "oid",
+        "serial",
+        "bigserial",
         "smallserial",
     ]) {
         Kind::Int
@@ -406,7 +426,6 @@ pub fn human_msg(raw: &str, fallback: &str) -> String {
     }
 }
 
-
 pub fn micros(t: &NaiveTime) -> u32 {
     t.nanosecond() / 1000
 }
@@ -433,7 +452,10 @@ mod tests {
     #[test]
     fn dumps_like_python() {
         let v = json!({"a": 1, "b": [1, 2, {"c": "д"}], "e": [], "f": {}});
-        assert_eq!(py_dumps(&v), r#"{"a": 1, "b": [1, 2, {"c": "д"}], "e": [], "f": {}}"#);
+        assert_eq!(
+            py_dumps(&v),
+            r#"{"a": 1, "b": [1, 2, {"c": "д"}], "e": [], "f": {}}"#
+        );
         let p = py_dumps_indent(&json!({"a": [1, 2], "b": {}}), 2);
         assert_eq!(p, "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}");
     }
@@ -446,7 +468,9 @@ mod tests {
         let d = NaiveDate::from_ymd_opt(2026, 5, 6).unwrap();
         assert_eq!(fmt(&CellValue::Date(d)), "2026-05-06");
         assert_eq!(
-            fmt(&CellValue::Timestamp(d.and_hms_micro_opt(1, 2, 3, 999).unwrap())),
+            fmt(&CellValue::Timestamp(
+                d.and_hms_micro_opt(1, 2, 3, 999).unwrap()
+            )),
             "2026-05-06 01:02:03"
         );
         assert_eq!(fmt(&CellValue::Json(json!([1, "x"]))), r#"[1, "x"]"#);
@@ -475,30 +499,53 @@ mod tests {
         assert_eq!(parse_value("", "integer").unwrap(), None);
         assert_eq!(parse_value(" null ", "text").unwrap(), None);
         assert_eq!(parse_value(" 42 ", "integer").unwrap().unwrap(), "42");
-        assert!(parse_value("abc", "integer").unwrap_err().contains("не разобрать как integer"));
-        assert_eq!(parse_value("12.50", "numeric(10,2)").unwrap().unwrap(), "12.50");
+        assert!(parse_value("abc", "integer")
+            .unwrap_err()
+            .contains("не разобрать как integer"));
+        assert_eq!(
+            parse_value("12.50", "numeric(10,2)").unwrap().unwrap(),
+            "12.50"
+        );
         assert_eq!(parse_value("да", "boolean").unwrap().unwrap(), "true");
         assert_eq!(parse_value("Нет", "boolean").unwrap().unwrap(), "false");
         assert!(parse_value("maybe", "boolean").is_err());
-        assert_eq!(parse_value("2026-01-02", "date").unwrap().unwrap(), "2026-01-02");
-        assert_eq!(parse_value("10:20:30", "time").unwrap().unwrap(), "10:20:30");
         assert_eq!(
-            parse_value("2026-01-02 03:04:05", "timestamp with time zone").unwrap().unwrap(),
+            parse_value("2026-01-02", "date").unwrap().unwrap(),
+            "2026-01-02"
+        );
+        assert_eq!(
+            parse_value("10:20:30", "time").unwrap().unwrap(),
+            "10:20:30"
+        );
+        assert_eq!(
+            parse_value("2026-01-02 03:04:05", "timestamp with time zone")
+                .unwrap()
+                .unwrap(),
             "2026-01-02 03:04:05+00:00"
         );
         assert_eq!(
-            parse_value("2026-01-02T03:04:05Z", "timestamp").unwrap().unwrap(),
+            parse_value("2026-01-02T03:04:05Z", "timestamp")
+                .unwrap()
+                .unwrap(),
             "2026-01-02 03:04:05+00:00"
         );
         assert_eq!(
-            parse_value("2026-01-02 03:04:05+03:00", "timestamptz").unwrap().unwrap(),
+            parse_value("2026-01-02 03:04:05+03:00", "timestamptz")
+                .unwrap()
+                .unwrap(),
             "2026-01-02 03:04:05+03:00"
         );
-        assert_eq!(parse_value(r#"{"a":1}"#, "jsonb").unwrap().unwrap(), r#"{"a": 1}"#);
+        assert_eq!(
+            parse_value(r#"{"a":1}"#, "jsonb").unwrap().unwrap(),
+            r#"{"a": 1}"#
+        );
         assert!(parse_value("{oops", "json").is_err());
         // текст не обрезается
         assert_eq!(parse_value("  hi ", "text").unwrap().unwrap(), "  hi ");
-        assert_eq!(parse_value("1e3", "double precision").unwrap().unwrap(), "1000.0");
+        assert_eq!(
+            parse_value("1e3", "double precision").unwrap().unwrap(),
+            "1000.0"
+        );
     }
 
     #[test]

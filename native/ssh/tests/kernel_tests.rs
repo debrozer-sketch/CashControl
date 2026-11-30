@@ -60,9 +60,7 @@ fn error_classification_display() {
     // Классификация ошибок: сеть vs аутентификация vs хост-ключ —
     // разные типы (дефект 3.x: всё сливалось в один текст).
     assert!(matches!(
-        SshError::ConnectTimeout {
-            host: "h".into()
-        },
+        SshError::ConnectTimeout { host: "h".into() },
         SshError::ConnectTimeout { .. }
     ));
     assert!(SshError::AuthFailed { attempts: 3 }

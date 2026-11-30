@@ -37,7 +37,10 @@ fn parse_full_output() {
     assert_eq!(probe.hostname.as_deref(), Some("register-01"));
     assert_eq!(probe.os_type.as_deref(), Some("tinycore"));
     assert_eq!(probe.os_version.as_deref(), Some("10.1"));
-    assert_eq!(probe.cpu_model.as_deref(), Some("Intel(R) Core(TM) i5-4570 CPU @ 3.20GHz"));
+    assert_eq!(
+        probe.cpu_model.as_deref(),
+        Some("Intel(R) Core(TM) i5-4570 CPU @ 3.20GHz")
+    );
     assert_eq!(probe.cpu_cores.as_deref(), Some("4"));
 }
 

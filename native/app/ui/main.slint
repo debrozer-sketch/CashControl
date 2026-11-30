@@ -1,11 +1,37 @@
 // CashControl — main window (Rust + Slint 1.18)
 // Геометрия снята со скриншота референса (клиентская область 960x639,
 // начало координат = внутренний левый верхний угол окна) и из PySide6-кода.
-import { ScrollView, TextEdit, ComboBox, ListView } from "std-widgets.slint";
+import { ScrollView, TextEdit, ComboBox, ListView, CheckBox } from "std-widgets.slint";
 
 export struct CashTab { ip: string, status: string }
+// Вставка из буфера: Slint матчит Ctrl+V по символу раскладки («v»);
+// на русской раскладке та же клавиша даёт «м», и штатная паста не
+// срабатывает. Ловим оба варианта и вызываем paste() сами.
+component PasteInput inherits TextInput {
+    key-pressed(e) => {
+        if e.modifiers.control && (e.text == "v" || e.text == "V" || e.text == "м" || e.text == "М" || e.text == "\u{16}") {
+            self.paste();
+            accept
+        } else {
+            reject
+        }
+    }
+}
+
+component PasteEdit inherits TextEdit {
+    key-pressed(e) => {
+        if e.modifiers.control && (e.text == "v" || e.text == "V" || e.text == "м" || e.text == "М" || e.text == "\u{16}") {
+            self.paste();
+            accept
+        } else {
+            reject
+        }
+    }
+}
+
 export struct InfoRow { label: string, value: string, style: string }
 export struct HistoryEntry { icon: string, time: string, message: string }
+export struct CommandEntry { name: string, description: string, confirm: bool }
 struct ToolItem { id: string, icon: string, label: string }
 struct LegendItem { key: string, text: string }
 
@@ -166,7 +192,7 @@ component TabItem inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if root.editing : TextInput {
+        if root.editing : PasteInput {
             text: root.ip;
             font-size: 12px;
             color: Theme.text;
@@ -581,7 +607,7 @@ component StatusBar inherits Rectangle {
 
 // ══════════════════════════════════════════════════════════════════════
 export component CashControlWindow inherits Window {
-    title: "CashControl v3.8.8_beta1";
+    title: "CashControl v4.0.0_alpha_1";
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -589,6 +615,7 @@ export component CashControlWindow inherits Window {
     default-font-family: "Segoe UI";
     default-font-size: 12px;
     background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
 
     in-out property <[CashTab]> tabs: [
         { ip: "172.18.105.97", status: "ok" },
@@ -642,6 +669,15 @@ export component CashControlWindow inherits Window {
     in-out property <bool> reboot-open: false;
     in-out property <string> reboot-ip: "";
     callback reboot-confirm();
+    // Меню команд (F8 / тулбар «Команды»).
+    in-out property <bool> commands-open: false;
+    in property <[CommandEntry]> command-list;
+    in-out property <bool> command-confirm-open: false;
+    in-out property <string> command-confirm-name: "";
+    in-out property <int> command-pending-index: -1;
+    in-out property <bool> delete-armed: false;
+    callback command-run(int);
+    callback commands-editor();
     in-out property <bool> tab-menu-open: false;
     in-out property <int> tab-menu-index: -1;
 
@@ -995,7 +1031,7 @@ export component CashControlWindow inherits Window {
                     border-width: 1px;
                     border-color: add-ip.text != "" ? Theme.accent : Theme.plate-border;
                     border-radius: 6px;
-                    add-ip := TextInput {
+                    add-ip := PasteInput {
                         x: 10px;
                         width: parent.width - 20px;
                         font-size: 13px;
@@ -1122,6 +1158,93 @@ export component CashControlWindow inherits Window {
         }
     }
 
+    // Меню команд (паритет _on_commands_clicked v3): список действий +
+    // пункт конструктора внизу.
+    if root.commands-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        cm-catch := TouchArea { clicked => { root.commands-open = false; } }
+        Rectangle {
+            x: clamp(70px, 0px, parent.width - 320px);
+            y: 47px;
+            width: 320px;
+            height: cm-col.preferred-height + 8px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.plate-border;
+            border-radius: 8px;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000033;
+            cm-col := VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+                if root.command-list.length == 0 : MenuItem {
+                    label: "Нет команд — создайте в конструкторе";
+                }
+                for c[idx] in root.command-list : MenuItem {
+                    label: c.description == "" ? c.name : c.description;
+                    clicked => {
+                        root.commands-open = false;
+                        if (c.confirm) {
+                            root.command-confirm-name = c.description == "" ? c.name : c.description;
+                            root.command-pending-index = idx;
+                            root.command-confirm-open = true;
+                        } else {
+                            root.command-run(idx);
+                        }
+                    }
+                }
+                if root.command-list.length > 0 : Rectangle { height: 1px; background: Theme.sep-soft; }
+                MenuItem { label: "Конструктор команд:";
+                    clicked => { root.commands-open = false; root.commands-editor(); } }
+            }
+        }
+    }
+
+    // Подтверждение команды с requires_confirmation.
+    if root.command-confirm-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        cc-catch := TouchArea { clicked => { root.command-confirm-open = false; fs.focus(); } }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 360px;
+            height: 150px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.plate-border;
+            border-radius: 8px;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000044;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                Text { text: "Подтверждение"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                Text { text: "Выполнить «" + root.command-confirm-name + "» на кассе " + root.reboot-ip + "?"; font-size: 12px; color: Theme.text-3; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 88px; height: 30px;
+                        border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                        TouchArea { clicked => { root.command-confirm-open = false; fs.focus(); } }
+                        Text { text: "Отмена"; font-size: 12px; color: Theme.text;
+                            vertical-alignment: center; horizontal-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 110px; height: 30px;
+                        background: cc-yes-ta.has-hover ? #1a92e0 : Theme.accent;
+                        border-radius: 6px;
+                        cc-yes-ta := TouchArea { clicked => { root.command-confirm-open = false; root.command-run(root.command-pending-index); fs.focus(); } }
+                        Text { text: "Выполнить"; font-size: 12px; color: #FFFFFF;
+                            vertical-alignment: center; horizontal-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
     // TOFU: подтверждение ключа хоста. Модальное затемнение + карточка.
     if root.hostkey-visible : Rectangle {
         width: parent.width;
@@ -1217,6 +1340,7 @@ export component VncWindow inherits Window {
     preferred-width: 720px;
     preferred-height: 540px;
     background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
     default-font-family: "Segoe UI";
     default-font-size: 12px;
 
@@ -1281,6 +1405,7 @@ export component SettingsWindow inherits Window {
     preferred-width: 780px;
     preferred-height: 540px;
     background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
     default-font-family: "Segoe UI";
     default-font-size: 12px;
 
@@ -1367,11 +1492,11 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "Логин:"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
                                     edited => { root.ssh-login = self.text; } vertical-alignment: center; color: Theme.text; } }
                             FLabel { text: "Порт:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
                                     edited => { root.ssh-port = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         HorizontalLayout { spacing: 8px;
@@ -1385,7 +1510,7 @@ export component SettingsWindow inherits Window {
                         CardHint { text: "Отключите, чтобы новый ключ сервера принимался без диалога"; }
                         Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
                         Rectangle { height: 90px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                            PasteEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
                                 text: root.ssh-pwds; edited => { root.ssh-pwds = self.text; } } }
                         CardHint { text: "Один пароль на строку; хранятся в шифрованном виде"; }
                     }
@@ -1398,16 +1523,16 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "Логин:"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-login;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.db-login;
                                     edited => { root.db-login = self.text; } vertical-alignment: center; color: Theme.text; } }
                             FLabel { text: "Порт:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-port;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.db-port;
                                     edited => { root.db-port = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
                         Rectangle { height: 90px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                            PasteEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
                                 text: root.db-pwds; edited => { root.db-pwds = self.text; } } }
                         CardHint { text: "Если пароля нет — используйте SSH-пароль"; }
                     }
@@ -1428,29 +1553,29 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "KiTTY (SSH):"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
                                     edited => { root.ssh-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "VNC клиент:"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
                                     edited => { root.vnc-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "WinSCP:"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
                                     edited => { root.winscp-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         HorizontalLayout { spacing: 8px;
                             FLabel { text: "PostgreSQL:"; }
                             Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-path;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.db-path;
                                     edited => { root.db-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                             FLabel { text: "Аргументы:"; }
                             Rectangle { width: 180px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.db-args;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.db-args;
                                     edited => { root.db-args = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         CardHint { text: "Пусто → bundled клиент из soft/. Шаблон DB: {host} {port} {login} {db_port} {db_login} {display}"; }
@@ -1474,7 +1599,7 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout { spacing: 12px;
                             FLabel { text: "Порт VNC:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-port;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.vnc-port;
                                     edited => { root.vnc-port = self.text; } vertical-alignment: center; color: Theme.text; } }
                             FLabel { text: "Качество:"; }
                             ComboBox { width: 140px; height: 26px; model: ["Auto", "High", "Medium", "Low", "Custom"];
@@ -1522,17 +1647,17 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout { spacing: 12px;
                             FLabel { text: "Макс. вкладок:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.max-tabs;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.max-tabs;
                                     edited => { root.max-tabs = self.text; } vertical-alignment: center; color: Theme.text; } }
                             FLabel { text: "Кэш инфо, с:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.cache-ttl;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.cache-ttl;
                                     edited => { root.cache-ttl = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         HorizontalLayout { spacing: 12px;
                             FLabel { text: "Потоки инфо:"; }
                             FPort {
-                                TextInput { x: 8px; width: parent.width - 16px; text: root.workers;
+                                PasteInput { x: 8px; width: parent.width - 16px; text: root.workers;
                                     edited => { root.workers = self.text; } vertical-alignment: center; color: Theme.text; } }
                         }
                         CardHint { text: "Вкладки: 1–50; кэш: 10–3600 с; потоки: 1–8"; }
@@ -1601,6 +1726,7 @@ export component SettingsWindow inherits Window {
     }
 }
 // ── Мастер первого запуска (паритет setup_wizard/wizard.py) ──
+
 export component WizardWindow inherits Window {
     title: "Настройка CashControl";
     min-width: 540px;
@@ -1608,6 +1734,7 @@ export component WizardWindow inherits Window {
     preferred-width: 660px;
     preferred-height: 580px;
     background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
     default-font-family: "Segoe UI";
     default-font-size: 12px;
 
@@ -1658,16 +1785,16 @@ export component WizardWindow inherits Window {
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "Логин:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-login;
                                 edited => { root.ssh-login = self.text; } vertical-alignment: center; color: Theme.text; } }
                         Text { width: 70px; text: "Порт:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { width: 90px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-port;
                                 edited => { root.ssh-port = self.text; } vertical-alignment: center; color: Theme.text; } }
                     }
                     Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
                     Rectangle { vertical-stretch: 1; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                        TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                        PasteEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
                             text: root.ssh-pwds; edited => { root.ssh-pwds = self.text; } } }
                     Text { text: "Один пароль на строку"; font-size: 11px; color: Theme.text-3; }
                 }
@@ -1682,16 +1809,16 @@ export component WizardWindow inherits Window {
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "Логин:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.db-login;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.db-login;
                                 edited => { root.db-login = self.text; } vertical-alignment: center; color: Theme.text; } }
                         Text { width: 70px; text: "Порт:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { width: 90px; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.db-port;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.db-port;
                                 edited => { root.db-port = self.text; } vertical-alignment: center; color: Theme.text; } }
                     }
                     Text { text: "Пароли:"; font-size: 12px; font-weight: 600; color: Theme.text; }
                     Rectangle { vertical-stretch: 1; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                        TextEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
+                        PasteEdit { x: 8px; width: parent.width - 16px; height: parent.height - 8px; y: 4px;
                             text: root.db-pwds; edited => { root.db-pwds = self.text; } } }
                 }
             }
@@ -1704,19 +1831,19 @@ export component WizardWindow inherits Window {
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "KiTTY:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.ssh-path;
                                 edited => { root.ssh-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                     }
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "VNC:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.vnc-path;
                                 edited => { root.vnc-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                     }
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "WinSCP:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.winscp-path;
                                 edited => { root.winscp-path = self.text; } vertical-alignment: center; color: Theme.text; } }
                     }
                     HorizontalLayout { spacing: 8px;
@@ -1741,7 +1868,7 @@ export component WizardWindow inherits Window {
                     HorizontalLayout { spacing: 8px;
                         Text { width: 100px; text: "IP кассы:"; vertical-alignment: center; color: Theme.text; }
                         Rectangle { horizontal-stretch: 1; height: 26px; border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
-                            TextInput { x: 8px; width: parent.width - 16px; text: root.check-ip;
+                            PasteInput { x: 8px; width: parent.width - 16px; text: root.check-ip;
                                 edited => { root.check-ip = self.text; } vertical-alignment: center; color: Theme.text; } }
                         Rectangle {
                             width: 120px; height: 26px;
@@ -1832,6 +1959,7 @@ export component DbWindow inherits Window {
     min-width: 860px;
     min-height: 520px;
     background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
 
     in property <string> ip;
     in property <string> host-label;
@@ -1918,7 +2046,7 @@ export component DbWindow inherits Window {
             VerticalLayout {
                 padding: 8px;
                 spacing: 6px;
-                TextEdit {
+                PasteEdit {
                     text <=> root.console-sql;
                     font-size: 13px;
                 }
@@ -1973,7 +2101,7 @@ export component DbWindow inherits Window {
                             padding-right: 6px;
                             spacing: 4px;
                             Text { text: "⌕"; width: 16px; color: Theme.text-3; vertical-alignment: center; }
-                            TextInput {
+                            PasteInput {
                                 text <=> root.search-text;
                                 font-size: 13px;
                                 vertical-alignment: center;
@@ -2050,7 +2178,7 @@ export component DbWindow inherits Window {
                             border-color: Theme.plate-border;
                             background: Theme.window-bg;
                             horizontal-stretch: 1;
-                            TextInput {
+                            PasteInput {
                                 text <=> root.filter-text;
                                 x: 8px;
                                 width: parent.width - 16px;
@@ -2186,4 +2314,635 @@ export component DbWindow inherits Window {
         }
     }
 
+}
+
+component FLabel2 inherits Text {
+    font-size: 12px;
+    color: Theme.text;
+    vertical-alignment: center;
+}
+
+// ── Просмотр логов (паритет logs_viewer.py v3): файл + уровень +
+// поиск + хвост файла; содержимое фильтруется на стороне Rust ──
+export component LogsWindow inherits Window {
+    title: "Логи — CashControl";
+    preferred-width: 900px;
+    preferred-height: 620px;
+    background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
+
+    in property <[string]> files;
+    in property <int> file-index;
+    in property <int> level-index: 0;
+    in-out property <string> search;
+    in property <string> content;
+    callback file-changed(int);
+    callback level-changed(int);
+    callback search-changed(string);
+    callback refresh();
+    callback open-folder();
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            height: 28px;
+            FLabel2 { text: "Файл:"; width: 44px; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: root.files;
+                current-index: root.file-index;
+                selected(text) => { root.file-changed(self.current-index); }
+            }
+            FLabel2 { text: "Уровень:"; width: 60px; }
+            ComboBox {
+                width: 110px;
+                model: ["Все", "ERROR", "WARNING", "INFO", "DEBUG"];
+                current-index: root.level-index;
+                selected(text) => { root.level-changed(self.current-index); }
+            }
+            Rectangle {
+                width: 180px; height: 26px;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                background: Theme.card-bg;
+                se := PasteInput {
+                    x: 6px; width: parent.width - 12px;
+                    vertical-alignment: center;
+                    font-size: 12px;
+                    color: Theme.text;
+                    text: root.search;
+                    edited() => { root.search = self.text; root.search-changed(self.text); }
+                }
+                if root.search == "": Rectangle {
+                    x: 6px;
+                    Text { text: "поиск…"; color: Theme.text-3; font-size: 12px; }
+                }
+            }
+            Rectangle {
+                width: 92px; height: 26px;
+                background: r-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                r-ta := TouchArea { clicked => { root.refresh(); } }
+                Text { text: "Обновить"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; font-size: 12px; }
+            }
+            Rectangle {
+                width: 110px; height: 26px;
+                background: f-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                f-ta := TouchArea { clicked => { root.open-folder(); } }
+                Text { text: "Открыть папку"; vertical-alignment: center; horizontal-alignment: center; color: Theme.text; font-size: 12px; }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.card-bg;
+            border-width: 1px; border-color: Theme.card-border; border-radius: 6px;
+            clip: true;
+            ScrollView {
+                VerticalLayout {
+                    padding: 8px;
+                    PasteInput {
+                        read-only: true;
+                        wrap: no-wrap;
+                        font-family: "Consolas";
+                        font-size: 12px;
+                        color: Theme.text;
+                        text: root.content;
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// ── Результат команды (паритет command_result_dialog.py): вывод +
+// статус, монопространственный текст ──
+export component CommandResultWindow inherits Window {
+    title: root.result-title;
+    preferred-width: 640px;
+    preferred-height: 480px;
+    background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
+
+    in property <string> result-title;
+    in property <string> content;
+    in property <bool> ok;
+    callback closed();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        Text {
+            text: root.ok ? "Выполнено успешно" : "Завершено с ошибкой";
+            font-size: 13px;
+            font-weight: 700;
+            color: root.ok ? Theme.accent : Theme.error;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.card-bg;
+            border-width: 1px; border-color: Theme.card-border; border-radius: 6px;
+            clip: true;
+            ScrollView {
+                VerticalLayout {
+                    padding: 8px;
+                    PasteInput {
+                        read-only: true;
+                        wrap: no-wrap;
+                        font-family: "Consolas";
+                        font-size: 12px;
+                        color: Theme.text;
+                        text: root.content;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 110px;
+                background: cr-ta.has-hover ? #1a92e0 : Theme.accent;
+                border-radius: 6px;
+                cr-ta := TouchArea { clicked => { root.closed(); } }
+                Text { text: "Закрыть"; font-size: 12px; color: #FFFFFF;
+                    vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+    }
+}
+
+// ── Конструктор команд (паритет command_editor.py v3, только SSH):
+// список JSON-файлов слева, форма справа; режимы просмотр/редактирование ──
+export struct CommandFormItem {
+    name: string,
+    description: string,
+    timeout: string,
+    confirm: bool,
+    show-output: bool,
+    commands: string,
+}
+
+export component CommandEditorWindow inherits Window {
+    title: "Конструктор команд — CashControl";
+    preferred-width: 860px;
+    preferred-height: 560px;
+    background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
+
+    in property <[string]> items;
+    in property <int> item-index: -1;
+    in property <bool> editing: false;
+    in-out property <CommandFormItem> form;
+    in property <string> form-error;
+    in-out property <bool> delete-armed: false;
+    callback selected(int);
+    callback new-command();
+    callback edit-command();
+    callback delete-command();
+    callback save-requested();
+    callback cancel-edit();
+    callback closed();
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+
+        // Список команд
+        VerticalLayout {
+            width: 240px;
+            spacing: 8px;
+            Text { text: "Команды (SSH):"; font-size: 12px; color: Theme.text-2; }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border; border-radius: 6px;
+                clip: true;
+                ListView {
+                    for it[ce-index] in root.items : Rectangle {
+                        height: 28px;
+                        background: ce-ta.has-hover ? Theme.hover : transparent;
+                        ce-ta := TouchArea {
+                            clicked => {
+                                if (!root.editing) { root.selected(ce-index); }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 6px;
+                            Text {
+                                text: it;
+                                font-size: 12px;
+                                color: ce-index == root.item-index ? Theme.accent : Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                height: 28px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: n-ta.has-hover ? Theme.hover : Theme.card-bg;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                    n-ta := TouchArea { enabled: !root.editing; clicked => { root.new-command(); } }
+                    Text { text: "Новая"; font-size: 12px; color: root.editing ? Theme.text-3 : Theme.text;
+                        vertical-alignment: center; horizontal-alignment: center; opacity: root.editing ? 0.5 : 1; }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: d-ta.has-hover ? Theme.hover : Theme.card-bg;
+                    border-width: 1px; border-color: root.delete-armed ? Theme.error : Theme.plate-border; border-radius: 6px;
+                    d-ta := TouchArea { enabled: !root.editing; clicked => { root.delete-command(); } }
+                    Text { text: root.delete-armed ? "Точно?" : "Удалить"; font-size: 12px; color: root.editing ? Theme.text-3 : (root.delete-armed ? Theme.error : Theme.text);
+                        vertical-alignment: center; horizontal-alignment: center; opacity: root.editing ? 0.5 : 1; }
+                }
+            }
+        }
+
+        // Форма
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px; height: 26px;
+                FLabel2 { text: "Имя (ID):"; width: 100px; }
+                Rectangle {
+                    horizontal-stretch: 1; height: 26px;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                    background: root.editing ? Theme.card-bg : Theme.hover;
+                    PasteInput {
+                        x: 6px; width: parent.width - 12px;
+                        vertical-alignment: center; font-size: 12px; color: Theme.text;
+                        read-only: !root.editing;
+                        text: root.form.name;
+                        edited() => { root.form.name = self.text; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px; height: 26px;
+                FLabel2 { text: "Описание:"; width: 100px; }
+                Rectangle {
+                    horizontal-stretch: 1; height: 26px;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                    background: root.editing ? Theme.card-bg : Theme.hover;
+                    PasteInput {
+                        x: 6px; width: parent.width - 12px;
+                        vertical-alignment: center; font-size: 12px; color: Theme.text;
+                        read-only: !root.editing;
+                        text: root.form.description;
+                        edited() => { root.form.description = self.text; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px; height: 26px;
+                FLabel2 { text: "Таймаут (сек):"; width: 100px; }
+                Rectangle {
+                    width: 90px; height: 26px;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                    background: root.editing ? Theme.card-bg : Theme.hover;
+                    PasteInput {
+                        x: 6px; width: parent.width - 12px;
+                        vertical-alignment: center; font-size: 12px; color: Theme.text;
+                        read-only: !root.editing;
+                        text: root.form.timeout;
+                        edited() => { root.form.timeout = self.text; }
+                    }
+                }
+                CheckBox {
+                    checked: root.form.confirm;
+                    toggled => { root.form.confirm = self.checked; }
+                    enabled: root.editing;
+                    text: "Требует подтверждения";
+                }
+                CheckBox {
+                    checked: root.form.show-output;
+                    toggled => { root.form.show-output = self.checked; }
+                    enabled: root.editing;
+                    text: "Показывать вывод";
+                }
+            }
+            Text {
+                text: "Команды (по одной на строку, выполняются по SSH последовательно, остановка по первой ошибке):";
+                font-size: 11px; color: Theme.text-3; wrap: word-wrap;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: root.editing ? Theme.card-bg : Theme.hover;
+                border-width: 1px; border-color: Theme.card-border; border-radius: 6px;
+                clip: true;
+                ScrollView {
+                    VerticalLayout {
+                        padding: 6px;
+                        PasteInput {
+                            read-only: !root.editing;
+                            wrap: no-wrap;
+                            font-family: "Consolas";
+                            font-size: 12px;
+                            color: Theme.text;
+                            text: root.form.commands;
+                            edited() => { root.form.commands = self.text; }
+                        }
+                    }
+                }
+            }
+            if root.form-error != "": Text {
+                text: root.form-error;
+                font-size: 12px; color: Theme.error; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                if root.editing : Rectangle {
+                    width: 96px;
+                    background: c-ta.has-hover ? Theme.hover : Theme.card-bg;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                    c-ta := TouchArea { clicked => { root.cancel-edit(); } }
+                    Text { text: "Отмена"; font-size: 12px; color: Theme.text;
+                        vertical-alignment: center; horizontal-alignment: center; }
+                }
+                if root.editing : Rectangle {
+                    width: 110px;
+                    background: s-ta.has-hover ? #1a92e0 : Theme.accent;
+                    border-radius: 6px;
+                    s-ta := TouchArea { clicked => { root.save-requested(); } }
+                    Text { text: "Сохранить"; font-size: 12px; color: #FFFFFF;
+                        vertical-alignment: center; horizontal-alignment: center; }
+                }
+                if !root.editing : Rectangle {
+                    width: 110px;
+                    background: e-ta.has-hover ? #1a92e0 : Theme.accent;
+                    border-radius: 6px;
+                    e-ta := TouchArea { enabled: root.item-index >= 0; clicked => { root.edit-command(); } }
+                    Text { text: "Редактировать"; font-size: 12px; color: #FFFFFF;
+                        vertical-alignment: center; horizontal-alignment: center; opacity: root.item-index >= 0 ? 1 : 0.5; }
+                }
+                if !root.editing : Rectangle {
+                    width: 96px;
+                    background: x-ta.has-hover ? Theme.hover : Theme.card-bg;
+                    border-width: 1px; border-color: Theme.plate-border; border-radius: 6px;
+                    x-ta := TouchArea { clicked => { root.closed(); } }
+                    Text { text: "Закрыть"; font-size: 12px; color: Theme.text;
+                        vertical-alignment: center; horizontal-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+// ── Виртуальная клавиатура кассы (паритет virtual_keyboard.py v3):
+// клик по кнопке шлёт xdotool key по SSH. Режим редактора — клик по
+// кнопке выбирает её, форма снизу правит подпись и действие ──
+export struct KbBtn {
+    text: string,
+    action: string,
+    row: int,
+    col: int,
+}
+
+export component KeyboardWindow inherits Window {
+    title: "Клавиатура — " + root.layout-name;
+    preferred-width: 880px;
+    preferred-height: 420px;
+    background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
+
+    in property <string> layout-name;
+    in property <int> layout-index;
+    in property <[string]> layout-names;
+    in property <[KbBtn]> buttons;
+    in property <int> rows;
+    in property <int> cols;
+    in-out property <string> status: "…";
+    in-out property <bool> editing: false;
+    in-out property <int> selected: -1;
+    in-out property <string> edit-label;
+    in-out property <string> edit-action;
+    in property <string> ip;
+    callback layout-switch(int);
+    callback key-click(int);
+    callback edit-apply();
+    callback edit-mode(bool);
+    callback closed();
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        // Верхняя панель: шаблон + переключатель + статус
+        HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            Text { text: root.layout-name; font-size: 13px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+            for nm[lidx] in root.layout-names : Rectangle {
+                width: 110px;
+                background: lidx == root.layout-index ? Theme.accent : (sw-ta.has-hover ? Theme.hover : Theme.card-bg);
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                sw-ta := TouchArea { clicked => { root.layout-switch(lidx); } }
+                Text { text: nm; font-size: 11px; color: lidx == root.layout-index ? #FFFFFF : Theme.text;
+                    vertical-alignment: center; horizontal-alignment: center; overflow: elide; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.ip + " · " + root.status; font-size: 12px; color: Theme.text-3; vertical-alignment: center; }
+            Rectangle {
+                width: 92px; height: 26px;
+                background: em-ta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                em-ta := TouchArea { clicked => { root.editing = !root.editing; root.edit-mode(root.editing); } }
+                Text { text: root.editing ? "Готово" : "Правка"; font-size: 12px;
+                    color: root.editing ? #FFFFFF : Theme.text;
+                    vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+
+        // Сетка кнопок rows × cols
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.card-bg;
+            border-width: 1px; border-color: Theme.card-border; border-radius: 6px;
+            clip: true;
+            ScrollView {
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    for r in root.rows : HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for b in root.buttons : Rectangle {
+                            if b.row == r : Rectangle {
+                                width: Math.max(parent.height * 1.6, 54px);
+                                height: 40px;
+                                background:
+                                    (root.editing && kb-idx == root.selected) ? Theme.accent :
+                                    kb-ta.has-hover ? Theme.hover : Theme.chip-bg;
+                                border-width: 1px;
+                                border-color: (root.editing && kb-idx == root.selected) ? Theme.accent : Theme.plate-border;
+                                border-radius: 5px;
+                                property <int> kb-idx: b.row * root.cols + b.col;
+                                kb-ta := TouchArea {
+                                    clicked => {
+                                        if (root.editing) {
+                                            root.selected = b.row * root.cols + b.col;
+                                            root.edit-label = b.text;
+                                            root.edit-action = b.action;
+                                        } else {
+                                            root.key-click(b.row * root.cols + b.col);
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: b.text;
+                                    font-size: 11px;
+                                    color: (root.editing && kb-idx == root.selected) ? #FFFFFF : Theme.text;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                    wrap: word-wrap; overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Панель редактирования выбранной кнопки
+        if root.editing : HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            Text { text: "Подпись:"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
+            Rectangle {
+                width: 130px; height: 26px;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                background: Theme.card-bg;
+                PasteInput {
+                    x: 6px; width: parent.width - 12px;
+                    vertical-alignment: center; font-size: 12px; color: Theme.text;
+                    text: root.edit-label;
+                    edited() => { root.edit-label = self.text; }
+                }
+            }
+            Text { text: "Действие:"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
+            Rectangle {
+                width: 150px; height: 26px;
+                border-width: 1px; border-color: Theme.plate-border; border-radius: 4px;
+                background: Theme.card-bg;
+                PasteInput {
+                    x: 6px; width: parent.width - 12px;
+                    vertical-alignment: center; font-size: 12px; color: Theme.text;
+                    text: root.edit-action;
+                    edited() => { root.edit-action = self.text; }
+                }
+            }
+            Rectangle {
+                width: 84px; height: 26px;
+                background: ea-ta.has-hover ? #1a92e0 : Theme.accent;
+                border-radius: 4px;
+                ea-ta := TouchArea { clicked => { root.edit-apply(); } }
+                Text { text: "Применить"; font-size: 11px; color: #FFFFFF;
+                    vertical-alignment: center; horizontal-alignment: center; }
+            }
+            Text { text: "напр. F6, Ctrl+S, Shift+Num+"; font-size: 11px; color: Theme.text-3; vertical-alignment: center; }
+        }
+    }
+}
+
+
+// ─── Справка (паритет help_dialog.py v3): разделы слева, страница справа ───
+export struct HelpLine { style: string, text: string }
+
+export component HelpWindow inherits Window {
+    title: "Справка — CashControl";
+    preferred-width: 980px;
+    preferred-height: 660px;
+    background: Theme.window-bg;
+    icon: @image-url("../assets/icon.png");
+
+    in property <[string]> sections;
+    in property <int> page-index;
+    in property <[HelpLine]> lines;
+    callback page-changed(int);
+
+    HorizontalLayout {
+        spacing: 0px;
+        Rectangle {
+            width: 210px;
+            background: Theme.card-bg;
+            VerticalLayout {
+                spacing: 0px;
+                Rectangle {
+                    height: 34px;
+                    background: Theme.accent;
+                    Text { x: 12px; text: "Содержание"; font-size: 13px; font-weight: 700;
+                        color: #FFFFFF; vertical-alignment: center; }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 1px;
+                        for s[i] in root.sections : Rectangle {
+                            height: 26px;
+                            border-radius: 4px;
+                            background: i == root.page-index ? Theme.hover : ta.has-hover ? Theme.hover : transparent;
+                            ta := TouchArea {
+                                clicked => { root.page-changed(i); }
+                                mouse-cursor: pointer;
+                            }
+                            Text {
+                                x: 10px;
+                                text: s;
+                                font-size: 12px;
+                                color: i == root.page-index ? Theme.text : Theme.text-2;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.sep; }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            ScrollView {
+                VerticalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 20px;
+                    padding-bottom: 28px;
+                    spacing: 6px;
+                    alignment: start;
+                    for l in root.lines : VerticalLayout {
+                        if l.style == "h1" : Text { text: l.text; font-size: 18px; font-weight: 700; color: Theme.text; }
+                        if l.style == "h2" : Text { text: l.text; font-size: 14px; font-weight: 700; color: Theme.text; }
+                        if l.style == "p" : Text { text: l.text; font-size: 12px; color: Theme.text-2; wrap: word-wrap; horizontal-stretch: 1; }
+                        if l.style == "li" : HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "•"; font-size: 12px; color: Theme.accent; vertical-alignment: center; }
+                            Text { text: l.text; font-size: 12px; color: Theme.text-2; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
+                        if l.style == "note" : Rectangle {
+                            background: Theme.hover;
+                            border-radius: 4px;
+                            VerticalLayout { padding: 8px;
+                                Text { text: l.text; font-size: 11px; color: Theme.text-2; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

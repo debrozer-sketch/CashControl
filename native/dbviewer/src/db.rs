@@ -16,8 +16,8 @@ use tokio::runtime::Runtime;
 
 use cc_db::DbError as KernelError;
 
+pub use cc_db::decode::{CONNECT_TIMEOUT_S, SESSION_TIMEZONE, STATEMENT_TIMEOUT_MS};
 pub use cc_db::{DbSession, QueryFull};
-pub use cc_db::decode::{STATEMENT_TIMEOUT_MS, SESSION_TIMEZONE, CONNECT_TIMEOUT_S};
 
 /// `_DbError`: доменная ошибка (текст уже «человеческий»).
 #[derive(Debug, Clone)]
@@ -49,13 +49,22 @@ pub struct ConnFactory {
 }
 
 impl ConnFactory {
-    pub fn new(host: &str, port: u16, user: &str, passwords: Vec<String>, database: Option<&str>) -> Self {
+    pub fn new(
+        host: &str,
+        port: u16,
+        user: &str,
+        passwords: Vec<String>,
+        database: Option<&str>,
+    ) -> Self {
         ConnFactory {
             host: host.into(),
             port,
             user: user.into(),
             passwords,
-            database: database.filter(|d| !d.is_empty()).unwrap_or("postgres").into(),
+            database: database
+                .filter(|d| !d.is_empty())
+                .unwrap_or("postgres")
+                .into(),
         }
     }
 
@@ -72,7 +81,10 @@ impl ConnFactory {
 
     /// `_ConnFactory.connect`: connect + `SET TimeZone`; ошибка -> `DbError`.
     pub async fn connect(&self, database: Option<&str>) -> DbResult<Arc<DbSession>> {
-        let db = database.filter(|d| !d.is_empty()).unwrap_or(&self.database).to_string();
+        let db = database
+            .filter(|d| !d.is_empty())
+            .unwrap_or(&self.database)
+            .to_string();
         let sess = self.session(&db);
         let wrap = |e: DbError| {
             DbError(format!(
@@ -84,7 +96,10 @@ impl ConnFactory {
             sess.disconnect().await;
             return Err(wrap(e.into()));
         }
-        if let Err(e) = sess.batch_execute(&format!("SET TimeZone='{SESSION_TIMEZONE}'")).await {
+        if let Err(e) = sess
+            .batch_execute(&format!("SET TimeZone='{SESSION_TIMEZONE}'"))
+            .await
+        {
             sess.disconnect().await;
             return Err(wrap(e.into()));
         }
@@ -101,23 +116,33 @@ pub struct Conn<'a> {
 
 impl<'a> Conn<'a> {
     pub fn new(sess: Arc<DbSession>, rt: &'a Runtime, cancelled: &'a AtomicBool) -> Self {
-        Conn { sess, rt, cancelled }
+        Conn {
+            sess,
+            rt,
+            cancelled,
+        }
     }
     /// `worker.isInterruptionRequested()`.
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
     pub fn query_full(&self, sql: &str, params: &[Option<String>]) -> DbResult<QueryFull> {
-        self.rt.block_on(self.sess.query_full(sql, params)).map_err(DbError::from)
+        self.rt
+            .block_on(self.sess.query_full(sql, params))
+            .map_err(DbError::from)
     }
     pub fn query(&self, sql: &str) -> DbResult<QueryFull> {
         self.query_full(sql, &[])
     }
     pub fn execute_params(&self, sql: &str, params: &[Option<String>]) -> DbResult<u64> {
-        self.rt.block_on(self.sess.execute_params(sql, params)).map_err(DbError::from)
+        self.rt
+            .block_on(self.sess.execute_params(sql, params))
+            .map_err(DbError::from)
     }
     pub fn batch_execute(&self, sql: &str) -> DbResult<()> {
-        self.rt.block_on(self.sess.batch_execute(sql)).map_err(DbError::from)
+        self.rt
+            .block_on(self.sess.batch_execute(sql))
+            .map_err(DbError::from)
     }
 }
 
@@ -136,7 +161,10 @@ impl JobHandle {
         let s = self.session.lock().unwrap().clone();
         if let Some(s) = s {
             std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     let _ = rt.block_on(s.cancel_running());
                 }
             });
@@ -152,7 +180,12 @@ impl JobHandle {
 
 /// Запуск фоновой задачи: новый поток, своё соединение, `work(conn)`, затем
 /// `deliver(result)` — только если задачу не отменили (`_Worker.run`).
-pub fn spawn_job<T, W, D>(factory: ConnFactory, database: Option<String>, work: W, deliver: D) -> JobHandle
+pub fn spawn_job<T, W, D>(
+    factory: ConnFactory,
+    database: Option<String>,
+    work: W,
+    deliver: D,
+) -> JobHandle
 where
     T: Send + 'static,
     W: FnOnce(&Conn) -> DbResult<T> + Send + 'static,
@@ -165,7 +198,10 @@ where
     };
     let h = handle.clone();
     std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
             Ok(rt) => rt,
             Err(e) => {
                 h.finished.store(true, Ordering::SeqCst);

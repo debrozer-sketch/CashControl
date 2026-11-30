@@ -1,4 +1,4 @@
-﻿//! Парсер escape-последовательностей — порт pyte.streams.Stream 0.8.2.
+//! Парсер escape-последовательностей — порт pyte.streams.Stream 0.8.2.
 //!
 //! Генератор-корутина pyte заменён явным автоматом. Таблицы
 //! диспетчеризации соответствуют pyte.Stream (basic/escape/sharp/csi),
@@ -45,8 +45,14 @@ enum State {
     Csi,
     /// Сразу после CSI/ESC]: следующий символ — код OSC.
     OscIntro,
-    Osc { code: char, param: String },
-    OscEsc { code: char, param: String },
+    Osc {
+        code: char,
+        param: String,
+    },
+    OscEsc {
+        code: char,
+        param: String,
+    },
 }
 
 pub struct Stream {
@@ -112,7 +118,10 @@ impl Stream {
                     // пропуская OSC целиком (следующий символ — данные).
                     self.state = State::Ground;
                 } else {
-                    self.state = State::Osc { code: ch, param: String::new() };
+                    self.state = State::Osc {
+                        code: ch,
+                        param: String::new(),
+                    };
                 }
             }
             State::Osc { code, param } => {
@@ -122,7 +131,10 @@ impl Stream {
                     self.osc_finish(code, param, events);
                     self.state = State::Ground;
                 } else {
-                    self.state = State::Osc { code, param: param + &ch.to_string() };
+                    self.state = State::Osc {
+                        code,
+                        param: param + &ch.to_string(),
+                    };
                 }
             }
             State::OscEsc { code, param } => {
@@ -131,7 +143,10 @@ impl Stream {
                     self.osc_finish(code, param, events);
                     self.state = State::Ground;
                 } else {
-                    self.state = State::Osc { code, param: param + &composite };
+                    self.state = State::Osc {
+                        code,
+                        param: param + &composite,
+                    };
                 }
             }
         }
@@ -314,10 +329,7 @@ impl Stream {
             'E' => screen.cursor_down1(nonzero(params, 0)),
             'F' => screen.cursor_up1(nonzero(params, 0)),
             'G' | '\'' => screen.cursor_to_column(param(params, 0)),
-            'H' | 'f' => screen.cursor_position(
-                param(params, 0),
-                param(params, 1),
-            ),
+            'H' | 'f' => screen.cursor_position(param(params, 0), param(params, 1)),
             'J' => screen.erase_in_display(how(params, 0)),
             'K' => screen.erase_in_line(how(params, 0)),
             'L' => screen.insert_lines(nonzero(params, 0)),
@@ -330,10 +342,7 @@ impl Stream {
             'l' => screen.reset_mode(params, false),
             'm' => screen.select_graphic_rendition(params),
             'n' => screen.report_device_status(how(params, 0)),
-            'r' => screen.set_margins(
-                param(params, 0),
-                param(params, 1),
-            ),
+            'r' => screen.set_margins(param(params, 0), param(params, 1)),
             'c' => screen.report_device_attributes(how(params, 0), false),
             _ => {} // неизвестные — noop (pyte.debug)
         }

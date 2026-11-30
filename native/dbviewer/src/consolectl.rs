@@ -15,8 +15,16 @@ use crate::value::{CellValue, CellValueExt};
 use crate::{HlLine, HlRun};
 
 pub enum ConsoleRes {
-    Ok { rowcount: u64, secs: f64 },
-    Rows { columns: Vec<String>, rows: Vec<Vec<CellValue>>, total: usize, secs: f64 },
+    Ok {
+        rowcount: u64,
+        secs: f64,
+    },
+    Rows {
+        columns: Vec<String>,
+        rows: Vec<Vec<CellValue>>,
+        total: usize,
+        secs: f64,
+    },
 }
 
 fn kind_code(h: Hl) -> i32 {
@@ -42,7 +50,10 @@ fn char_of_byte(text: &str, byte: usize) -> usize {
 }
 
 fn byte_of_char(text: &str, ch: usize) -> usize {
-    text.char_indices().nth(ch).map(|(i, _)| i).unwrap_or(text.len())
+    text.char_indices()
+        .nth(ch)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len())
 }
 
 impl App {
@@ -55,7 +66,11 @@ impl App {
             .map(|runs| HlLine {
                 runs: ModelRc::new(VecModel::from(
                     runs.into_iter()
-                        .map(|r| HlRun { col: r.col as i32, text: r.text.into(), kind: kind_code(r.hl) })
+                        .map(|r| HlRun {
+                            col: r.col as i32,
+                            text: r.text.into(),
+                            kind: kind_code(r.hl),
+                        })
                         .collect::<Vec<_>>(),
                 )),
             })
@@ -97,7 +112,11 @@ impl App {
                     let mut s = self.st.borrow_mut();
                     let n = s.comp_items.len();
                     if n > 0 {
-                        s.comp_sel = if k == 1 { s.comp_sel.saturating_sub(1) } else { (s.comp_sel + 1).min(n - 1) };
+                        s.comp_sel = if k == 1 {
+                            s.comp_sel.saturating_sub(1)
+                        } else {
+                            (s.comp_sel + 1).min(n - 1)
+                        };
                     }
                     let sel = s.comp_sel as i32;
                     drop(s);
@@ -177,7 +196,10 @@ impl App {
         }
         let ui = self.ui();
         ui.set_comp_items(ModelRc::new(VecModel::from(
-            cands.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+            cands
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
         )));
         ui.set_comp_sel(0);
         ui.set_comp_open(true);
@@ -214,7 +236,10 @@ impl App {
             Some(db),
             |c: &Conn| {
                 let rows = c.query(SQL_COMPLETION)?.rows;
-                Ok(rows.iter().map(|r| (r[0].as_str(), r[1].as_str(), r[2].as_str())).collect::<Vec<_>>())
+                Ok(rows
+                    .iter()
+                    .map(|r| (r[0].as_str(), r[1].as_str(), r[2].as_str()))
+                    .collect::<Vec<_>>())
             },
             move |app, res| {
                 app.busy_stop();
@@ -233,7 +258,11 @@ impl App {
     // ---------- выполнение ----------
 
     fn console_running(&self) -> bool {
-        self.st.borrow().console_job.as_ref().is_some_and(|j| j.is_running())
+        self.st
+            .borrow()
+            .console_job
+            .as_ref()
+            .is_some_and(|j| j.is_running())
     }
 
     pub fn execute(self: &Rc<Self>, sql: Option<String>) {
@@ -256,9 +285,13 @@ impl App {
         };
         if confirm {
             let text = format!("Запрос изменит данные в базе «{db}»:\n\n{}", preview(&sql));
-            self.ask_confirm("Запись в базу данных", &text, "Выполнить", true, move |app| {
-                app.run_sql(sql)
-            });
+            self.ask_confirm(
+                "Запись в базу данных",
+                &text,
+                "Выполнить",
+                true,
+                move |app| app.run_sql(sql),
+            );
         } else {
             self.run_sql(sql);
         }
@@ -283,17 +316,28 @@ impl App {
                 if multi_statement(&s2) {
                     // несколько команд: simple-протокол, без результатов
                     c.batch_execute(&s2)?;
-                    return Ok(ConsoleRes::Ok { rowcount: 0, secs: t0.elapsed().as_secs_f64() });
+                    return Ok(ConsoleRes::Ok {
+                        rowcount: 0,
+                        secs: t0.elapsed().as_secs_f64(),
+                    });
                 }
                 let full = c.query(&s2)?;
                 let secs = t0.elapsed().as_secs_f64();
                 if full.columns.is_empty() {
-                    return Ok(ConsoleRes::Ok { rowcount: full.affected, secs });
+                    return Ok(ConsoleRes::Ok {
+                        rowcount: full.affected,
+                        secs,
+                    });
                 }
                 let total = full.rows.len();
                 let mut rows = full.rows;
                 rows.truncate(MAX_CONSOLE_ROWS);
-                Ok(ConsoleRes::Rows { columns: full.columns, rows, total, secs })
+                Ok(ConsoleRes::Rows {
+                    columns: full.columns,
+                    rows,
+                    total,
+                    secs,
+                })
             },
             |app, res| app.on_console_done(res),
         );
@@ -315,15 +359,29 @@ impl App {
                     s.result_rows.clear();
                 }
                 ui.set_res_total_w(0.0);
-                ui.set_result_text(format!("OK · затронуто строк: {rowcount} · {secs:.2} с").into());
+                ui.set_result_text(
+                    format!("OK · затронуто строк: {rowcount} · {secs:.2} с").into(),
+                );
             }
-            Ok(ConsoleRes::Rows { columns, rows, total, secs }) => {
+            Ok(ConsoleRes::Rows {
+                columns,
+                rows,
+                total,
+                secs,
+            }) => {
                 let cols: Vec<DbCol> = columns
                     .iter()
-                    .map(|n| DbCol { name: n.clone(), type_: String::new(), nullable: true, default: String::new(), comment: String::new() })
+                    .map(|n| DbCol {
+                        name: n.clone(),
+                        type_: String::new(),
+                        nullable: true,
+                        default: String::new(),
+                        comment: String::new(),
+                    })
                     .collect();
                 let shown = rows.len();
-                self.console_grid.set_model(cols, vec![], rows.clone(), true);
+                self.console_grid
+                    .set_model(cols, vec![], rows.clone(), true);
                 let w = ui.get_res_view_w();
                 if w > 0.0 {
                     self.console_grid.fit(w);
@@ -334,7 +392,9 @@ impl App {
                     s.result_cols = columns;
                     s.result_rows = rows;
                 }
-                ui.set_result_text(format!("Строк: {total} (показано {shown}) · {secs:.2} с").into());
+                ui.set_result_text(
+                    format!("Строк: {total} (показано {shown}) · {secs:.2} с").into(),
+                );
             }
             Err(msg) => {
                 ui.set_result_text(format!("Ошибка: {msg}").into());
@@ -369,7 +429,10 @@ impl App {
     pub fn history_menu(self: &Rc<Self>, x: f32, y: f32) {
         let (labels, items) = {
             let s = self.st.borrow();
-            (s.hist.menu_labels(), s.hist.items.iter().take(30).cloned().collect::<Vec<_>>())
+            (
+                s.hist.menu_labels(),
+                s.hist.items.iter().take(30).cloned().collect::<Vec<_>>(),
+            )
         };
         let entries = if labels.is_empty() {
             vec![Self::menu_entry("История пуста", false)]
@@ -380,7 +443,13 @@ impl App {
     }
 
     pub fn bookmark_menu(self: &Rc<Self>, x: f32, y: f32) {
-        let names: Vec<String> = self.st.borrow().bookmarks.iter().map(|(n, _)| n.clone()).collect();
+        let names: Vec<String> = self
+            .st
+            .borrow()
+            .bookmarks
+            .iter()
+            .map(|(n, _)| n.clone())
+            .collect();
         let mut entries: Vec<_> = names.iter().map(|n| Self::menu_entry(n, true)).collect();
         entries.push(Self::menu_sep());
         entries.push(Self::menu_entry("Сохранить текущий SQL…", true));
@@ -419,26 +488,35 @@ impl App {
         if sql.is_empty() {
             return;
         }
-        self.ask_input("Закладка", "Имя закладки:", move |app, name| {
-            let name = name.trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            {
-                let mut s = app.st.borrow_mut();
-                match s.bookmarks.iter_mut().find(|(n, _)| *n == name) {
-                    Some(b) => b.1 = sql, // перезапись одноимённой
-                    None => s.bookmarks.push((name.clone(), sql)),
+        self.ask_input(
+            "Закладка",
+            "Имя закладки:",
+            move |app, name| {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    return;
                 }
-            }
-            app.settings.save_bookmarks(&app.st.borrow().bookmarks);
-            app.notify(&format!("Закладка «{name}» сохранена"), SUCCESS);
-        });
+                {
+                    let mut s = app.st.borrow_mut();
+                    match s.bookmarks.iter_mut().find(|(n, _)| *n == name) {
+                        Some(b) => b.1 = sql, // перезапись одноимённой
+                        None => s.bookmarks.push((name.clone(), sql)),
+                    }
+                }
+                app.settings.save_bookmarks(&app.st.borrow().bookmarks);
+                app.notify(&format!("Закладка «{name}» сохранена"), SUCCESS);
+            },
+        );
     }
 
     fn bookmarks_model(&self) -> ModelRc<SharedString> {
         ModelRc::new(VecModel::from(
-            self.st.borrow().bookmarks.iter().map(|(n, _)| SharedString::from(n.as_str())).collect::<Vec<_>>(),
+            self.st
+                .borrow()
+                .bookmarks
+                .iter()
+                .map(|(n, _)| SharedString::from(n.as_str()))
+                .collect::<Vec<_>>(),
         ))
     }
 
@@ -455,13 +533,19 @@ impl App {
             None => return,
         };
         let text = format!("Закладка «{name}» будет удалена безвозвратно.");
-        self.ask_confirm("Удалить закладку", &text, "Удалить", true, move |app| {
-            app.st.borrow_mut().bookmarks.retain(|(n, _)| *n != name);
-            app.settings.save_bookmarks(&app.st.borrow().bookmarks);
-            let ui = app.ui();
-            ui.set_bm_items(app.bookmarks_model());
-            ui.set_bm_index(-1);
-        });
+        self.ask_confirm(
+            "Удалить закладку",
+            &text,
+            "Удалить",
+            true,
+            move |app| {
+                app.st.borrow_mut().bookmarks.retain(|(n, _)| *n != name);
+                app.settings.save_bookmarks(&app.st.borrow().bookmarks);
+                let ui = app.ui();
+                ui.set_bm_items(app.bookmarks_model());
+                ui.set_bm_index(-1);
+            },
+        );
     }
 
     // ---------- результат ----------

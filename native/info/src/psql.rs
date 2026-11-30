@@ -19,8 +19,7 @@ pub const PSQL_NOT_FOUND_ERROR: &str = "psql не найден на кассе: 
 
 /// Оба подключения не сработали — это уже не «не тот способ», а отказ
 /// postgres. Без оговорки оператор ищет проблему в сокете вместо базы.
-pub const BOTH_TRANSPORTS_NOTE: &str =
-    "проверены оба подключения: unix-сокет и 127.0.0.1";
+pub const BOTH_TRANSPORTS_NOTE: &str = "проверены оба подключения: unix-сокет и 127.0.0.1";
 
 const ERROR_MAX_LEN: usize = 200;
 
@@ -28,10 +27,7 @@ const READ_ONLY_BAN: &str = "команда проверки обязана ос
 
 /// Ключ подставляется в SQL: алфавит таблицы, иначе явный отказ.
 fn key_valid(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Поиск клиента: PATH, потом типовые каталоги (паритет _PSQL_SEARCH).
@@ -63,7 +59,11 @@ fn has_file_flag(command: &str) -> bool {
         for candidate in ["f", "file"] {
             if let Some(tail) = rest.strip_prefix(candidate) {
                 // (?![\w-]): следующий символ после совпадения.
-                if tail.chars().next().is_none_or(|c| !(is_word_char(c) || c == '-')) {
+                if tail
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(is_word_char(c) || c == '-'))
+                {
                     return true;
                 }
             }
@@ -97,7 +97,11 @@ fn has_file_meta(command: &str) -> bool {
             // (?![a-z]) под IGNORECASE: любая ASCII-буква ломает.
             // Позиция после совпадения — в исходной строке.
             let matched = rest.len() - tail.len();
-            if rest.chars().nth(matched).is_none_or(|c| !c.is_ascii_alphabetic()) {
+            if rest
+                .chars()
+                .nth(matched)
+                .is_none_or(|c| !c.is_ascii_alphabetic())
+            {
                 return true;
             }
         }
@@ -141,9 +145,7 @@ pub fn read_only_violation(command: &str) -> Option<String> {
 }
 
 fn query(key: &str) -> String {
-    format!(
-        "SELECT property_value FROM sales_management_properties WHERE property_key = '{key}';"
-    )
+    format!("SELECT property_value FROM sales_management_properties WHERE property_key = '{key}';")
 }
 
 fn invoke(sql: &str, host: Option<&str>) -> String {

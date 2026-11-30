@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use cc_vt100::{Screen, Stream};
+use cc_vt100::{Emulator, Screen, Stream};
 
 fn cells_of(screen: &Screen) -> Vec<Vec<Vec<String>>> {
     screen
@@ -92,14 +92,29 @@ fn golden_vectors_match_pyte() {
             'outer: for (y, (g, w)) in got_cells.iter().zip(want_cells.iter()).enumerate() {
                 for (x, (gc, wc)) in g.iter().zip(w.iter()).enumerate() {
                     if gc != wc {
-                        failed.push(format!(
-                            "  {name} cell ({y},{x}): got {gc:?} want {wc:?}"
-                        ));
+                        failed.push(format!("  {name} cell ({y},{x}): got {gc:?} want {wc:?}"));
                         break 'outer;
                     }
                 }
             }
         }
     }
-    assert!(failed.is_empty(), "несовпадения с pyte:\n{}", failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "несовпадения с pyte:\n{}",
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn alternate_screen_switch_inside_one_chunk() {
+    let mut emu = Emulator::new(10, 2, 0);
+    emu.feed("abc\x1b[?1049hXYZ\x1b[?1049lDEF");
+    assert!(!emu.in_alternate());
+    let line = emu.line_at(0).unwrap();
+    let text: String = line
+        .iter()
+        .map(|c| c.data.chars().next().unwrap_or(' '))
+        .collect();
+    assert!(text.starts_with("abcDEF"), "line: {text}");
 }

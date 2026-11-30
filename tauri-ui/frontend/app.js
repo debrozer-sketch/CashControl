@@ -1,0 +1,2760 @@
+const invoke = window.__TAURI__?.core?.invoke;
+
+// Отключаем стандартное контекстное меню браузера по ПКМ
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+const state = {
+  tabs: [],
+  activeIp: null,
+  depth: 8,
+  logs: [],
+  tabStatus: {}, // ip -> "online" | "offline" | "connecting"
+  tabSections: {}, // ip -> UiSectionDto[]
+  vncConnected: {}, // ip -> boolean
+};
+
+const tabsList = document.getElementById("tabsList");
+const emptyState = document.getElementById("emptyState");
+const sessionSplit = document.getElementById("sessionSplit");
+const infoCards = document.getElementById("infoCards");
+const statusMessage = document.getElementById("statusMessage");
+const statusProgress = document.getElementById("statusProgress");
+const statusProgressFill = document.getElementById("statusProgressFill");
+const statusPct = document.getElementById("statusPct");
+
+if (window.__TAURI__?.event?.listen) {
+  window.__TAURI__.event.listen("logs-progress", (ev) => {
+    const p = ev?.payload;
+    if (!p) return;
+    if (p.stage) {
+      statusMessage.textContent = p.stage;
+    }
+    if (p.active) {
+      const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+      statusProgress.classList.remove("hidden");
+      statusPct.classList.remove("hidden");
+      statusProgressFill.style.width = `${pct}%`;
+      statusPct.textContent = `${pct}%`;
+    } else {
+      statusProgress.classList.add("hidden");
+      statusPct.classList.add("hidden");
+      statusProgressFill.style.width = "0%";
+    }
+  });
+}
+const statusLog = document.getElementById("statusLog");
+const statusArrow = document.getElementById("statusArrow");
+const vncOverlayText = document.getElementById("vncOverlayText");
+const vncScreen = document.getElementById("vncScreen");
+const vncCanvas = document.getElementById("vncCanvas");
+const vncCtx = vncCanvas.getContext("2d");
+const btnVncConnect = document.getElementById("btnVncConnect");
+
+const addCashModal = document.getElementById("addCashModal");
+const modalIpInput = document.getElementById("modalIpInput");
+
+function normalizeIp(v) {
+  return String(v || "").trim().replace(/,/g, ".");
+}
+
+function bindIpCommaFix(el) {
+  if (!el) return;
+  el.addEventListener("input", () => {
+    if (!el.value.includes(",")) return;
+    const s = el.selectionStart;
+    const e = el.selectionEnd;
+    el.value = el.value.replace(/,/g, ".");
+    if (s !== null && e !== null) el.setSelectionRange(s, e);
+  });
+}
+bindIpCommaFix(modalIpInput);
+
+const settingsModal = document.getElementById("settingsModal");
+const themeSelect = document.getElementById("themeSelect");
+const cfgAnimationsToggle = document.getElementById("cfgAnimationsToggle");
+const animSaved = localStorage.getItem("cc_animations") !== "0";
+document.body.classList.toggle("no-animations", !animSaved);
+if (cfgAnimationsToggle) {
+  cfgAnimationsToggle.checked = animSaved;
+  cfgAnimationsToggle.onchange = () => {
+    const on = cfgAnimationsToggle.checked;
+    document.body.classList.toggle("no-animations", !on);
+    localStorage.setItem("cc_animations", on ? "1" : "0");
+  };
+}
+const cfgSshLogin = document.getElementById("cfgSshLogin");
+const cfgSshPort = document.getElementById("cfgSshPort");
+const cfgSshPasswords = document.getElementById("cfgSshPasswords");
+
+function setStatus(msg) {
+  if (invoke && msg) {
+    const low = String(msg).toLowerCase();
+    const lvl = low.includes("ошиб") || low.includes("error") ? "ERROR"
+      : low.includes("предуп") || low.includes("warn") ? "WARNING" : "INFO";
+    invoke("app_log_write", { kind: "app", level: lvl, msg: String(msg) }).catch(() => {});
+  }
+  statusMessage.textContent = msg;
+  const ts = new Date().toLocaleTimeString();
+  state.logs.unshift(`[${ts}] ${msg}`);
+  if (state.logs.length > 50) state.logs.pop();
+  statusLog.innerHTML = state.logs.map((l) => `<div>${l}</div>`).join("");
+}
+
+async function persistSessions() {
+  if (!invoke) return;
+  try {
+    await invoke("save_sessions", { ips: state.tabs });
+  } catch (e) {
+    setStatus(`Ошибка сохранения сессий: ${e}`);
+  }
+}
+
+function renderTabs() {
+  tabsList.innerHTML = "";
+  for (const ip of state.tabs) {
+    const pill = document.createElement("div");
+    pill.className = "tab-pill" + (ip === state.activeIp ? " active" : "");
+    pill.onclick = () => selectTab(ip);
+    pill.ondblclick = (e) => {
+      e.stopPropagation();
+      openRenameModal(ip);
+    };
+    pill.addEventListener("auxclick", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        removeTab(ip);
+      }
+    });
+    pill.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    pill.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openTabContextMenu(ip, e.clientX, e.clientY);
+    });
+
+    const dot = document.createElement("span");
+    const st = state.tabStatus[ip] || "connecting";
+    dot.className = "tab-dot";
+    dot.style.background =
+      st === "online"
+        ? "var(--success)"
+        : st === "offline"
+        ? "var(--error)"
+        : "var(--warning)";
+    pill.appendChild(dot);
+
+    const label = document.createElement("span");
+    label.textContent = ip;
+    pill.appendChild(label);
+
+    const close = document.createElement("span");
+    close.className = "tab-close";
+    close.textContent = "\u00D7";
+    close.onclick = (e) => {
+      e.stopPropagation();
+      removeTab(ip);
+    };
+    pill.appendChild(close);
+    tabsList.appendChild(pill);
+  }
+  renderWorkspace();
+}
+
+function renderWorkspace() {
+  if (!state.activeIp) {
+    emptyState.classList.remove("hidden");
+    sessionSplit.classList.add("hidden");
+    return;
+  }
+  emptyState.classList.add("hidden");
+  sessionSplit.classList.remove("hidden");
+  const isVnc = Boolean(state.vncConnected[state.activeIp]);
+  btnVncConnect.textContent = isVnc ? "Отключить" : "Подключить";
+  if (isVnc) {
+    vncCanvas.classList.remove("hidden");
+    vncOverlayText.classList.add("hidden");
+  } else {
+    vncCanvas.classList.add("hidden");
+    vncOverlayText.classList.remove("hidden");
+    vncOverlayText.textContent = `VNC ${state.activeIp} (${state.depth} бит)`;
+  }
+  renderCards(state.activeIp);
+}
+
+function extractCashMeta(data) {
+  let cashType = "";
+  let kbModel = "";
+  if (!data || !Array.isArray(data.sections)) return { cashType, kbModel };
+  for (const sec of data.sections) {
+    for (const row of sec.rows || []) {
+      const k = (row.k || "").toLowerCase();
+      if (k === "тип кассы") cashType = (row.v || "").toLowerCase();
+      if (k.includes("клавиатур")) kbModel = row.v || "";
+    }
+  }
+  return { cashType, kbModel };
+}
+
+function updateKeyboardToolbarState(ip) {
+  const kbBtn = document.querySelector('.tile-btn[data-action="keyboard"]');
+  if (!kbBtn) return;
+  const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
+  const isPos = meta.cashType === "pos";
+  kbBtn.disabled = !isPos;
+  kbBtn.style.opacity = isPos ? "" : "0.45";
+  kbBtn.title = isPos
+    ? "Виртуальная клавиатура POS (F7)"
+    : `Виртуальная клавиатура только для POS-касс${meta.cashType ? ` (тип: ${meta.cashType})` : " — тип кассы не определён"}`;
+}
+
+function renderCards(ip) {
+  const sections = state.tabSections[ip] || [
+    {
+      title: "Касса",
+      rows: [
+        { k: "IP", v: ip, cls: "" },
+        { k: "Статус", v: "Опрос по SSH...", cls: "muted" },
+      ],
+    },
+  ];
+
+  infoCards.innerHTML = sections
+    .map(
+      (sec) => `
+      <div class="info-card">
+        <h3>${sec.title}</h3>
+        ${sec.rows
+          .map(
+            (r) => `
+          <div class="info-line">
+            <span class="info-line-text ${r.cls || ""}"><b>${r.k}:</b> ${r.v}</span>
+            ${r.alias_key ? `<button class="alias-btn" data-alias-key="${r.alias_key}" data-alias-val="${r.v}" title="Переименовать">✎</button>` : ""}
+            ${r.fix ? `<button class="fix-btn" data-fix="${r.fix}">Исправить</button>` : ""}
+          </div>`
+          )
+          .join("")}
+      </div>`
+    )
+    .join("");
+
+  infoCards.querySelectorAll(".alias-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.aliasKey;
+      const cur = btn.dataset.aliasVal;
+      if (!invoke || !key) return;
+      const name = prompt(
+        `Название для «${cur}»\n(пусто — сбросить на автоматическое, Отмена — без изменений):`,
+        cur
+      );
+      if (name === null) return;
+      try {
+        if (name.trim() === "") {
+          await invoke("alias_delete", { key });
+          setStatus(`${key}: алиас сброшен`);
+        } else {
+          await invoke("alias_set", { key, name: name.trim() });
+          setStatus(`${key}: алиас «${name.trim()}» сохранён`);
+        }
+        await refreshCashInfo(ip);
+      } catch (e) {
+        setStatus(`Ошибка: ${e}`);
+      }
+    };
+  });
+
+  infoCards.querySelectorAll(".fix-btn").forEach((btn) => {
+    btn.onclick = async (event) => {
+      const action = btn.dataset.fix;
+      if (!invoke || !action) return;
+      setStatus(`${ip}: выполняется ${action}...`);
+      try {
+        const res = await invoke("exec_cash_action", { ip, action });
+        setStatus(res);
+        await refreshCashInfo(ip);
+      } catch (e) {
+        setStatus(`Ошибка: ${e}`);
+      }
+    };
+  });
+
+}
+
+async function refreshCashInfo(ip) {
+  if (!ip || !invoke) return;
+  state.tabStatus[ip] = "connecting";
+  renderTabs();
+  updateKeyboardToolbarState(ip);
+  setStatus(`${ip}: опрос кассы по SSH...`);
+  try {
+    const resp = await invoke("collect_cash_info", { ip });
+    state.tabStatus[ip] = resp.online ? "online" : "offline";
+    state.tabSections[ip] = resp.sections || [];
+    setStatus(resp.status_text || `${ip}: готово`);
+    if (ip === state.activeIp) renderCards(ip);
+    updateKeyboardToolbarState(ip);
+  } catch (e) {
+    state.tabStatus[ip] = "offline";
+    setStatus(`${ip}: ошибка сбора (${e})`);
+  }
+  renderTabs();
+}
+
+function selectTab(ip) {
+  state.activeIp = ip;
+  renderTabs();
+  updateKeyboardToolbarState(ip);
+  if (!state.tabSections[ip]) {
+    refreshCashInfo(ip);
+  }
+}
+
+function addTab(raw) {
+  const ip = raw.trim().replace(/,/g, ".");
+  if (!ip) return;
+  const isNew = !state.tabs.includes(ip);
+  if (isNew) {
+    state.tabs.push(ip);
+    persistSessions();
+  }
+  selectTab(ip);
+  if (isNew) {
+    refreshCashInfo(ip);
+  }
+}
+
+function removeTab(ip) {
+  if (invoke && state.vncConnected[ip]) {
+    invoke("vnc_disconnect", { ip });
+  }
+  state.tabs = state.tabs.filter((x) => x !== ip);
+  delete state.tabSections[ip];
+  delete state.tabStatus[ip];
+  delete state.vncConnected[ip];
+  if (state.activeIp === ip) {
+    state.activeIp = state.tabs[0] ?? null;
+  }
+  persistSessions();
+  renderTabs();
+}
+
+
+// ── Контекстное меню вкладки (ПКМ) и переименование IP ──
+const tabContextMenu = document.getElementById("tabContextMenu");
+const ctxCloseTab = document.getElementById("ctxCloseTab");
+const ctxRenameTab = document.getElementById("ctxRenameTab");
+const ctxRefreshTab = document.getElementById("ctxRefreshTab");
+const ctxCopyIp = document.getElementById("ctxCopyIp");
+let ctxTargetIp = null;
+let renameTargetIp = null;
+
+function openTabContextMenu(ip, x, y) {
+  ctxTargetIp = ip;
+  ctxCloseTab.textContent = `Закрыть вкладку  ${ip}`;
+  tabContextMenu.style.left = `${x}px`;
+  tabContextMenu.style.top = `${y}px`;
+  tabContextMenu.classList.remove("hidden");
+}
+
+function closeTabContextMenu() {
+  tabContextMenu.classList.add("hidden");
+  ctxTargetIp = null;
+}
+
+document.addEventListener("click", () => closeTabContextMenu());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeTabContextMenu();
+});
+
+ctxCloseTab.onclick = () => {
+  if (ctxTargetIp) removeTab(ctxTargetIp);
+  closeTabContextMenu();
+};
+ctxRefreshTab.onclick = () => {
+  if (ctxTargetIp) refreshCashInfo(ctxTargetIp);
+  closeTabContextMenu();
+};
+ctxCopyIp.onclick = async () => {
+  if (ctxTargetIp) {
+    try {
+      await navigator.clipboard.writeText(ctxTargetIp);
+      setStatus(`IP ${ctxTargetIp} скопирован`);
+    } catch (e) {
+      setStatus(`Не удалось скопировать IP: ${e}`);
+    }
+  }
+  closeTabContextMenu();
+};
+ctxRenameTab.onclick = () => {
+  if (ctxTargetIp) openRenameModal(ctxTargetIp);
+  closeTabContextMenu();
+};
+
+function openRenameModal(oldIp) {
+  renameTargetIp = oldIp;
+  modalIpInput.value = oldIp;
+  addCashModal.querySelector("h3").textContent = "Изменить IP кассы";
+  document.getElementById("modalAddOk").textContent = "Сохранить";
+  addCashModal.classList.remove("hidden");
+  modalIpInput.focus();
+  modalIpInput.select();
+}
+
+function renameTab(oldIp, rawNew) {
+  const newIp = rawNew.trim().replace(/,/g, ".");
+  if (!newIp || newIp === oldIp) return;
+  const idx = state.tabs.indexOf(oldIp);
+  if (idx < 0) return;
+  if (state.tabs.includes(newIp)) {
+    selectTab(newIp);
+    return;
+  }
+  if (invoke && state.vncConnected[oldIp]) {
+    invoke("vnc_disconnect", { ip: oldIp });
+  }
+  state.tabs[idx] = newIp;
+  delete state.tabSections[oldIp];
+  delete state.tabStatus[oldIp];
+  delete state.vncConnected[oldIp];
+  if (state.activeIp === oldIp) state.activeIp = newIp;
+  persistSessions();
+  renderTabs();
+  refreshCashInfo(newIp);
+}
+
+// ── Модалка добавления / переименования кассы ────────────
+document.getElementById("addTabBtn").onclick = () => {
+  renameTargetIp = null;
+  modalIpInput.value = "";
+  addCashModal.querySelector("h3").textContent = "Добавить кассу";
+  document.getElementById("modalAddOk").textContent = "Добавить";
+  addCashModal.classList.remove("hidden");
+  modalIpInput.focus();
+};
+document.getElementById("modalAddCancel").onclick = () => {
+  renameTargetIp = null;
+  addCashModal.classList.add("hidden");
+};
+function submitCashModal() {
+  if (renameTargetIp) {
+    const old = renameTargetIp;
+    renameTargetIp = null;
+    renameTab(old, modalIpInput.value);
+  } else {
+    addTab(modalIpInput.value);
+  }
+  addCashModal.classList.add("hidden");
+}
+document.getElementById("modalAddOk").onclick = submitCashModal;
+modalIpInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    submitCashModal();
+  } else if (e.key === "Escape") {
+    renameTargetIp = null;
+    addCashModal.classList.add("hidden");
+  }
+});
+
+// ── Модалка настроек (4 раздела как в v3) ────────────────
+const cfgDbLogin = document.getElementById("cfgDbLogin");
+const cfgDbPort = document.getElementById("cfgDbPort");
+const cfgDbPasswords = document.getElementById("cfgDbPasswords");
+document.getElementById("btnClearSshPw")?.addEventListener("click", () => {
+  if (confirm("Очистить список SSH-паролей? Нажмите «Сохранить», чтобы применить.")) {
+    cfgSshPasswords.value = "";
+  }
+});
+document.getElementById("btnClearDbPw")?.addEventListener("click", () => {
+  if (confirm("Очистить список паролей БД? Нажмите «Сохранить», чтобы применить.")) {
+    cfgDbPasswords.value = "";
+  }
+});
+const cfgTimeout = document.getElementById("cfgTimeout");
+const cfgConnectTimeout = document.getElementById("cfgConnectTimeout");
+const cfgSshClientPath = document.getElementById("cfgSshClientPath");
+const cfgVncClientPath = document.getElementById("cfgVncClientPath");
+const cfgWinscpPath = document.getElementById("cfgWinscpPath");
+const cfgDbClientPath = document.getElementById("cfgDbClientPath");
+const cfgDbArgs = document.getElementById("cfgDbArgs");
+const cfgFmStartDir = document.getElementById("cfgFmStartDir");
+const cfgVncMode = document.getElementById("cfgVncMode");
+const cfgVncDepth = document.getElementById("cfgVncDepth");
+const cfgDataDirLabel = document.getElementById("cfgDataDirLabel");
+const softSearchStatus = document.getElementById("softSearchStatus");
+const logsActionStatus = document.getElementById("logsActionStatus");
+
+function switchSettingsTab(tabKey) {
+  document.querySelectorAll(".settings-nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.stab === tabKey);
+  });
+  document.querySelectorAll(".settings-page").forEach((p) => {
+    p.classList.toggle("hidden", p.dataset.spage !== tabKey);
+  });
+}
+
+document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
+  btn.onclick = () => switchSettingsTab(btn.dataset.stab);
+});
+
+async function loadSettingsForm() {
+  if (!invoke) return;
+  try {
+    const cfg = await invoke("get_full_settings");
+    cfgSshLogin.value = cfg.ssh_login || "tc";
+    cfgSshPort.value = cfg.ssh_port || 22;
+    cfgSshPasswords.value = (cfg.ssh_passwords || []).join("\n");
+    cfgDbLogin.value = cfg.db_login || "postgres";
+    cfgDbPort.value = cfg.db_port || 5432;
+    cfgDbPasswords.value = (cfg.db_passwords || []).join("\n");
+    cfgTimeout.value = cfg.timeout || 15;
+    cfgConnectTimeout.value = cfg.connect_timeout || 5;
+
+    const pr = cfg.programs || {};
+    cfgSshClientPath.value = pr.ssh_client_path || "";
+    cfgVncClientPath.value = pr.vnc_client_path || "";
+    cfgWinscpPath.value = pr.winscp_path || "";
+    cfgDbClientPath.value = pr.db_client_path || "";
+    cfgDbArgs.value = pr.db_args_template || "-h {host} -p {db_port} -U {db_login}";
+    cfgFmStartDir.value = pr.file_manager_start_dir || "/home/tc/storage/crystal-cash";
+    cfgVncMode.value = pr.vnc_start_mode || "window";
+    cfgVncDepth.value = String(pr.vnc_default_depth || 8);
+    if (cfgDataDirLabel) cfgDataDirLabel.textContent = cfg.data_dir || "data";
+  } catch (e) {
+    setStatus(`Чтение настроек: ${e}`);
+  }
+}
+
+async function saveSettingsForm(closeAfter) {
+  if (!invoke) {
+    if (closeAfter) settingsModal.classList.add("hidden");
+    return;
+  }
+  const splitLines = (txt) =>
+    txt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  try {
+    await invoke("save_full_settings", {
+      settings: {
+        ssh_login: cfgSshLogin.value || "tc",
+        ssh_port: Number(cfgSshPort.value) || 22,
+        ssh_passwords: splitLines(cfgSshPasswords.value),
+        db_login: cfgDbLogin.value || "postgres",
+        db_port: Number(cfgDbPort.value) || 5432,
+        db_passwords: splitLines(cfgDbPasswords.value),
+        timeout: Number(cfgTimeout.value) || 15,
+        connect_timeout: Number(cfgConnectTimeout.value) || 5,
+        programs: {
+          ssh_client_path: cfgSshClientPath.value.trim(),
+          vnc_client_path: cfgVncClientPath.value.trim(),
+          winscp_path: cfgWinscpPath.value.trim(),
+          db_client_path: cfgDbClientPath.value.trim(),
+          db_args_template: cfgDbArgs.value.trim(),
+          file_manager_start_dir: cfgFmStartDir.value.trim() || "/home/tc/storage/crystal-cash",
+          vnc_start_mode: cfgVncMode.value || "window",
+          vnc_default_depth: Number(cfgVncDepth.value) || 8,
+        },
+      },
+    });
+    setStatus("Настройки сохранены");
+    if (closeAfter) {
+      settingsModal.classList.add("hidden");
+      if (state.activeIp) await refreshCashInfo(state.activeIp);
+    }
+  } catch (e) {
+    setStatus(`Ошибка сохранения настроек: ${e}`);
+  }
+}
+
+document.getElementById("btnSettings").onclick = async () => {
+  await loadSettingsForm();
+  switchSettingsTab("conn");
+  settingsModal.classList.remove("hidden");
+};
+document.getElementById("modalSettingsCancel").onclick = () => settingsModal.classList.add("hidden");
+document.getElementById("modalSettingsX").onclick = () => settingsModal.classList.add("hidden");
+document.getElementById("modalSettingsApply").onclick = () => saveSettingsForm(false);
+document.getElementById("modalSettingsClose").onclick = () => saveSettingsForm(true);
+
+document.querySelectorAll(".prog-browse").forEach((btn) => {
+  btn.onclick = async () => {
+    if (!invoke) return;
+    try {
+      const picked = await invoke("browse_executable_file");
+      if (picked) {
+        const inp = document.getElementById(btn.dataset.target);
+        if (inp) inp.value = picked;
+      }
+    } catch (e) {
+      softSearchStatus.textContent = `Ошибка выбора файла: ${e}`;
+    }
+  };
+});
+
+document.getElementById("btnAutoFindSoft").onclick = async () => {
+  if (!invoke) return;
+  try {
+    const res = await invoke("auto_find_soft");
+    if (res.ssh_client_path && !cfgSshClientPath.value.trim()) cfgSshClientPath.value = res.ssh_client_path;
+    if (res.vnc_client_path && !cfgVncClientPath.value.trim()) cfgVncClientPath.value = res.vnc_client_path;
+    if (res.winscp_path && !cfgWinscpPath.value.trim()) cfgWinscpPath.value = res.winscp_path;
+    if (res.db_client_path && !cfgDbClientPath.value.trim()) cfgDbClientPath.value = res.db_client_path;
+    softSearchStatus.textContent = res.found_count > 0
+      ? `Найдено программ в soft/: ${res.found_count}`
+      : `В папке ${res.soft_dir} подходящие exe не найдены.`;
+  } catch (e) {
+    softSearchStatus.textContent = `Ошибка автопоиска: ${e}`;
+  }
+};
+
+document.getElementById("btnOpenSoftDir").onclick = async () => {
+  if (invoke) await invoke("open_soft_folder").catch((e) => setStatus(String(e)));
+};
+document.getElementById("btnOpenLogsDir").onclick = async () => {
+  if (invoke) {
+    const msg = await invoke("open_logs_folder").catch((e) => String(e));
+    logsActionStatus.textContent = msg;
+  }
+};
+document.getElementById("btnClearLogsDir").onclick = async () => {
+  if (!invoke || !confirm("Удалить все файлы из папок логов?")) return;
+  try {
+    const cnt = await invoke("clear_logs_dir");
+    logsActionStatus.textContent = `Удалено файлов: ${cnt}`;
+  } catch (e) {
+    logsActionStatus.textContent = `Ошибка очистки: ${e}`;
+  }
+};
+
+function updateAnimationsRowVisibility() {
+  const row = document.getElementById("cfgAnimationsRow");
+  if (!row) return;
+  const theme = document.documentElement.getAttribute("data-theme") || "light";
+  row.hidden = !theme.startsWith("vice");
+}
+themeSelect.onchange = () => {
+  document.documentElement.setAttribute("data-theme", themeSelect.value);
+  localStorage.setItem("cc_theme", themeSelect.value);
+  updateAnimationsRowVisibility();
+};
+
+// ── VNC: бинарный поллинг буфера (без задержек emit) ──────
+let vncPollBusy = false;
+setInterval(async () => {
+  const ip = state.activeIp;
+  if (!invoke || !ip || !state.vncConnected[ip] || vncPollBusy) return;
+  vncPollBusy = true;
+  try {
+    const st = await invoke("vnc_poll_state", { ip });
+    if (st.closed) {
+      state.vncConnected[ip] = false;
+      renderWorkspace();
+      setStatus(st.error ? `${ip}: VNC ${st.error}` : `${ip}: VNC отключён`);
+      return;
+    }
+    const buf = await invoke("vnc_poll_frame", { ip });
+    if (buf && buf.byteLength > 4) {
+      const view = new DataView(buf);
+      const w = view.getUint16(0, true);
+      const h = view.getUint16(2, true);
+      if (w > 0 && h > 0 && buf.byteLength === 4 + w * h * 4) {
+        if (vncCanvas.width !== w || vncCanvas.height !== h) {
+          vncCanvas.width = w;
+          vncCanvas.height = h;
+        }
+        const rgba = new Uint8ClampedArray(buf, 4);
+        vncCtx.putImageData(new ImageData(rgba, w, h), 0, 0);
+      }
+    }
+  } catch (_e) {
+    // игнорируем одиночный сбой тика поллинга
+  } finally {
+    vncPollBusy = false;
+  }
+}, 33);
+
+function canvasToFbCoords(e) {
+  const rect = vncCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height || !vncCanvas.width || !vncCanvas.height) {
+    return { x: 0, y: 0 };
+  }
+  const scale = Math.min(rect.width / vncCanvas.width, rect.height / vncCanvas.height);
+  const drawnW = vncCanvas.width * scale;
+  const drawnH = vncCanvas.height * scale;
+  const offX = (rect.width - drawnW) / 2;
+  const offY = (rect.height - drawnH) / 2;
+  const rx = (e.clientX - rect.left - offX) / scale;
+  const ry = (e.clientY - rect.top - offY) / scale;
+  return {
+    x: Math.max(0, Math.min(vncCanvas.width - 1, Math.round(rx))),
+    y: Math.max(0, Math.min(vncCanvas.height - 1, Math.round(ry))),
+  };
+}
+
+let pointerMask = 0;
+function emitPointer(e) {
+  if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  const { x, y } = canvasToFbCoords(e);
+  invoke("vnc_pointer", { ip: state.activeIp, x, y, mask: pointerMask });
+}
+
+vncCanvas.addEventListener("mousedown", (e) => {
+  vncCanvas.focus();
+  if (e.button === 0) pointerMask |= 1;
+  else if (e.button === 1) pointerMask |= 2;
+  else if (e.button === 2) pointerMask |= 4;
+  emitPointer(e);
+});
+vncCanvas.addEventListener("mouseup", (e) => {
+  if (e.button === 0) pointerMask &= ~1;
+  else if (e.button === 1) pointerMask &= ~2;
+  else if (e.button === 2) pointerMask &= ~4;
+  emitPointer(e);
+});
+vncCanvas.addEventListener("mousemove", emitPointer);
+
+const KEYSYM_MAP = {
+  Backspace: 0xff08,
+  Tab: 0xff09,
+  Enter: 0xff0d,
+  Escape: 0xff1b,
+  Delete: 0xffff,
+  Home: 0xff50,
+  Left: 0xff51,
+  ArrowLeft: 0xff51,
+  ArrowUp: 0xff52,
+  ArrowRight: 0xff53,
+  ArrowDown: 0xff54,
+  End: 0xff57,
+  Shift: 0xffe1,
+  Control: 0xffe3,
+  Alt: 0xffe9,
+};
+
+function keyToKeysym(e) {
+  if (KEYSYM_MAP[e.key]) return KEYSYM_MAP[e.key];
+  if (e.key.length === 1) return e.key.charCodeAt(0);
+  return 0;
+}
+
+vncCanvas.addEventListener("keydown", (e) => {
+  if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  const ks = keyToKeysym(e);
+  if (ks) {
+    e.preventDefault();
+    invoke("vnc_key", { ip: state.activeIp, keysym: ks, down: true });
+  }
+});
+vncCanvas.addEventListener("keyup", (e) => {
+  if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  const ks = keyToKeysym(e);
+  if (ks) {
+    e.preventDefault();
+    invoke("vnc_key", { ip: state.activeIp, keysym: ks, down: false });
+  }
+});
+
+document.querySelectorAll(".depth-btn").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".depth-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.depth = Number(btn.dataset.depth);
+    if (invoke && state.activeIp && state.vncConnected[state.activeIp]) {
+      invoke("vnc_set_depth", { ip: state.activeIp, depth: state.depth });
+    } else {
+      renderWorkspace();
+    }
+  };
+});
+
+btnVncConnect.onclick = async () => {
+  const ip = state.activeIp;
+  if (!ip || !invoke) return;
+  if (state.vncConnected[ip]) {
+    await invoke("vnc_disconnect", { ip });
+    state.vncConnected[ip] = false;
+    renderWorkspace();
+    return;
+  }
+  setStatus(`${ip}: подключение VNC (${state.depth} бит)...`);
+  try {
+    await invoke("vnc_connect", { ip, depth: state.depth });
+    state.vncConnected[ip] = true;
+    renderWorkspace();
+    setStatus(`${ip}: VNC подключён`);
+  } catch (e) {
+    setStatus(`${ip}: ошибка VNC (${e})`);
+  }
+};
+
+document.getElementById("btnVncFullscreen").onclick = () => {
+  if (!document.fullscreenElement) {
+    vncScreen.requestFullscreen?.();
+  } else {
+    document.exitFullscreen?.();
+  }
+};
+
+// ── Тулбар и левый сайдбар ───────────────────────────────
+document.querySelectorAll(".tile-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    const action = btn.dataset.action;
+    const ip = state.activeIp;
+    if (!ip) {
+      setStatus("Выберите активную кассу");
+      return;
+    }
+    if (btn.disabled) {
+      setStatus("Клавиатура доступна только для POS-касс");
+      return;
+    }
+    if (action === "refresh") {
+      await refreshCashInfo(ip);
+      return;
+    }
+    if (action === "vnc") {
+      const theme = document.documentElement.getAttribute("data-theme") || "light";
+      if (invoke) {
+        setStatus(`${ip}: запуск VNC...`);
+        invoke("launch_vnc", { ip, theme })
+          .then((msg) => setStatus(msg))
+          .catch((e) => setStatus(`VNC: ${e}`));
+      }
+      return;
+    }
+    if (action === "ssh") {
+      if (invoke) {
+        invoke("launch_terminal", { ip })
+          .then((msg) => setStatus(msg))
+          .catch((e) => setStatus(`Терминал: ${e}`));
+      }
+      return;
+    }
+    if (action === "files") {
+      if (invoke) {
+        invoke("launch_file_manager", { ip })
+          .then((msg) => setStatus(msg))
+          .catch((e) => setStatus(`Файлы: ${e}`));
+      }
+      return;
+    }
+    if (action === "keyboard") {
+      const theme = document.documentElement.getAttribute("data-theme") || "light";
+      const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
+      if (invoke) {
+        invoke("open_keyboard_window", { ip, theme, modelHint: meta.kbModel || null })
+          .catch((e) => setStatus(`Клавиатура: ${e}`));
+      }
+      return;
+    }
+    if (action === "logs") {
+      if (!invoke) return;
+      setStatus(`${ip}: сбор и скачивание логов...`);
+      try {
+        const res = await invoke("collect_cash_logs", { ip });
+        setStatus(res);
+      } catch (e) {
+        setStatus(`Логи: ${e}`);
+      }
+      return;
+    }
+    if (action === "db") {
+      const theme = document.documentElement.getAttribute("data-theme") || "light";
+      if (invoke) invoke("open_db_window", { ip, theme }).catch((e) => setStatus(`БД: ${e}`));
+      return;
+    }
+    if (action === "commands") {
+      event?.stopPropagation?.();
+      openCommandsDropdown(btn, ip);
+      return;
+    }
+    if (action === "restart" || action === "reboot") {
+      if (action === "reboot" && !confirm(`Перезагрузить кассу ${ip}?`)) {
+        return;
+      }
+      if (!invoke) return;
+      setStatus(`${ip}: отправка ${action}...`);
+      try {
+        const res = await invoke("exec_cash_action", { ip, action });
+        setStatus(res);
+      } catch (e) {
+        setStatus(`${ip}: ${e}`);
+      }
+      return;
+    }
+    setStatus(`Инструмент "${action}" — следующий этап интеграции`);
+  };
+});
+
+document.getElementById("btnCmdEditor").onclick = () => openCommandEditor();
+document.getElementById("btnHelp").onclick = () => helpModal.classList.remove("hidden");
+document.getElementById("btnHistory").onclick = () => openLogsViewer();
+document.getElementById("statusToggle").onclick = () => toggleStatusDrawer();
+
+function toggleStatusDrawer() {
+  const hidden = statusLog.classList.toggle("hidden");
+  statusArrow.textContent = hidden ? "▲" : "▼";
+}
+
+async function bootstrap() {
+  const savedTheme = localStorage.getItem("cc_theme") || "light";
+  document.documentElement.setAttribute("data-theme", savedTheme);
+  themeSelect.value = savedTheme;
+  updateAnimationsRowVisibility();
+
+  if (invoke) {
+    try {
+      const cfg = await invoke("get_full_settings");
+      if (cfg.settings_warning) {
+        setStatus(`Предупреждение: ${cfg.settings_warning}`);
+      }
+      if (!cfg.wizard_completed && (!cfg.ssh_passwords || cfg.ssh_passwords.length === 0)) {
+        setStatus("Первый запуск: мастер настройки (можно пропустить)");
+        openSetupWizard(cfg);
+      }
+      const saved = await invoke("load_sessions");
+      if (Array.isArray(saved) && saved.length > 0) {
+        state.tabs = saved;
+        state.activeIp = saved[0];
+      }
+    } catch (e) {
+      setStatus(`Инициализация: ${e}`);
+    }
+    try {
+      const info = await invoke("get_app_info");
+      if (info && info.version) document.title = `CashControl ${info.version}`;
+    } catch (_e) {}
+  }
+  renderTabs();
+  if (state.activeIp) {
+    refreshCashInfo(state.activeIp);
+  }
+}
+
+
+function mountStandaloneTerminal(ip) {
+  document.body.innerHTML = `
+    <div style="display:flex;flex-direction:column;height:100vh;background:#0d1017;">
+      <div id="soloTermBox" tabindex="0" style="flex:1;padding:12px 14px;background:#0d1017;color:#e6edf3;font-family:Consolas,'Cascadia Mono',monospace;font-size:13px;line-height:1.4;overflow:auto;white-space:pre-wrap;word-break:break-all;outline:none;user-select:text;cursor:text;"><span id="soloTermText" style="user-select:text;cursor:text;"></span><span style="display:inline-block;width:8px;height:15px;vertical-align:text-bottom;background:#e6edf3;animation:solo-blink 1s steps(1,end) infinite;user-select:none;"></span></div>
+    </div>
+    <style>@keyframes solo-blink { 0%,49%{opacity:1} 50%,100%{opacity:0.15} }</style>
+  `;
+  const box = document.getElementById("soloTermBox");
+  const txt = document.getElementById("soloTermText");
+  let timer = null;
+
+  const append = (s) => {
+    txt.textContent += s;
+    if (txt.textContent.length > 80000) txt.textContent = txt.textContent.slice(-60000);
+    box.scrollTop = box.scrollHeight;
+  };
+
+  box.addEventListener("keydown", (e) => {
+    if (!invoke) return;
+    if (e.ctrlKey && e.key.toLowerCase() === "v") return;
+    if (e.ctrlKey && e.key.toLowerCase() === "c") {
+      const sel = window.getSelection()?.toString();
+      if (sel) {
+        navigator.clipboard?.writeText(sel);
+        return;
+      }
+      e.preventDefault();
+      invoke("term_write", { ip, data: "\x03" });
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      invoke("term_write", { ip, data: "\x04" });
+      return;
+    }
+    const map = {
+      Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b",
+      ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D",
+    };
+    if (map[e.key]) {
+      e.preventDefault();
+      invoke("term_write", { ip, data: map[e.key] });
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      invoke("term_write", { ip, data: e.key });
+    }
+  });
+
+  box.addEventListener("contextmenu", async (e) => {
+    e.preventDefault();
+    const sel = window.getSelection()?.toString();
+    if (sel) {
+      await navigator.clipboard?.writeText(sel);
+      window.getSelection()?.removeAllRanges();
+    } else if (invoke) {
+      try {
+        const clip = await navigator.clipboard?.readText();
+        if (clip) invoke("term_write", { ip, data: clip });
+      } catch (_e) {}
+    }
+  });
+
+  box.addEventListener("paste", (e) => {
+    const pasted = e.clipboardData?.getData("text");
+    if (pasted && invoke) {
+      e.preventDefault();
+      invoke("term_write", { ip, data: pasted });
+    }
+  });
+
+  window.addEventListener("beforeunload", () => {
+    if (timer) clearInterval(timer);
+    if (invoke) invoke("term_close", { ip });
+  });
+
+  append(`Подключение к ${ip}...\n`);
+  box.focus();
+  invoke("term_open", { ip, cols: 100, rows: 30 })
+    .then(() => {
+      txt.textContent = "";
+      timer = setInterval(async () => {
+        try {
+          const res = await invoke("term_poll", { ip });
+          if (Array.isArray(res.chunks) && res.chunks.length > 0) {
+            append(stripAnsi(res.chunks.join("")));
+          }
+          if (res.closed) {
+            clearInterval(timer);
+            timer = null;
+            append(`\n[сессия завершена${res.reason ? ": " + res.reason : ""}]\n`);
+          }
+        } catch (_e) {}
+      }, 25);
+    })
+    .catch((err) => append(`Ошибка: ${err}\n`));
+}
+
+
+function mountStandaloneDb(ip, theme) {
+  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
+  document.documentElement.setAttribute("data-theme", activeTheme);
+
+  document.body.innerHTML = `
+    <div class="db-shell">
+      <header class="db-topbar">
+        <div class="db-title-group">
+          <h2>PostgreSQL</h2>
+          <span class="db-host-sub" id="dbHostSub">postgres · ${ip}</span>
+        </div>
+        <div class="db-controls">
+          <button class="db-icon-btn" id="dbRefreshBtn" title="Обновить список таблиц">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="db-icon-btn" id="dbToggleSqlBtn" title="SQL-консоль (Ctrl+L)">{ }</button>
+        </div>
+      </header>
+      <div class="neon-strip"></div>
+      <div class="db-body">
+        <aside class="db-sidebar">
+          <div class="db-select-strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="7" ry="2.5"/><path d="M5 5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5"/><path d="M5 11v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/></svg>
+            <select id="dbSelect"></select>
+          </div>
+          <div class="db-search-wrap">
+            <input class="db-search" id="dbTableFilter" type="text" placeholder="Поиск таблиц..." />
+            <svg class="db-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </div>
+          <div class="db-section-cap" id="dbTablesCount">Таблицы · 0</div>
+          <div class="db-tables-list" id="dbTablesList"></div>
+          <div class="db-section-cap">О таблице</div>
+          <div class="db-table-info" id="dbTableInfo">выберите таблицу</div>
+        </aside>
+        <section class="db-main">
+          <div class="db-empty-center" id="dbEmptyCenter">Выберите таблицу слева</div>
+          <div class="db-grid-card hidden" id="dbGridCard">
+            <div class="db-grid-bar">
+              <span id="dbGridTitle" style="font-weight:600;">—</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="ui-btn danger" id="dbDeleteRowsBtn" disabled>Удалить строки</button>
+                <input id="dbRowFilter" type="text" placeholder="Фильтр строк..." />
+                <select id="dbLimitSelect" title="Строк на странице" style="padding:4px 6px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
+                  <option value="100">100</option>
+                  <option value="200" selected>200</option>
+                  <option value="500">500</option>
+                  <option value="all">ВСЕ</option>
+                  <option value="last50">ПОСЛЕДНИЕ 50</option>
+                </select>
+                <button class="ui-btn" id="dbPrevPage">&lt;</button>
+                <span id="dbPageInfo">Стр. 1</span>
+                <button class="ui-btn" id="dbNextPage">&gt;</button>
+              </div>
+            </div>
+            <div class="db-table-wrap">
+              <table class="db-table" id="dbTable">
+                <colgroup id="dbColgroup"></colgroup>
+                <thead id="dbThead"></thead>
+                <tbody id="dbTbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="db-sql-panel hidden" id="dbSqlPanel">
+            <textarea id="dbSqlInput" placeholder="SELECT * FROM public.sales_management_properties LIMIT 50;"></textarea>
+            <div class="db-sql-actions">
+              <span>Ctrl + Enter — выполнить запрос</span>
+              <button class="ui-btn primary" id="dbRunSqlBtn">Выполнить</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <footer class="db-status" id="dbStatus">Подключение к PostgreSQL...</footer>
+    </div>
+    <div class="modal-backdrop hidden" id="dbCellModal">
+      <div class="modal-box modal-wide">
+        <div class="modal-head">
+          <h3 id="dbCellTitle">Редактирование ячейки</h3>
+        </div>
+        <textarea id="dbCellText" rows="7"></textarea>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
+          <input type="checkbox" id="dbCellNull" style="width:auto;" /> Значение NULL
+        </label>
+        <div class="modal-actions">
+          <button class="ui-btn" id="dbCellCancel">Отмена</button>
+          <button class="ui-btn primary" id="dbCellSave">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const dbSelect = document.getElementById("dbSelect");
+  const dbTablesList = document.getElementById("dbTablesList");
+  const dbTablesCount = document.getElementById("dbTablesCount");
+  const dbTableFilter = document.getElementById("dbTableFilter");
+  const dbTableInfo = document.getElementById("dbTableInfo");
+  const dbEmptyCenter = document.getElementById("dbEmptyCenter");
+  const dbGridCard = document.getElementById("dbGridCard");
+  const dbRowFilter = document.getElementById("dbRowFilter");
+  const dbGridTitle = document.getElementById("dbGridTitle");
+  const dbPageInfo = document.getElementById("dbPageInfo");
+  const dbThead = document.getElementById("dbThead");
+  const dbTbody = document.getElementById("dbTbody");
+  const dbSqlPanel = document.getElementById("dbSqlPanel");
+  const dbSqlInput = document.getElementById("dbSqlInput");
+  const dbToggleSqlBtn = document.getElementById("dbToggleSqlBtn");
+  const dbStatus = document.getElementById("dbStatus");
+
+  let allTables = [];
+  let activeTable = null;
+  let page = 0;
+  let limitMode = '200';
+  const dbLimitSelect = document.getElementById('dbLimitSelect');
+  const dbPrevPage = document.getElementById('dbPrevPage');
+  const dbNextPage = document.getElementById('dbNextPage');
+  let lastResult = null;
+  let sortCol = -1;
+  let sortAsc = true;
+  let colWidths = {};
+  let selectedRowPks = new Set();
+  const dbDeleteRowsBtn = document.getElementById("dbDeleteRowsBtn");
+
+  const dbCellModal = document.getElementById("dbCellModal");
+  const dbCellTitle = document.getElementById("dbCellTitle");
+  const dbCellText = document.getElementById("dbCellText");
+  const dbCellNull = document.getElementById("dbCellNull");
+  const dbCellSave = document.getElementById("dbCellSave");
+  let editCtx = null;
+
+
+  dbDeleteRowsBtn.onclick = async () => {
+    if (!activeTable || selectedRowPks.size === 0 || !invoke || !lastResult) return;
+    const count = selectedRowPks.size;
+    if (!confirm(`Удалить выбранные строки (${count} шт.)?`)) return;
+    const [schema, table] = activeTable.split(".");
+    const cols = lastResult.columns;
+    const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
+    const pkCol = cols[pkIdx];
+    try {
+      const deleted = await invoke("db_delete_rows", {
+        ip,
+        database: dbSelect.value,
+        schema,
+        table,
+        pkColumn: pkCol,
+        pkValues: Array.from(selectedRowPks),
+      });
+      selectedRowPks.clear();
+      dbStatus.textContent = `Удалено строк: ${deleted}`;
+      loadTablePage(schema, table);
+    } catch (e) {
+      dbStatus.textContent = `Ошибка удаления: ${e}`;
+    }
+  };
+
+  document.getElementById("dbCellCancel").onclick = () => {
+    dbCellModal.classList.add("hidden");
+    editCtx = null;
+  };
+  dbCellNull.onchange = () => {
+    dbCellText.disabled = dbCellNull.checked;
+  };
+  dbCellSave.onclick = async () => {
+    if (!editCtx || !invoke) return;
+    const { schema, table, colName, pkCol, pkVal, rowRef, colIdx } = editCtx;
+    const newVal = dbCellNull.checked ? null : dbCellText.value;
+    try {
+      await invoke("db_update_cell", {
+        ip,
+        database: dbSelect.value,
+        schema,
+        table,
+        column: colName,
+        newValue: newVal,
+        pkColumn: pkCol,
+        pkValue: pkVal,
+      });
+      rowRef[colIdx] = newVal;
+      dbCellModal.classList.add("hidden");
+      editCtx = null;
+      renderGrid();
+      dbStatus.textContent = `Ячейка "${colName}" сохранена`;
+    } catch (e) {
+      dbStatus.textContent = `Ошибка сохранения: ${e}`;
+    }
+  };
+
+  const tblIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 10v10"/></svg>`;
+
+  function renderTables() {
+    const q = dbTableFilter.value.trim().toLowerCase();
+    dbTablesList.innerHTML = "";
+    let shown = 0;
+    for (const tbl of allTables) {
+      const full = `${tbl.schema}.${tbl.name}`;
+      const shortName = tbl.schema === "public" ? tbl.name : full;
+      if (q && !full.toLowerCase().includes(q)) continue;
+      shown++;
+      const btn = document.createElement("button");
+      btn.className = "db-table-item" + (activeTable === full ? " active" : "");
+      btn.innerHTML = `${tblIcon}<span>${escapeHtml(shortName)}</span>`;
+      btn.title = full;
+      btn.onclick = () => {
+        activeTable = full;
+        page = 0;
+        sortCol = -1;
+        colWidths = {};
+        selectedRowPks.clear();
+        renderTables();
+        loadTablePage(tbl.schema, tbl.name);
+      };
+      dbTablesList.appendChild(btn);
+    }
+    dbTablesCount.textContent = `Таблицы · ${shown}`;
+  }
+
+  function renderGrid() {
+    if (!lastResult) return;
+    dbEmptyCenter.classList.add("hidden");
+    dbGridCard.classList.remove("hidden");
+
+    const dbTableEl = document.getElementById("dbTable");
+    const dbColgroup = document.getElementById("dbColgroup");
+    const cols = lastResult.columns;
+    if (Object.keys(colWidths).length === 0 && cols.length > 9) {
+      cols.forEach((_c, idx) => {
+        colWidths[idx] = 160;
+      });
+    }
+    const hasCustomWidths = Object.keys(colWidths).length > 0;
+
+    const applyTotalTableWidth = () => {
+      const total = cols.reduce((acc, _c, idx) => acc + (colWidths[idx] || 120), 0);
+      dbTableEl.style.width = `${total}px`;
+    };
+
+    dbColgroup.innerHTML = "";
+    const colEls = cols.map((_c, ci) => {
+      const col = document.createElement("col");
+      if (hasCustomWidths && colWidths[ci]) {
+        col.style.width = `${colWidths[ci]}px`;
+      }
+      dbColgroup.appendChild(col);
+      return col;
+    });
+
+    if (hasCustomWidths) {
+      applyTotalTableWidth();
+    } else {
+      dbTableEl.style.width = "100%";
+    }
+
+    dbThead.innerHTML = "";
+    const trHead = document.createElement("tr");
+    cols.forEach((c, ci) => {
+      const th = document.createElement("th");
+      const ind = sortCol === ci ? `<span class="db-sort-ind">${sortAsc ? "▲" : "▼"}</span>` : "";
+      th.innerHTML = `<span>${escapeHtml(c)}</span>${ind}<div class="col-resizer"></div>`;
+      th.onclick = (e) => {
+        if (e.target.classList.contains("col-resizer")) return;
+        if (sortCol === ci) {
+          if (sortAsc) sortAsc = false;
+          else sortCol = -1;
+        } else {
+          sortCol = ci;
+          sortAsc = true;
+        }
+        renderGrid();
+      };
+      const resizer = th.querySelector(".col-resizer");
+      resizer.addEventListener("mousedown", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const allThs = Array.from(trHead.children);
+        if (Object.keys(colWidths).length === 0) {
+          allThs.forEach((el, idx) => {
+            const cw = Math.round(el.getBoundingClientRect().width);
+            colWidths[idx] = cw;
+            colEls[idx].style.width = `${cw}px`;
+          });
+          applyTotalTableWidth();
+        }
+        const startX = e.clientX;
+        const startW = colWidths[ci] || Math.round(th.getBoundingClientRect().width);
+        const onMove = (ev) => {
+          const w = Math.max(28, Math.round(startW + (ev.clientX - startX)));
+          colWidths[ci] = w;
+          colEls[ci].style.width = `${w}px`;
+          applyTotalTableWidth();
+        };
+        const onUp = () => {
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+        };
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      });
+      trHead.appendChild(th);
+    });
+    dbThead.appendChild(trHead);
+
+    const q = dbRowFilter.value.trim().toLowerCase();
+    let rows = q
+      ? lastResult.rows.filter((r) =>
+          r.some((v) => v !== null && v.toLowerCase().includes(q))
+        )
+      : [...lastResult.rows];
+
+    if (sortCol >= 0) {
+      rows.sort((a, b) => {
+        const va = a[sortCol];
+        const vb = b[sortCol];
+        if (va === null && vb === null) return 0;
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        const na = Number(va);
+        const nb = Number(vb);
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && va.trim() !== "" && vb.trim() !== "") {
+          return sortAsc ? na - nb : nb - na;
+        }
+        return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+      });
+    }
+
+    const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
+    dbDeleteRowsBtn.disabled = !(activeTable && selectedRowPks.size > 0);
+    dbTbody.innerHTML = "";
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const pkVal = cols.length > 0 && r[pkIdx] !== null ? String(r[pkIdx]) : null;
+      if (pkVal !== null && selectedRowPks.has(pkVal)) {
+        tr.classList.add("selected");
+      }
+      tr.onclick = (e) => {
+        if (!activeTable || pkVal === null) return;
+        if (!e.ctrlKey && !e.metaKey) {
+          selectedRowPks.clear();
+          dbTbody.querySelectorAll("tr.selected").forEach((el) => el.classList.remove("selected"));
+        }
+        if (selectedRowPks.has(pkVal)) {
+          selectedRowPks.delete(pkVal);
+          tr.classList.remove("selected");
+        } else {
+          selectedRowPks.add(pkVal);
+          tr.classList.add("selected");
+        }
+        dbDeleteRowsBtn.disabled = selectedRowPks.size === 0;
+      };
+      r.forEach((v, ci) => {
+        const td = document.createElement("td");
+        if (v === null) {
+          td.innerHTML = `<span class="db-null">NULL</span>`;
+        } else {
+          td.textContent = v;
+          td.title = v;
+        }
+        td.ondblclick = () => {
+          const colName = cols[ci];
+          dbCellTitle.textContent = `Ячейка: ${colName}`;
+          dbCellNull.checked = v === null;
+          dbCellText.disabled = v === null;
+          dbCellText.value = v === null ? "" : v;
+          const canSave = Boolean(activeTable && cols.length > 0 && r[0] !== null);
+          if (canSave) {
+            const [schema, table] = activeTable.split(".");
+            const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
+            editCtx = {
+              schema,
+              table,
+              colName,
+              pkCol: cols[pkIdx],
+              pkVal: String(r[pkIdx]),
+              rowRef: r,
+              colIdx: ci,
+            };
+            dbCellSave.classList.remove("hidden");
+          } else {
+            editCtx = null;
+            dbCellSave.classList.add("hidden");
+          }
+          dbCellModal.classList.remove("hidden");
+          if (!dbCellText.disabled) dbCellText.focus();
+        };
+        tr.appendChild(td);
+      });
+      dbTbody.appendChild(tr);
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function execSql(sql, titleText) {
+    const db = dbSelect.value;
+    if (!db || !invoke) return;
+    dbStatus.textContent = "Выполнение запроса...";
+    try {
+      const res = await invoke("db_query", { ip, database: db, sql });
+      lastResult = res;
+      dbGridTitle.textContent = titleText || `${db} (${res.rows.length} строк, ${res.elapsed_ms} мс)`;
+      dbPageInfo.textContent = `Стр. ${page + 1}`;
+      if (titleText) {
+        dbTableInfo.innerHTML = `<b>${escapeHtml(titleText)}</b><br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}`;
+      }
+      renderGrid();
+      dbStatus.textContent = `Готово: ${res.rows.length} строк за ${res.elapsed_ms} мс`;
+    } catch (e) {
+      dbStatus.textContent = `Ошибка: ${e}`;
+    }
+  }
+
+  function loadTablePage(schema, name) {
+    let sql;
+    const paged = limitMode === "100" || limitMode === "200" || limitMode === "500";
+    dbPrevPage.disabled = !paged || page === 0;
+    dbNextPage.disabled = !paged;
+    if (limitMode === "all") {
+      sql = `SELECT * FROM "${schema}"."${name}";`;
+    } else if (limitMode === "last50") {
+      sql = `SELECT * FROM "${schema}"."${name}" ORDER BY 1 DESC LIMIT 50;`;
+    } else {
+      const sz = Number(limitMode) || 200;
+      const offset = page * sz;
+      sql = `SELECT * FROM "${schema}"."${name}" LIMIT ${sz} OFFSET ${offset};`;
+    }
+    execSql(sql, `${schema}.${name}`);
+  }
+
+  async function loadTables() {
+    const db = dbSelect.value;
+    if (!db || !invoke) return;
+    dbStatus.textContent = `Загрузка таблиц ${db}...`;
+    try {
+      allTables = await invoke("db_list_tables", { ip, database: db });
+      activeTable = null;
+      renderTables();
+      dbStatus.textContent = `База ${db}: таблиц ${allTables.length}`;
+    } catch (e) {
+      dbStatus.textContent = `Ошибка таблиц: ${e}`;
+    }
+  }
+
+  async function initDb() {
+    if (!invoke) return;
+    try {
+      const dbs = await invoke("db_list_databases", { ip });
+      dbSelect.innerHTML = dbs.map((d) => `<option value="${d}">${d}</option>`).join("");
+      if (dbs.includes("catalog")) dbSelect.value = "catalog";
+      await loadTables();
+    } catch (e) {
+      dbStatus.textContent = `Ошибка подключения: ${e}`;
+    }
+  }
+
+  dbSelect.onchange = loadTables;
+  dbLimitSelect.onchange = () => {
+    limitMode = dbLimitSelect.value;
+    page = 0;
+    if (activeTable) {
+      const [s, n] = activeTable.split('.');
+      loadTablePage(s, n);
+    }
+  };
+  dbTableFilter.oninput = renderTables;
+  dbRowFilter.oninput = renderGrid;
+  document.getElementById("dbRefreshBtn").onclick = loadTables;
+  dbToggleSqlBtn.onclick = () => {
+    dbSqlPanel.classList.toggle("hidden");
+    dbToggleSqlBtn.classList.toggle("active");
+  };
+  document.getElementById("dbRunSqlBtn").onclick = () =>
+    execSql(dbSqlInput.value, "SQL результат");
+  dbSqlInput.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key === "Enter") {
+      e.preventDefault();
+      execSql(dbSqlInput.value, "SQL результат");
+    }
+  });
+  document.getElementById("dbPrevPage").onclick = () => {
+    if (!activeTable || page === 0) return;
+    page -= 1;
+    const [s, n] = activeTable.split(".");
+    loadTablePage(s, n);
+  };
+  document.getElementById("dbNextPage").onclick = () => {
+    if (!activeTable) return;
+    page += 1;
+    const [s, n] = activeTable.split(".");
+    loadTablePage(s, n);
+  };
+
+  initDb();
+}
+
+function mountStandaloneKeyboard(ip, theme, modelHint) {
+  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
+  document.documentElement.setAttribute("data-theme", activeTheme);
+
+  document.body.innerHTML = `
+    <div class="kb-shell">
+      <div class="modal-head settings-head">
+        <div class="kb-head-left">
+          <h3 id="kbStandaloneTitle">Клавиатура POS — ${ip}</h3>
+          <select id="kbStandaloneModel"></select>
+          <button type="button" class="ui-btn" id="kbStandaloneEdit">Редактировать кнопки</button>
+        </div>
+      </div>
+      <div class="kb-body">
+        <div class="kb-grid" id="kbStandaloneGrid"></div>
+        <div class="kb-edit-bar hidden" id="kbStandaloneEditBar">
+          <span>Кнопка <b id="kbStandaloneEditName">btn_0</b>:</span>
+          <input id="kbStandaloneEditText" type="text" placeholder="Подпись на кнопке" />
+          <input id="kbStandaloneEditAction" type="text" placeholder="Действие (F1, Ctrl+Alt+Delete, Enter...)" />
+          <button type="button" class="ui-btn primary" id="kbStandaloneApply">Применить</button>
+          <button type="button" class="ui-btn" id="kbStandaloneSave">Сохранить раскладку</button>
+        </div>
+      </div>
+      <div class="kb-footer" id="kbStandaloneStatus">Клик по кнопке отправляет нажатие на кассу (xdotool).</div>
+    </div>
+  `;
+
+  const modelSelect = document.getElementById("kbStandaloneModel");
+  const grid = document.getElementById("kbStandaloneGrid");
+  const editBar = document.getElementById("kbStandaloneEditBar");
+  const editName = document.getElementById("kbStandaloneEditName");
+  const editText = document.getElementById("kbStandaloneEditText");
+  const editAction = document.getElementById("kbStandaloneEditAction");
+  const statusEl = document.getElementById("kbStandaloneStatus");
+  const toggleEdit = document.getElementById("kbStandaloneEdit");
+
+  const st = { stem: "csi_hengyu_s84e", rows: 7, cols: 12, buttons: [], editMode: false, selectedIndex: -1 };
+
+  const renderGrid = () => {
+    grid.innerHTML = "";
+    grid.style.gridTemplateColumns = `repeat(${st.cols}, minmax(54px, 1fr))`;
+    st.buttons.forEach((btn, idx) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      const hasAction = Boolean((btn.action || "").trim());
+      el.className = "kb-key" + (!btn.text && !hasAction ? " empty" : "") + (st.selectedIndex === idx ? " selected" : "");
+      el.title = hasAction ? `Действие: ${btn.action}` : "Не назначена";
+
+      const lbl = document.createElement("span");
+      lbl.className = "kb-key-lbl";
+      lbl.textContent = btn.text || (hasAction ? btn.action : "—");
+      el.appendChild(lbl);
+
+      if (hasAction && btn.text && btn.text !== btn.action) {
+        const act = document.createElement("span");
+        act.className = "kb-key-act";
+        act.textContent = btn.action;
+        el.appendChild(act);
+      }
+
+      el.onclick = async () => {
+        if (st.editMode) {
+          st.selectedIndex = idx;
+          editName.textContent = btn.name || `btn_${idx}`;
+          editText.value = btn.text || "";
+          editAction.value = btn.action || "";
+          renderGrid();
+          return;
+        }
+        if (!hasAction) {
+          statusEl.textContent = "Кнопка не назначена (включите режим редактирования)";
+          return;
+        }
+        if (!invoke) return;
+        statusEl.textContent = `${ip}: отправка ${btn.action}...`;
+        try {
+          statusEl.textContent = await invoke("kb_send_key", { ip, action: btn.action });
+        } catch (e) {
+          statusEl.textContent = String(e);
+        }
+      };
+      grid.appendChild(el);
+    });
+  };
+
+  const applyDto = (dto) => {
+    st.stem = dto.stem;
+    st.rows = dto.rows;
+    st.cols = dto.cols;
+    st.buttons = dto.buttons || [];
+    st.selectedIndex = -1;
+    renderGrid();
+  };
+
+  (async () => {
+    if (!invoke) return;
+    try {
+      const dto = await invoke("kb_get_layouts", { modelHint: modelHint || null });
+      modelSelect.innerHTML = "";
+      (dto.models || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.stem;
+        opt.textContent = `${m.display_name} (${m.rows}×${m.cols})`;
+        modelSelect.appendChild(opt);
+      });
+      modelSelect.value = dto.stem;
+      applyDto(dto);
+      statusEl.textContent = modelHint
+        ? `Модель кассы: ${modelHint} → ${dto.display_name}`
+        : `Раскладка: ${dto.display_name}`;
+    } catch (e) {
+      statusEl.textContent = `Ошибка загрузки: ${e}`;
+    }
+  })();
+
+  modelSelect.onchange = async () => {
+    if (!invoke) return;
+    try {
+      const dto = await invoke("kb_load_layout", { stem: modelSelect.value });
+      applyDto(dto);
+      statusEl.textContent = `Раскладка: ${dto.display_name}`;
+    } catch (e) {
+      statusEl.textContent = String(e);
+    }
+  };
+
+  toggleEdit.onclick = () => {
+    st.editMode = !st.editMode;
+    toggleEdit.textContent = st.editMode ? "Режим оператора" : "Редактировать кнопки";
+    editBar.classList.toggle("hidden", !st.editMode);
+    if (!st.editMode) st.selectedIndex = -1;
+    renderGrid();
+  };
+
+  document.getElementById("kbStandaloneApply").onclick = () => {
+    if (st.selectedIndex < 0 || !st.buttons[st.selectedIndex]) return;
+    st.buttons[st.selectedIndex].text = editText.value;
+    st.buttons[st.selectedIndex].action = editAction.value.trim();
+    renderGrid();
+    statusEl.textContent = "Кнопка обновлена (не забудьте сохранить раскладку)";
+  };
+
+  document.getElementById("kbStandaloneSave").onclick = async () => {
+    if (!invoke) return;
+    try {
+      await invoke("kb_save_layout", { stem: st.stem, buttons: st.buttons });
+      statusEl.textContent = `Раскладка ${st.stem} сохранена`;
+    } catch (e) {
+      statusEl.textContent = `Ошибка сохранения: ${e}`;
+    }
+  };
+}
+
+function mountStandaloneVnc(ip, theme, defaultDepth) {
+  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
+  document.documentElement.setAttribute("data-theme", activeTheme);
+  let depth = Number(defaultDepth) || 8;
+  let connected = false;
+  let pointerMaskLocal = 0;
+
+  document.body.innerHTML = `
+    <div class="vnc-shell">
+      <header class="vnc-shell-bar">
+        <div class="vnc-shell-controls">
+          <strong style="margin-right:8px;">VNC — ${ip}</strong>
+          <button type="button" class="depth-btn ${depth === 8 ? "active" : ""}" data-vdepth="8">8 бит</button>
+          <button type="button" class="depth-btn ${depth === 16 ? "active" : ""}" data-vdepth="16">16 бит</button>
+          <button type="button" class="depth-btn ${depth === 32 ? "active" : ""}" data-vdepth="32">32 бит</button>
+          <button type="button" class="ui-btn" id="vncSoloReconnect">Переподключить</button>
+          <button type="button" class="ui-btn" id="vncSoloFullscreen">Полный экран</button>
+        </div>
+        <span class="vnc-shell-status" id="vncSoloStatus">Подключение...</span>
+      </header>
+      <div class="vnc-shell-stage" id="vncSoloStage">
+        <canvas id="vncSoloCanvas" tabindex="0"></canvas>
+      </div>
+    </div>
+  `;
+
+  const canvas = document.getElementById("vncSoloCanvas");
+  const ctx = canvas.getContext("2d");
+  const statusEl = document.getElementById("vncSoloStatus");
+  const stage = document.getElementById("vncSoloStage");
+
+  async function doConnect() {
+    if (!invoke) return;
+    statusEl.textContent = "Запуск x11vnc и подключение...";
+    try {
+      await invoke("vnc_connect", { ip, depth });
+      connected = true;
+      statusEl.textContent = `Подключено (${depth} бит)`;
+      canvas.focus();
+    } catch (e) {
+      connected = false;
+      statusEl.textContent = `Ошибка: ${e}`;
+    }
+  }
+
+  function toFb(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height || !canvas.width || !canvas.height) return { x: 0, y: 0 };
+    const rx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const ry = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    return {
+      x: Math.max(0, Math.min(canvas.width - 1, Math.round(rx))),
+      y: Math.max(0, Math.min(canvas.height - 1, Math.round(ry))),
+    };
+  }
+
+  function sendPtr(e) {
+    if (!invoke || !connected) return;
+    const { x, y } = toFb(e);
+    invoke("vnc_pointer", { ip, x, y, mask: pointerMaskLocal });
+  }
+
+  canvas.addEventListener("mousedown", (e) => {
+    canvas.focus();
+    if (e.button === 0) pointerMaskLocal |= 1;
+    else if (e.button === 1) pointerMaskLocal |= 2;
+    else if (e.button === 2) pointerMaskLocal |= 4;
+    sendPtr(e);
+  });
+  canvas.addEventListener("mouseup", (e) => {
+    if (e.button === 0) pointerMaskLocal &= ~1;
+    else if (e.button === 1) pointerMaskLocal &= ~2;
+    else if (e.button === 2) pointerMaskLocal &= ~4;
+    sendPtr(e);
+  });
+  canvas.addEventListener("mousemove", sendPtr);
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("keydown", (e) => {
+    if (!invoke || !connected) return;
+    const ks = keyToKeysym(e);
+    if (ks) {
+      e.preventDefault();
+      invoke("vnc_key", { ip, keysym: ks, down: true });
+    }
+  });
+  canvas.addEventListener("keyup", (e) => {
+    if (!invoke || !connected) return;
+    const ks = keyToKeysym(e);
+    if (ks) {
+      e.preventDefault();
+      invoke("vnc_key", { ip, keysym: ks, down: false });
+    }
+  });
+
+  document.querySelectorAll("[data-vdepth]").forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll("[data-vdepth]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      depth = Number(btn.dataset.vdepth);
+      if (invoke && connected) {
+        invoke("vnc_set_depth", { ip, depth });
+        statusEl.textContent = `Подключено (${depth} бит)`;
+      }
+    };
+  });
+
+  document.getElementById("vncSoloReconnect").onclick = () => doConnect();
+  document.getElementById("vncSoloFullscreen").onclick = () => {
+    if (!document.fullscreenElement) stage.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  };
+
+  let busy = false;
+  setInterval(async () => {
+    if (!invoke || !connected || busy) return;
+    busy = true;
+    try {
+      const st = await invoke("vnc_poll_state", { ip });
+      if (st?.error) statusEl.textContent = `Ошибка: ${st.error}`;
+      if (st?.closed) {
+        connected = false;
+        statusEl.textContent = "Соединение закрыто";
+        return;
+      }
+      const buf = await invoke("vnc_poll_frame", { ip });
+      if (buf && buf.byteLength > 4) {
+        const view = new DataView(buf);
+        const w = view.getUint16(0, true);
+        const h = view.getUint16(2, true);
+        if (w > 0 && h > 0 && buf.byteLength === 4 + w * h * 4) {
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 4), w, h), 0, 0);
+        }
+      }
+    } catch (_e) {
+    } finally {
+      busy = false;
+    }
+  }, 33);
+
+  doConnect();
+}
+
+if (window.__CC_INIT__?.view === "terminal" && window.__CC_INIT__?.ip) {
+  mountStandaloneTerminal(window.__CC_INIT__.ip);
+} else if (window.__CC_INIT__?.view === "db" && window.__CC_INIT__?.ip) {
+  mountStandaloneDb(window.__CC_INIT__.ip, window.__CC_INIT__.theme);
+} else if (window.__CC_INIT__?.view === "keyboard" && window.__CC_INIT__?.ip) {
+  mountStandaloneKeyboard(window.__CC_INIT__.ip, window.__CC_INIT__.theme, window.__CC_INIT__.modelHint);
+} else if (window.__CC_INIT__?.view === "vnc" && window.__CC_INIT__?.ip) {
+  mountStandaloneVnc(window.__CC_INIT__.ip, window.__CC_INIT__.theme, window.__CC_INIT__.depth);
+} else {
+  bootstrap();
+}
+
+
+// ── Встроенный SSH-терминал (cc-ssh PTY) ─────────────────
+const termModal = document.getElementById("termModal");
+const termTitle = document.getElementById("termTitle");
+const termScreen = document.getElementById("termScreen");
+const termCloseBtn = document.getElementById("termCloseBtn");
+let activeTermIp = null;
+let termPollTimer = null;
+
+function stripAnsi(text) {
+  return text
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07]*\x07/g, "")
+    .replace(/\r/g, "");
+}
+
+async function openSshTerminal(ip) {
+  if (!invoke || !ip) return;
+  activeTermIp = ip;
+  termTitle.textContent = `SSH Терминал — ${ip}`;
+  termScreen.textContent = `Подключение к ${ip}...\n`;
+  termModal.classList.remove("hidden");
+  termScreen.focus();
+  try {
+    await invoke("term_open", { ip, cols: 100, rows: 28 });
+    termScreen.textContent = "";
+    if (termPollTimer) clearInterval(termPollTimer);
+    termPollTimer = setInterval(async () => {
+      if (!activeTermIp) return;
+      try {
+        const res = await invoke("term_poll", { ip: activeTermIp });
+        if (Array.isArray(res.chunks) && res.chunks.length > 0) {
+          termScreen.textContent += stripAnsi(res.chunks.join(""));
+          if (termScreen.textContent.length > 60000) {
+            termScreen.textContent = termScreen.textContent.slice(-50000);
+          }
+          termScreen.scrollTop = termScreen.scrollHeight;
+        }
+        if (res.closed) {
+          clearInterval(termPollTimer);
+          termPollTimer = null;
+          termScreen.textContent += `\n[сессия завершена${res.reason ? ": " + res.reason : ""}]\n`;
+        }
+      } catch (_e) {}
+    }, 30);
+  } catch (e) {
+    termScreen.textContent += `Ошибка: ${e}\n`;
+  }
+}
+
+async function closeSshTerminal() {
+  if (termPollTimer) {
+    clearInterval(termPollTimer);
+    termPollTimer = null;
+  }
+  const ip = activeTermIp;
+  activeTermIp = null;
+  termModal.classList.add("hidden");
+  if (invoke && ip) {
+    await invoke("term_close", { ip });
+  }
+}
+
+termCloseBtn.onclick = closeSshTerminal;
+
+termScreen.addEventListener("keydown", (e) => {
+  if (!invoke || !activeTermIp) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "v") return; // разрешаем вставку
+  if (e.ctrlKey && e.key.toLowerCase() === "c") {
+    const sel = window.getSelection()?.toString();
+    if (sel) return; // если есть выделение — копируем
+    e.preventDefault();
+    invoke("term_write", { ip: activeTermIp, data: "\x03" });
+    return;
+  }
+  if (e.ctrlKey && e.key.toLowerCase() === "d") {
+    e.preventDefault();
+    invoke("term_write", { ip: activeTermIp, data: "\x04" });
+    return;
+  }
+  const map = {
+    Enter: "\r",
+    Backspace: "\x7f",
+    Tab: "\t",
+    Escape: "\x1b",
+    ArrowUp: "\x1b[A",
+    ArrowDown: "\x1b[B",
+    ArrowRight: "\x1b[C",
+    ArrowLeft: "\x1b[D",
+  };
+  if (map[e.key]) {
+    e.preventDefault();
+    invoke("term_write", { ip: activeTermIp, data: map[e.key] });
+  } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    invoke("term_write", { ip: activeTermIp, data: e.key });
+  }
+});
+
+termScreen.addEventListener("paste", (e) => {
+  if (!invoke || !activeTermIp) return;
+  const txt = e.clipboardData?.getData("text");
+  if (txt) {
+    e.preventDefault();
+    invoke("term_write", { ip: activeTermIp, data: txt });
+  }
+});
+
+// ── Меню пользовательских команд и Справка ───────────────
+const commandsMenu = document.getElementById("commandsMenu");
+const cmdResultModal = document.getElementById("cmdResultModal");
+const cmdResultTitle = document.getElementById("cmdResultTitle");
+const cmdResultText = document.getElementById("cmdResultText");
+document.getElementById("cmdResultClose").onclick = () => cmdResultModal.classList.add("hidden");
+
+const helpModal = document.getElementById("helpModal");
+document.getElementById("helpCloseBtn").onclick = () => helpModal.classList.add("hidden");
+
+async function openCommandsDropdown(btn, ip) {
+  if (!invoke) return;
+  commandsMenu.innerHTML = "";
+  const list = await invoke("list_user_commands");
+  if (!Array.isArray(list) || list.length === 0) {
+    setStatus("Нет доступных TOML/JSON команд в commands/");
+    return;
+  }
+  const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
+  for (const cmd of list) {
+    const item = document.createElement("button");
+    item.className = "ctx-item";
+    item.textContent = cmd.description;
+    if (Array.isArray(cmd.cash_types) && cmd.cash_types.length > 0 && meta.cashType && meta.cashType !== "unknown") {
+      if (!cmd.cash_types.includes(meta.cashType)) {
+        item.disabled = true;
+        item.style.opacity = "0.45";
+        item.title = `Только для: ${cmd.cash_types.join(", ")}`;
+      }
+    }
+    item.onclick = async (e) => {
+      e.stopPropagation();
+      commandsMenu.classList.add("hidden");
+      let userInput = null;
+      if (cmd.prompt_label) {
+        const entered = prompt(cmd.prompt_label, "");
+        if (entered === null) return;
+        userInput = entered;
+      }
+      if (cmd.requires_confirmation && !confirm(`Выполнить «${cmd.description}» на ${ip}?`)) {
+        return;
+      }
+      setStatus(`${ip}: выполнение ${cmd.description}...`);
+      try {
+        let out = await invoke("run_user_command", {
+          ip,
+          cmdFile: cmd.id,
+          userInput,
+          cashType: meta.cashType || null,
+        });
+        if (typeof out === "string" && out.startsWith("NEED_CONFIRM:")) {
+          const nl = out.indexOf("\n");
+          const receiptId = out.slice("NEED_CONFIRM:".length, nl > 0 ? nl : undefined).trim();
+          const infoText = nl > 0 ? out.slice(nl + 1) : out;
+          if (!confirm(`${infoText}\n\nУдалить зависший чек ID ${receiptId} навсегда?`)) {
+            out = `${infoText}\n\nУдаление отменено.`;
+          } else {
+            out = await invoke("run_user_command", {
+              ip,
+              cmdFile: cmd.id,
+              userInput: `CONFIRM_DELETE:${receiptId}`,
+              cashType: meta.cashType || null,
+            });
+          }
+        }
+        cmdResultTitle.textContent = `${cmd.description} — ${ip}`;
+        cmdResultText.textContent = out || "(выполнено без вывода)";
+        cmdResultModal.classList.remove("hidden");
+        setStatus(`${ip}: команда выполнена`);
+      } catch (err) {
+        cmdResultTitle.textContent = `Ошибка: ${cmd.description}`;
+        cmdResultText.textContent = String(err);
+        cmdResultModal.classList.remove("hidden");
+        setStatus(`${ip}: ошибка команды`);
+      }
+    };
+    commandsMenu.appendChild(item);
+  }
+  const rect = btn.getBoundingClientRect();
+  commandsMenu.style.left = `${rect.left}px`;
+  commandsMenu.style.top = `${rect.bottom + 4}px`;
+  commandsMenu.classList.remove("hidden");
+}
+
+document.addEventListener("click", () => commandsMenu.classList.add("hidden"));
+
+
+// ── Горячие клавиши главного окна (по коду клавиши, независимо от раскладки) ──
+const hotkeyHintStrip = document.getElementById("hotkeyHintStrip");
+let ctrlHintTimer = null;
+
+function hideHotkeyHint() {
+  if (ctrlHintTimer) {
+    clearTimeout(ctrlHintTimer);
+    ctrlHintTimer = null;
+  }
+  hotkeyHintStrip?.classList.add("hidden");
+}
+
+function hasOpenModal() {
+  return Boolean(document.querySelector(".modal-backdrop:not(.hidden)"));
+}
+
+function closeTopModal() {
+  const openModals = Array.from(document.querySelectorAll(".modal-backdrop:not(.hidden)"));
+  if (openModals.length > 0) {
+    openModals[openModals.length - 1].classList.add("hidden");
+    return true;
+  }
+  return false;
+}
+
+function triggerToolbarAction(action) {
+  const btn = document.querySelector(`.tile-btn[data-action="${action}"]`);
+  if (btn) btn.click();
+}
+
+function cycleCashTab(delta) {
+  if (!state.tabs || state.tabs.length < 2) return;
+  const idx = state.tabs.indexOf(state.activeIp);
+  const next = (idx + delta + state.tabs.length) % state.tabs.length;
+  selectTab(state.tabs[next]);
+}
+
+document.addEventListener("keydown", (e) => {
+  // Только для главного окна (не для автономного окна БД)
+  if (window.__CC_INIT__?.view === "db" || window.__CC_INIT__?.view === "keyboard" || window.__CC_INIT__?.view === "vnc") return;
+
+  if (e.key === "Control" && !e.repeat && !hasOpenModal() && document.activeElement !== vncCanvas) {
+    if (!ctrlHintTimer) {
+      ctrlHintTimer = setTimeout(() => {
+        if (!hasOpenModal()) hotkeyHintStrip?.classList.remove("hidden");
+      }, 220);
+    }
+  } else if (e.key !== "Control") {
+    hideHotkeyHint();
+  }
+
+  if (e.key === "Escape") {
+    closeTabContextMenu();
+    commandsMenu?.classList.add("hidden");
+    if (document.activeElement !== vncCanvas) {
+      closeTopModal();
+    }
+    return;
+  }
+
+  if (e.code === "F1") {
+    e.preventDefault();
+    helpModal.classList.remove("hidden");
+    return;
+  }
+
+  // Блокируем стандартную перезагрузку WebView по F5 / Ctrl+R
+  if (e.code === "F5" || ((e.ctrlKey || e.metaKey) && e.code === "KeyR")) {
+    e.preventDefault();
+  }
+
+  const inInput = e.target && e.target.matches && e.target.matches("input, textarea, select");
+  if (inInput || hasOpenModal() || document.activeElement === vncCanvas) {
+    return;
+  }
+
+  if (e.code === "F5") {
+    triggerToolbarAction("refresh");
+    return;
+  }
+  if (e.code === "F6") {
+    e.preventDefault();
+    triggerToolbarAction("db");
+    return;
+  }
+  if (e.code === "F7") {
+    e.preventDefault();
+    triggerToolbarAction("keyboard");
+    return;
+  }
+  if (e.code === "F8") {
+    e.preventDefault();
+    triggerToolbarAction("commands");
+    return;
+  }
+
+  if (e.ctrlKey && !e.altKey) {
+    if (e.code === "Tab") {
+      e.preventDefault();
+      cycleCashTab(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (e.code === "KeyT") {
+      e.preventDefault();
+      document.getElementById("addTabBtn")?.click();
+      return;
+    }
+    if (e.code === "KeyS") {
+      e.preventDefault();
+      triggerToolbarAction("ssh");
+      return;
+    }
+    if (e.code === "KeyW") {
+      e.preventDefault();
+      triggerToolbarAction("files");
+      return;
+    }
+    if (e.code === "KeyD") {
+      e.preventDefault();
+      triggerToolbarAction("db");
+      return;
+    }
+    if (e.code === "KeyV" && !e.shiftKey) {
+      e.preventDefault();
+      triggerToolbarAction("vnc");
+      return;
+    }
+    if (e.code === "KeyL") {
+      e.preventDefault();
+      triggerToolbarAction("logs");
+      return;
+    }
+    if (e.code === "KeyR") {
+      e.preventDefault();
+      triggerToolbarAction(e.shiftKey ? "reboot" : "restart");
+      return;
+    }
+  }
+});
+
+document.addEventListener("keyup", (e) => {
+  if (e.key === "Control") hideHotkeyHint();
+});
+window.addEventListener("blur", hideHotkeyHint);
+
+
+// ── Справочник (дерево разделов + HTML) ──────────────────
+const helpTreeEl = document.getElementById("helpTree");
+const helpContentEl = document.getElementById("helpContent");
+
+function initHelpDialog() {
+  if (!helpTreeEl || !helpContentEl || !Array.isArray(window.HELP_TREE)) return;
+  helpTreeEl.innerHTML = "";
+  let firstBtn = null;
+
+  const selectPage = (btn, pageHtml) => {
+    helpTreeEl.querySelectorAll(".help-tree-item.active").forEach((el) => el.classList.remove("active"));
+    btn.classList.add("active");
+    helpContentEl.innerHTML = pageHtml || "";
+    helpContentEl.scrollTop = 0;
+  };
+
+  const addItem = (node, isChild = false) => {
+    if (node.children && !node.html) {
+      const grp = document.createElement("div");
+      grp.className = "help-tree-group";
+      grp.textContent = node.title;
+      helpTreeEl.appendChild(grp);
+      node.children.forEach((ch) => addItem(ch, true));
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = isChild ? "help-tree-item child" : "help-tree-item";
+    btn.textContent = node.title;
+    btn.onclick = () => selectPage(btn, node.html);
+    helpTreeEl.appendChild(btn);
+    if (!firstBtn) firstBtn = { btn, html: node.html };
+    if (node.children) {
+      node.children.forEach((ch) => addItem(ch, true));
+    }
+  };
+
+  window.HELP_TREE.forEach((n) => addItem(n, false));
+  if (firstBtn) selectPage(firstBtn.btn, firstBtn.html);
+}
+
+initHelpDialog();
+
+
+// ── Виртуальная клавиатура POS ───────────────────────────
+const keyboardModal = document.getElementById("keyboardModal");
+const kbModelSelect = document.getElementById("kbModelSelect");
+const kbGrid = document.getElementById("kbGrid");
+const kbEditBar = document.getElementById("kbEditBar");
+const kbEditName = document.getElementById("kbEditName");
+const kbEditText = document.getElementById("kbEditText");
+const kbEditAction = document.getElementById("kbEditAction");
+const kbStatus = document.getElementById("kbStatus");
+const kbToggleEdit = document.getElementById("kbToggleEdit");
+
+let kbState = {
+  ip: null,
+  stem: "csi_hengyu_s84e",
+  rows: 7,
+  cols: 12,
+  buttons: [],
+  editMode: false,
+  selectedIndex: -1,
+};
+
+function renderKbGrid() {
+  kbGrid.innerHTML = "";
+  kbGrid.style.gridTemplateColumns = `repeat(${kbState.cols}, minmax(54px, 1fr))`;
+  kbState.buttons.forEach((btn, idx) => {
+    const el = document.createElement("button");
+    el.type = "button";
+    const hasAction = Boolean((btn.action || "").trim());
+    el.className = "kb-key" + (!btn.text && !hasAction ? " empty" : "") + (kbState.selectedIndex === idx ? " selected" : "");
+    el.title = hasAction ? `Действие: ${btn.action}` : "Не назначена";
+
+    const lbl = document.createElement("span");
+    lbl.className = "kb-key-lbl";
+    lbl.textContent = btn.text || (hasAction ? btn.action : "—");
+    el.appendChild(lbl);
+
+    if (hasAction && btn.text && btn.text !== btn.action) {
+      const act = document.createElement("span");
+      act.className = "kb-key-act";
+      act.textContent = btn.action;
+      el.appendChild(act);
+    }
+
+    el.onclick = async () => {
+      if (kbState.editMode) {
+        kbState.selectedIndex = idx;
+        kbEditName.textContent = btn.name || `btn_${idx}`;
+        kbEditText.value = btn.text || "";
+        kbEditAction.value = btn.action || "";
+        renderKbGrid();
+        return;
+      }
+      if (!hasAction) {
+        kbStatus.textContent = "Кнопка не назначена (включите режим редактирования)";
+        return;
+      }
+      if (!invoke || !kbState.ip) return;
+      kbStatus.textContent = `${kbState.ip}: отправка ${btn.action}...`;
+      try {
+        const msg = await invoke("kb_send_key", { ip: kbState.ip, action: btn.action });
+        kbStatus.textContent = msg;
+      } catch (e) {
+        kbStatus.textContent = String(e);
+      }
+    };
+    kbGrid.appendChild(el);
+  });
+}
+
+async function openVirtualKeyboard(ip) {
+  if (!invoke) return;
+  kbState.ip = ip;
+  kbState.editMode = false;
+  kbState.selectedIndex = -1;
+  kbEditBar.classList.add("hidden");
+  kbToggleEdit.textContent = "Редактировать кнопки";
+  document.getElementById("kbTitle").textContent = `Клавиатура POS — ${ip}`;
+
+  const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
+  try {
+    const dto = await invoke("kb_get_layouts", { modelHint: meta.kbModel || null });
+    kbModelSelect.innerHTML = "";
+    (dto.models || []).forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.stem;
+      opt.textContent = `${m.display_name} (${m.rows}×${m.cols})`;
+      kbModelSelect.appendChild(opt);
+    });
+    kbModelSelect.value = dto.stem;
+    kbState.stem = dto.stem;
+    kbState.rows = dto.rows;
+    kbState.cols = dto.cols;
+    kbState.buttons = dto.buttons || [];
+    renderKbGrid();
+    kbStatus.textContent = meta.kbModel
+      ? `Модель кассы: ${meta.kbModel} → ${dto.display_name}`
+      : `Раскладка: ${dto.display_name}`;
+    keyboardModal.classList.remove("hidden");
+  } catch (e) {
+    setStatus(`Клавиатура: ${e}`);
+  }
+}
+
+kbModelSelect.onchange = async () => {
+  if (!invoke) return;
+  try {
+    const dto = await invoke("kb_load_layout", { stem: kbModelSelect.value });
+    kbState.stem = dto.stem;
+    kbState.rows = dto.rows;
+    kbState.cols = dto.cols;
+    kbState.buttons = dto.buttons || [];
+    kbState.selectedIndex = -1;
+    renderKbGrid();
+    kbStatus.textContent = `Раскладка: ${dto.display_name}`;
+  } catch (e) {
+    kbStatus.textContent = String(e);
+  }
+};
+
+kbToggleEdit.onclick = () => {
+  kbState.editMode = !kbState.editMode;
+  kbToggleEdit.textContent = kbState.editMode ? "Режим оператора" : "Редактировать кнопки";
+  kbEditBar.classList.toggle("hidden", !kbState.editMode);
+  if (!kbState.editMode) kbState.selectedIndex = -1;
+  renderKbGrid();
+};
+
+document.getElementById("kbEditApplyBtn").onclick = () => {
+  if (kbState.selectedIndex < 0 || !kbState.buttons[kbState.selectedIndex]) return;
+  kbState.buttons[kbState.selectedIndex].text = kbEditText.value;
+  kbState.buttons[kbState.selectedIndex].action = kbEditAction.value.trim();
+  renderKbGrid();
+  kbStatus.textContent = "Кнопка обновлена (не забудьте сохранить раскладку)";
+};
+
+document.getElementById("kbSaveLayoutBtn").onclick = async () => {
+  if (!invoke) return;
+  try {
+    await invoke("kb_save_layout", { stem: kbState.stem, buttons: kbState.buttons });
+    kbStatus.textContent = `Раскладка ${kbState.stem} сохранена`;
+  } catch (e) {
+    kbStatus.textContent = `Ошибка сохранения: ${e}`;
+  }
+};
+
+document.getElementById("kbCloseBtn").onclick = () => keyboardModal.classList.add("hidden");
+
+// ── Конструктор команд ───────────────────────────────────
+const cmdEditorModal = document.getElementById("cmdEditorModal");
+const cmdEdList = document.getElementById("cmdEdList");
+const cmdEdId = document.getElementById("cmdEdId");
+const cmdEdName = document.getElementById("cmdEdName");
+const cmdEdDesc = document.getElementById("cmdEdDesc");
+const cmdEdConfirm = document.getElementById("cmdEdConfirm");
+const cmdEdSteps = document.getElementById("cmdEdSteps");
+const cmdEdHint = document.getElementById("cmdEdHint");
+const cmdEdSaveBtn = document.getElementById("cmdEdSaveBtn");
+const cmdEdDelBtn = document.getElementById("cmdEdDelBtn");
+
+let cmdEdItems = [];
+let cmdEdActiveId = null;
+
+function fillCmdEditorForm(item) {
+  cmdEdActiveId = item ? item.id : null;
+  cmdEdId.value = item ? item.id : "new_command.toml";
+  cmdEdName.value = item ? item.name : "";
+  cmdEdDesc.value = item ? item.description : "";
+  cmdEdConfirm.checked = Boolean(item && item.requires_confirmation);
+  cmdEdSteps.value = item ? (item.steps || []).join("\n") : "";
+  const ro = Boolean(item && item.builtin);
+  cmdEdId.disabled = ro;
+  cmdEdName.disabled = ro;
+  cmdEdDesc.disabled = ro;
+  cmdEdConfirm.disabled = ro;
+  cmdEdSteps.disabled = ro;
+  cmdEdSaveBtn.disabled = ro;
+  cmdEdDelBtn.disabled = ro || !item;
+  cmdEdHint.textContent = ro
+    ? "Встроенная команда (_builtin_*) — только чтение."
+    : "Сохраняется в формате .toml в папке commands/.";
+}
+
+function renderCmdEditorList() {
+  cmdEdList.innerHTML = "";
+  cmdEdItems.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "help-tree-item" + (item.id === cmdEdActiveId ? " active" : "");
+    btn.textContent = item.name || item.id;
+    btn.title = item.id;
+    btn.onclick = () => {
+      fillCmdEditorForm(item);
+      renderCmdEditorList();
+    };
+    cmdEdList.appendChild(btn);
+  });
+}
+
+async function openCommandEditor(selectId = null) {
+  if (!invoke) return;
+  try {
+    cmdEdItems = await invoke("cmd_list_files");
+    const target = (selectId && cmdEdItems.find((x) => x.id === selectId)) || cmdEdItems[0] || null;
+    fillCmdEditorForm(target);
+    renderCmdEditorList();
+    cmdEditorModal.classList.remove("hidden");
+  } catch (e) {
+    setStatus(`Конструктор команд: ${e}`);
+  }
+}
+
+document.getElementById("cmdEdNewBtn").onclick = () => {
+  fillCmdEditorForm(null);
+  renderCmdEditorList();
+  cmdEdId.focus();
+};
+
+cmdEdDelBtn.onclick = async () => {
+  if (!invoke || !cmdEdActiveId) return;
+  if (!confirm(`Удалить команду "${cmdEdActiveId}"?`)) return;
+  try {
+    await invoke("cmd_delete_file", { id: cmdEdActiveId });
+    setStatus(`Команда ${cmdEdActiveId} удалена`);
+    await openCommandEditor();
+  } catch (e) {
+    cmdEdHint.textContent = String(e);
+  }
+};
+
+cmdEdSaveBtn.onclick = async () => {
+  if (!invoke) return;
+  const steps = cmdEdSteps.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  try {
+    const savedName = await invoke("cmd_save_file", {
+      cmd: {
+        id: cmdEdId.value.trim(),
+        name: cmdEdName.value.trim(),
+        description: cmdEdDesc.value.trim(),
+        requires_confirmation: cmdEdConfirm.checked,
+        steps,
+      },
+    });
+    setStatus(`Команда ${savedName} сохранена`);
+    await openCommandEditor(savedName);
+  } catch (e) {
+    cmdEdHint.textContent = String(e);
+  }
+};
+
+document.getElementById("cmdEdOpenDirBtn").onclick = () => {
+  if (invoke) invoke("open_commands_folder").catch((e) => setStatus(String(e)));
+};
+document.getElementById("cmdEdCloseBtn").onclick = () => cmdEditorModal.classList.add("hidden");
+document.getElementById("cmdEdCancelBtn").onclick = () => cmdEditorModal.classList.add("hidden");
+
+
+// ── Просмотр логов программы ─────────────────────────────
+const logsViewerModal = document.getElementById("logsViewerModal");
+const lvFileSelect = document.getElementById("lvFileSelect");
+const lvLevelSelect = document.getElementById("lvLevelSelect");
+const lvSearchInput = document.getElementById("lvSearchInput");
+const lvContent = document.getElementById("lvContent");
+
+let lvKind = "app";
+let lvRawText = "";
+
+function renderLogsContent() {
+  const lvl = lvLevelSelect.value;
+  const q = lvSearchInput.value.trim().toLowerCase();
+  const lines = lvRawText ? lvRawText.split(/\r?\n/) : [];
+  lvContent.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (lvl !== "ALL" && !line.includes(`| ${lvl} |`)) continue;
+    if (q && !line.toLowerCase().includes(q)) continue;
+    const div = document.createElement("div");
+    div.className = "lv-line";
+    if (line.includes("| ERROR |")) div.classList.add("err");
+    else if (line.includes("| WARNING |")) div.classList.add("warn");
+    div.textContent = line;
+    frag.appendChild(div);
+    shown += 1;
+  }
+
+  if (shown === 0) {
+    const empty = document.createElement("div");
+    empty.className = "lv-line";
+    empty.style.color = "var(--text-secondary)";
+    empty.textContent = "Записей не найдено.";
+    frag.appendChild(empty);
+  }
+  lvContent.appendChild(frag);
+  lvContent.scrollTop = lvContent.scrollHeight;
+}
+
+async function loadSelectedLogFile() {
+  const file = lvFileSelect.value;
+  if (!invoke || !file) {
+    lvRawText = "";
+    renderLogsContent();
+    return;
+  }
+  try {
+    lvRawText = await invoke("app_logs_read", { fileName: file });
+    renderLogsContent();
+  } catch (e) {
+    lvRawText = `Ошибка чтения: ${e}`;
+    renderLogsContent();
+  }
+}
+
+async function refreshLogsFileList() {
+  if (!invoke) return;
+  try {
+    const files = await invoke("app_logs_list", { kind: lvKind });
+    lvFileSelect.innerHTML = "";
+    if (!files || files.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Нет файлов логов";
+      lvFileSelect.appendChild(opt);
+      lvRawText = "";
+      renderLogsContent();
+      return;
+    }
+    files.forEach((f) => {
+      const opt = document.createElement("option");
+      opt.value = f;
+      opt.textContent = f;
+      lvFileSelect.appendChild(opt);
+    });
+    await loadSelectedLogFile();
+  } catch (e) {
+    lvRawText = `Ошибка списка логов: ${e}`;
+    renderLogsContent();
+  }
+}
+
+async function openLogsViewer() {
+  logsViewerModal.classList.remove("hidden");
+  await refreshLogsFileList();
+}
+
+document.querySelectorAll(".lv-tab").forEach((btn) => {
+  btn.onclick = async () => {
+    document.querySelectorAll(".lv-tab").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    lvKind = btn.dataset.lkind;
+    await refreshLogsFileList();
+  };
+});
+
+lvFileSelect.onchange = () => loadSelectedLogFile();
+lvLevelSelect.onchange = () => renderLogsContent();
+lvSearchInput.oninput = () => renderLogsContent();
+document.getElementById("lvRefreshBtn").onclick = () => loadSelectedLogFile();
+document.getElementById("lvOpenDirBtn").onclick = () => {
+  if (invoke) invoke("open_app_logs_folder").catch((e) => setStatus(String(e)));
+};
+document.getElementById("logsViewCloseBtn").onclick = () => logsViewerModal.classList.add("hidden");
+document.getElementById("btnViewAppLogs")?.addEventListener("click", () => {
+  settingsModal.classList.add("hidden");
+  openLogsViewer();
+});
+
+
+// ── Мастер первого запуска (единое окно, как в v3) ────────
+const setupWizardModal = document.getElementById("setupWizardModal");
+const wizSshLogin = document.getElementById("wizSshLogin");
+const wizSshPort = document.getElementById("wizSshPort");
+const wizSshPasswords = document.getElementById("wizSshPasswords");
+const wizDbLogin = document.getElementById("wizDbLogin");
+const wizDbPort = document.getElementById("wizDbPort");
+const wizDbPasswords = document.getElementById("wizDbPasswords");
+const wizSshPath = document.getElementById("wizSshPath");
+const wizVncPath = document.getElementById("wizVncPath");
+const wizWinscpPath = document.getElementById("wizWinscpPath");
+const wizDbPath = document.getElementById("wizDbPath");
+const wizSoftStatus = document.getElementById("wizSoftStatus");
+const wizTestIp = document.getElementById("wizTestIp");
+const wizTestResult = document.getElementById("wizTestResult");
+
+bindIpCommaFix(wizTestIp);
+let wizCachedCfg = null;
+
+async function openSetupWizard(prefetchedCfg = null) {
+  let cfg = prefetchedCfg;
+  if (!cfg && invoke) {
+    try {
+      cfg = await invoke("get_full_settings");
+    } catch (_e) {}
+  }
+  wizCachedCfg = cfg || {};
+  const pr = wizCachedCfg.programs || {};
+  wizSshLogin.value = wizCachedCfg.ssh_login || "tc";
+  wizSshPort.value = wizCachedCfg.ssh_port || 22;
+  wizSshPasswords.value = (wizCachedCfg.ssh_passwords || []).join("\n");
+  wizDbLogin.value = wizCachedCfg.db_login || "postgres";
+  wizDbPort.value = wizCachedCfg.db_port || 5432;
+  wizDbPasswords.value = (wizCachedCfg.db_passwords || []).join("\n");
+  wizSshPath.value = pr.ssh_client_path || "";
+  wizVncPath.value = pr.vnc_client_path || "";
+  wizWinscpPath.value = pr.winscp_path || "";
+  wizDbPath.value = pr.db_client_path || "";
+  wizSoftStatus.textContent = "";
+  wizTestIp.value = "";
+  wizTestResult.textContent = "Если указать IP, при нажатии «Настроить» касса сразу откроется во вкладке.";
+  setupWizardModal.classList.remove("hidden");
+}
+
+async function skipOrCloseWizard() {
+  setupWizardModal.classList.add("hidden");
+  if (invoke) {
+    await invoke("mark_wizard_completed").catch(() => {});
+  }
+  setStatus("Мастер пропущен — параметры можно изменить в Настройках");
+}
+
+async function finishWizard() {
+  const splitLines = (txt) => txt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (invoke) {
+    const prevPr = (wizCachedCfg && wizCachedCfg.programs) || {};
+    try {
+      await invoke("save_full_settings", {
+        settings: {
+          ssh_login: wizSshLogin.value || "tc",
+          ssh_port: Number(wizSshPort.value) || 22,
+          ssh_passwords: splitLines(wizSshPasswords.value),
+          db_login: wizDbLogin.value || "postgres",
+          db_port: Number(wizDbPort.value) || 5432,
+          db_passwords: splitLines(wizDbPasswords.value),
+          timeout: wizCachedCfg?.timeout || 15,
+          connect_timeout: wizCachedCfg?.connect_timeout || 5,
+          programs: {
+            ssh_client_path: wizSshPath.value.trim(),
+            vnc_client_path: wizVncPath.value.trim(),
+            winscp_path: wizWinscpPath.value.trim(),
+            db_client_path: wizDbPath.value.trim(),
+            db_args_template: prevPr.db_args_template || "-h {host} -p {db_port} -U {db_login}",
+            file_manager_start_dir: prevPr.file_manager_start_dir || "/home/tc/storage/crystal-cash",
+            vnc_start_mode: prevPr.vnc_start_mode || "window",
+            vnc_default_depth: prevPr.vnc_default_depth || 8,
+          },
+        },
+      });
+      await invoke("mark_wizard_completed");
+      setStatus("Настройки мастера сохранены");
+    } catch (e) {
+      setStatus(`Ошибка сохранения мастера: ${e}`);
+    }
+  }
+  setupWizardModal.classList.add("hidden");
+  const ip = normalizeIp(wizTestIp.value);
+  if (ip) {
+    addTab(ip);
+  }
+}
+
+document.getElementById("wizCloseX").onclick = skipOrCloseWizard;
+document.getElementById("wizSkipBtn").onclick = skipOrCloseWizard;
+document.getElementById("wizNextBtn").onclick = finishWizard;
+
+document.querySelectorAll(".wiz-browse").forEach((btn) => {
+  btn.onclick = async () => {
+    if (!invoke) return;
+    const picked = await invoke("browse_executable_file").catch(() => null);
+    if (picked) {
+      const inp = document.getElementById(btn.dataset.target);
+      if (inp) inp.value = picked;
+    }
+  };
+});
+
+document.getElementById("wizAutoFindBtn").onclick = async () => {
+  if (!invoke) return;
+  try {
+    const res = await invoke("auto_find_soft");
+    if (res.ssh_client_path && !wizSshPath.value.trim()) wizSshPath.value = res.ssh_client_path;
+    if (res.vnc_client_path && !wizVncPath.value.trim()) wizVncPath.value = res.vnc_client_path;
+    if (res.winscp_path && !wizWinscpPath.value.trim()) wizWinscpPath.value = res.winscp_path;
+    if (res.db_client_path && !wizDbPath.value.trim()) wizDbPath.value = res.db_client_path;
+    wizSoftStatus.textContent = res.found_count > 0
+      ? `Найдено программ в soft/: ${res.found_count}`
+      : `В папке ${res.soft_dir} подходящие exe не найдены.`;
+  } catch (e) {
+    wizSoftStatus.textContent = String(e);
+  }
+};
+
+document.getElementById("wizTestBtn").onclick = async () => {
+  const ip = normalizeIp(wizTestIp.value);
+  if (!ip || !invoke) return;
+  const splitLines = (txt) => txt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  wizTestResult.textContent = `Подключение к ${ip}...`;
+  try {
+    const prevPr = (wizCachedCfg && wizCachedCfg.programs) || {};
+    await invoke("save_full_settings", {
+      settings: {
+        ssh_login: wizSshLogin.value || "tc",
+        ssh_port: Number(wizSshPort.value) || 22,
+        ssh_passwords: splitLines(wizSshPasswords.value),
+        db_login: wizDbLogin.value || "postgres",
+        db_port: Number(wizDbPort.value) || 5432,
+        db_passwords: splitLines(wizDbPasswords.value),
+        timeout: wizCachedCfg?.timeout || 15,
+        connect_timeout: wizCachedCfg?.connect_timeout || 5,
+        programs: {
+          ssh_client_path: wizSshPath.value.trim(),
+          vnc_client_path: wizVncPath.value.trim(),
+          winscp_path: wizWinscpPath.value.trim(),
+          db_client_path: wizDbPath.value.trim(),
+          db_args_template: prevPr.db_args_template || "-h {host} -p {db_port} -U {db_login}",
+          file_manager_start_dir: prevPr.file_manager_start_dir || "/home/tc/storage/crystal-cash",
+          vnc_start_mode: prevPr.vnc_start_mode || "window",
+          vnc_default_depth: prevPr.vnc_default_depth || 8,
+        },
+      },
+    });
+    const info = await invoke("collect_cash_info", { ip });
+    wizTestResult.textContent = info.online
+      ? `Успешно: ${ip} онлайн (${info.status_text || "данные получены"})`
+      : `Нет подключения: ${info.status_text || "ошибка"}`;
+  } catch (e) {
+    wizTestResult.textContent = `Ошибка: ${e}`;
+  }
+};
+
+document.getElementById("btnRunWizard")?.addEventListener("click", () => {
+  settingsModal.classList.add("hidden");
+  openSetupWizard();
+});

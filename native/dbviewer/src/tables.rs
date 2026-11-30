@@ -12,7 +12,7 @@ use crate::db::{Conn, DbError};
 use crate::format::qtable;
 use crate::sql::*;
 use crate::value::CellValueExt;
-use crate::{TableItem};
+use crate::TableItem;
 
 pub fn kind_label(k: &str) -> &str {
     match k {
@@ -43,7 +43,9 @@ impl App {
             let s = self.st.borrow();
             dbs.iter().position(|d| *d == s.tables_db).unwrap_or(0)
         };
-        ui.set_dbs(ModelRc::new(VecModel::from(dbs.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+        ui.set_dbs(ModelRc::new(VecModel::from(
+            dbs.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+        )));
         ui.set_db_index(idx as i32);
         self.load_tables();
     }
@@ -78,7 +80,10 @@ impl App {
             Some(db),
             move |c: &Conn| {
                 let rows = c.query_full(SQL_TABLES, &[Some(schema)])?.rows;
-                Ok(rows.iter().map(|r| (r[0].as_str(), r[1].as_str())).collect::<Vec<_>>())
+                Ok(rows
+                    .iter()
+                    .map(|r| (r[0].as_str(), r[1].as_str()))
+                    .collect::<Vec<_>>())
             },
             move |app, res| {
                 if app.st.borrow().tables_gen != gen {
@@ -105,15 +110,25 @@ impl App {
         let mut shown: Vec<(String, String)> = s
             .tables
             .iter()
-            .filter(|(n, k)| (k == "r" || k == "p") && (q.is_empty() || n.to_lowercase().contains(&q)))
+            .filter(|(n, k)| {
+                (k == "r" || k == "p") && (q.is_empty() || n.to_lowercase().contains(&q))
+            })
             .cloned()
             .collect();
         shown.sort_by(|a, b| a.0.cmp(&b.0));
         let mut items = vec![];
         if shown.is_empty() {
-            items.push(TableItem { name: "ничего не найдено".into(), caption: "".into(), header: true });
+            items.push(TableItem {
+                name: "ничего не найдено".into(),
+                caption: "".into(),
+                header: true,
+            });
         } else {
-            items.push(TableItem { name: format!("Таблицы · {}", shown.len()).into(), caption: "".into(), header: true });
+            items.push(TableItem {
+                name: format!("Таблицы · {}", shown.len()).into(),
+                caption: "".into(),
+                header: true,
+            });
             for (n, k) in &shown {
                 items.push(TableItem {
                     name: n.clone().into(),
@@ -138,7 +153,9 @@ impl App {
 
     /// Одиночный клик: мгновенный отклик + отложенная (220 мс) загрузка свойств.
     pub fn table_clicked(self: &Rc<Self>, i: i32) {
-        let Some((name, kind)) = self.shown_at(i) else { return };
+        let Some((name, kind)) = self.shown_at(i) else {
+            return;
+        };
         let schema = self.st.borrow().schema.clone();
         self.st.borrow_mut().info_target = Some((name.clone(), kind.clone()));
         let ui = self.ui();
@@ -165,7 +182,9 @@ impl App {
     fn load_info(self: &Rc<Self>) {
         let (target, db, schema, gen) = {
             let mut s = self.st.borrow_mut();
-            let Some(t) = s.info_target.clone() else { return };
+            let Some(t) = s.info_target.clone() else {
+                return;
+            };
             s.info_gen += 1;
             (t, s.tables_db.clone(), s.schema.clone(), s.info_gen)
         };
@@ -174,14 +193,15 @@ impl App {
         let h = self.spawn(
             Some(db),
             move |c: &Conn| {
-                let row = c.query_full(SQL_TABLE_INFO, &[Some(s2.clone()), Some(n2.clone())])?.rows;
+                let row = c
+                    .query_full(SQL_TABLE_INFO, &[Some(s2.clone()), Some(n2.clone())])?
+                    .rows;
                 let Some(r) = row.first() else {
                     return Err(DbError(format!("{s2}.{n2} не найдена в pg_class")));
                 };
-                let (est, size, comment) = (r[0].as_i64().unwrap_or(0), r[1].as_str(), r[2].as_str());
-                let ncols = c
-                    .query_full(SQL_TABLE_NCOLS, &[Some(s2), Some(n2)])?
-                    .rows[0][0]
+                let (est, size, comment) =
+                    (r[0].as_i64().unwrap_or(0), r[1].as_str(), r[2].as_str());
+                let ncols = c.query_full(SQL_TABLE_NCOLS, &[Some(s2), Some(n2)])?.rows[0][0]
                     .as_i64()
                     .unwrap_or(0);
                 Ok((est, size, ncols, comment))
@@ -196,9 +216,15 @@ impl App {
                 ui.set_info_kind(kind_label(&kind).into());
                 match res {
                     Ok((est, size, ncols, comment)) => {
-                        let est_s = if est > 0 { thousands(est) } else { "—".into() };
+                        let est_s = if est > 0 {
+                            thousands(est)
+                        } else {
+                            "—".into()
+                        };
                         ui.set_info_error("".into());
-                        ui.set_info_line1(format!("Строк (оценка): {est_s} · Колонок: {ncols}").into());
+                        ui.set_info_line1(
+                            format!("Строк (оценка): {est_s} · Колонок: {ncols}").into(),
+                        );
                         ui.set_info_line2(format!("Размер: {size}").into());
                         ui.set_info_comment(comment.into());
                     }
@@ -217,7 +243,9 @@ impl App {
     }
 
     pub fn table_activated(self: &Rc<Self>, i: i32) {
-        let Some((name, _)) = self.shown_at(i) else { return };
+        let Some((name, _)) = self.shown_at(i) else {
+            return;
+        };
         let (db, schema) = {
             let s = self.st.borrow();
             (s.tables_db.clone(), s.schema.clone())
@@ -226,7 +254,9 @@ impl App {
     }
 
     pub fn table_context(self: &Rc<Self>, i: i32, x: f32, y: f32) {
-        let Some((name, _)) = self.shown_at(i) else { return };
+        let Some((name, _)) = self.shown_at(i) else {
+            return;
+        };
         let entries = vec![
             Self::menu_entry("Открыть", true),
             Self::menu_entry("Открыть в консоли (SELECT)", true),
@@ -242,7 +272,10 @@ impl App {
         };
         match i {
             0 => self.open_table(&db, &schema, &name),
-            1 => self.open_console_sql(&format!("SELECT * FROM {} LIMIT 200;", qtable(&schema, &name))),
+            1 => self.open_console_sql(&format!(
+                "SELECT * FROM {} LIMIT 200;",
+                qtable(&schema, &name)
+            )),
             2 => self.load_tables(),
             _ => {}
         }

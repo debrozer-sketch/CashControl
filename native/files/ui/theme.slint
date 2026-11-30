@@ -1,0 +1,71 @@
+import { Palette } from "std-widgets.slint";
+
+export global Pal {
+    out property <color> fg: Palette.foreground;
+    out property <color> bg: Palette.background;
+    out property <color> bg2: Palette.alternate-background;
+    out property <color> bg3: Palette.control-background;
+    out property <color> sub: Palette.foreground.with-alpha(0.6);
+    out property <color> sep: Palette.border;
+    out property <color> accent: Palette.accent-background;
+    out property <color> sel: Palette.accent-background.with-alpha(0.28);
+    out property <color> warn: #f7a800;
+    out property <color> success: #2e9e5b;
+    out property <color> danger: #d13438;
+    in-out property <string> mono: "Consolas";
+    out property <length> fs: 13px;
+    out property <length> fs-hint: 12px;
+    out property <length> fs-micro: 11px;
+    out property <length> grid-fs: 12px;
+}
+
+export global Tips {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+}
+
+export struct TabInfo { title: string, tip: string, kind: int, busy: bool }
+export struct Crumb { label: string, path: string }
+export struct FileRow {
+    name: string,
+    kind: int,       // 0 файл, 1 папка, 2 «..», 3 ссылка, 4 ссылка на папку
+    size: string,
+    modified: string,
+    mode: string,
+    selected: bool,
+    cursor: bool,
+    hidden: bool,
+}
+export struct ZoneView {
+    active: bool,
+    has-tab: bool,
+    source-label: string,
+    source-kind: int,   // 0 локальный, 1 SFTP, 2 демо
+    path: string,
+    can-back: bool,
+    can-fwd: bool,
+    can-up: bool,
+    show-hidden: bool,
+    sort-col: int,      // 0 имя, 1 размер, 2 изменён, 3 права
+    sort-asc: bool,
+    summary: string,
+    selected-summary: string,
+    loading: bool,
+    error: string,
+    quick: string,
+    cursor-row: int,
+    filter-active: bool,
+}
+export struct MenuEntry { text: string, hint: string, enabled: bool, separator: bool }
+export struct Toast { text: string, level: int }
+export struct JobRow {
+    id: int,
+    title: string,
+    sub: string,
+    state: int,      // 0 в очереди, 1 идёт, 2 пауза, 3 готово, 4 с ошибками, 5 ошибка, 6 отменено
+    percent: int,
+    speed: string,
+    eta: string,
+}
+export struct ProfileRow { id: string, name: string, desc: string }

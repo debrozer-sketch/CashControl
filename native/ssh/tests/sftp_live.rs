@@ -48,7 +48,9 @@ fn tokio_runtime() -> Option<tokio::runtime::Runtime> {
 
 #[test]
 fn sftp_list_stat_upload_download_atomic() {
-    let Some(runtime_guard) = tokio_runtime() else { return };
+    let Some(runtime_guard) = tokio_runtime() else {
+        return;
+    };
     let Some(session) = env_session() else { return };
 
     runtime_guard
@@ -143,11 +145,15 @@ fn sftp_list_stat_upload_download_atomic() {
     // rename после пересоздания
     runtime_guard
         .block_on(async {
-            sftp.write_file_atomic("/tmp/cc4_sftp_live_a", b"r".to_vec(), None).await
+            sftp.write_file_atomic("/tmp/cc4_sftp_live_a", b"r".to_vec(), None)
+                .await
         })
         .expect("write a");
     runtime_guard
-        .block_on(async { sftp.rename("/tmp/cc4_sftp_live_a", "/tmp/cc4_sftp_live_b").await })
+        .block_on(async {
+            sftp.rename("/tmp/cc4_sftp_live_a", "/tmp/cc4_sftp_live_b")
+                .await
+        })
         .expect("rename");
     runtime_guard
         .block_on(async { sftp.remove("/tmp/cc4_sftp_live_b").await })
@@ -156,6 +162,3 @@ fn sftp_list_stat_upload_download_atomic() {
     runtime_guard.block_on(async { sftp.close() });
     runtime_guard.block_on(async { session.disconnect().await });
 }
-
-
-

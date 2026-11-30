@@ -7,7 +7,11 @@ use crate::font::MonoFont;
 use crate::kernel::{CursorShape, RenderModel};
 
 fn pixel(rgb: Rgb) -> Rgb8Pixel {
-    Rgb8Pixel { r: rgb.r, g: rgb.g, b: rgb.b }
+    Rgb8Pixel {
+        r: rgb.r,
+        g: rgb.g,
+        b: rgb.b,
+    }
 }
 
 /// Растеризовать модель в буфер пикселей.
@@ -26,16 +30,37 @@ pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixel
     let pixels = buf.make_mut_slice();
     for row in 0..rows {
         for col in 0..cols {
-            let Some(cell) = model.cell(col, row) else { continue };
+            let Some(cell) = model.cell(col, row) else {
+                continue;
+            };
             let x0 = col * cell_w;
             let y0 = row * cell_h;
             let (fg, bg) = (pixel(cell.fg), pixel(cell.bg));
             fill_rect(pixels, stride, x0, y0, cell_w, cell_h, bg);
             if cell.c != ' ' {
-                draw_glyph(pixels, stride, font, cell.c, x0, y0, fg, cell.bold);
+                draw_glyph(
+                    pixels,
+                    stride,
+                    font,
+                    GlyphDraw {
+                        c: cell.c,
+                        x0,
+                        y0,
+                        color: fg,
+                        bold: cell.bold,
+                    },
+                );
             }
             if cell.underline {
-                fill_rect(pixels, stride, x0, y0 + cell_h.saturating_sub(2), cell_w, 1, fg);
+                fill_rect(
+                    pixels,
+                    stride,
+                    x0,
+                    y0 + cell_h.saturating_sub(2),
+                    cell_w,
+                    1,
+                    fg,
+                );
             }
             if cell.strikeout {
                 fill_rect(pixels, stride, x0, y0 + cell_h / 2, cell_w, 1, fg);
@@ -50,7 +75,15 @@ pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixel
             let y0 = cy * cell_h;
             match model.cursor_shape {
                 CursorShape::Underline => {
-                    fill_rect(pixels, stride, x0, y0 + cell_h.saturating_sub(2), cell_w, 2, CURSOR);
+                    fill_rect(
+                        pixels,
+                        stride,
+                        x0,
+                        y0 + cell_h.saturating_sub(2),
+                        cell_w,
+                        2,
+                        CURSOR,
+                    );
                 }
                 CursorShape::Beam => {
                     fill_rect(pixels, stride, x0, y0, 2, cell_h, CURSOR);
@@ -60,7 +93,18 @@ pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixel
                     fill_rect(pixels, stride, x0, y0, cell_w, cell_h, CURSOR);
                     if let Some(cell) = cell {
                         if cell.c != ' ' {
-                            draw_glyph(pixels, stride, font, cell.c, x0, y0, pixel(cell.bg), cell.bold);
+                            draw_glyph(
+                                pixels,
+                                stride,
+                                font,
+                                GlyphDraw {
+                                    c: cell.c,
+                                    x0,
+                                    y0,
+                                    color: pixel(cell.bg),
+                                    bold: cell.bold,
+                                },
+                            );
                         }
                     }
                 }
@@ -70,7 +114,19 @@ pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixel
     buf
 }
 
-const CURSOR: Rgb8Pixel = Rgb8Pixel { r: 0xb8, g: 0xc0, b: 0xc8 };
+const CURSOR: Rgb8Pixel = Rgb8Pixel {
+    r: 0xb8,
+    g: 0xc0,
+    b: 0xc8,
+};
+
+struct GlyphDraw {
+    c: char,
+    x0: usize,
+    y0: usize,
+    color: Rgb8Pixel,
+    bold: bool,
+}
 
 fn fill_rect(
     pixels: &mut [Rgb8Pixel],
@@ -87,35 +143,24 @@ fn fill_rect(
             break;
         }
         let row = &mut pixels[y * stride..(y + 1) * stride];
-        for x in x0..(x0 + w) {
-            if x < stride {
-                row[x] = color;
-            }
+        for px in row.iter_mut().skip(x0).take(w) {
+            *px = color;
         }
     }
 }
 
-fn draw_glyph(
-    pixels: &mut [Rgb8Pixel],
-    stride: usize,
-    font: &mut MonoFont,
-    c: char,
-    x0: usize,
-    y0: usize,
-    color: Rgb8Pixel,
-    bold: bool,
-) {
+fn draw_glyph(pixels: &mut [Rgb8Pixel], stride: usize, font: &mut MonoFont, g: GlyphDraw) {
     let (metrics, coverage) = {
-        let g = font.glyph(c, bold);
-        (g.0, g.1.clone())
+        let glyph = font.glyph(g.c, g.bold);
+        (glyph.0, glyph.1.clone())
     };
     if metrics.width == 0 || metrics.height == 0 {
         return;
     }
     let height = pixels.len() / stride;
     // Базовая линия клетки; ymin у fontdue — от baseline (вниз минус).
-    let baseline = y0 as i32 + font.ascent as i32;
-    let gx = x0 as i32 + metrics.xmin;
+    let baseline = g.y0 as i32 + font.ascent as i32;
+    let gx = g.x0 as i32 + metrics.xmin;
     let gy = baseline - metrics.ymin - metrics.height as i32;
     for row in 0..metrics.height {
         let py = gy + row as i32;
@@ -133,9 +178,9 @@ fn draw_glyph(
                 continue;
             }
             let p = &mut line[px as usize];
-            p.r = blend(p.r, color.r, alpha);
-            p.g = blend(p.g, color.g, alpha);
-            p.b = blend(p.b, color.b, alpha);
+            p.r = blend(p.r, g.color.r, alpha);
+            p.g = blend(p.g, g.color.g, alpha);
+            p.b = blend(p.b, g.color.b, alpha);
         }
     }
 }

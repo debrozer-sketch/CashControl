@@ -25,12 +25,19 @@ pub struct Settings {
 impl Settings {
     pub fn history(&self) -> Vec<String> {
         match load_json(&self.dir, "query_history.json") {
-            Some(Value::Array(a)) => a.into_iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+            Some(Value::Array(a)) => a
+                .into_iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect(),
             _ => vec![],
         }
     }
     pub fn save_history(&self, h: &[String]) {
-        save_json(&self.dir, "query_history.json", &Value::Array(h.iter().cloned().map(Value::String).collect()));
+        save_json(
+            &self.dir,
+            "query_history.json",
+            &Value::Array(h.iter().cloned().map(Value::String).collect()),
+        );
     }
     /// Закладки: порядок вставки сохраняется (имя -> SQL).
     pub fn bookmarks(&self) -> Vec<(String, String)> {
@@ -51,7 +58,10 @@ impl Settings {
     }
     pub fn confirm_write(&self) -> bool {
         match load_json(&self.dir, "sql_console.json") {
-            Some(Value::Object(m)) => m.get("confirm_write").and_then(Value::as_bool).unwrap_or(true),
+            Some(Value::Object(m)) => m
+                .get("confirm_write")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             _ => true,
         }
     }
@@ -73,7 +83,9 @@ mod tests {
     #[test]
     fn roundtrip_and_defaults() {
         let d = tempfile::tempdir().unwrap();
-        let s = Settings { dir: d.path().to_path_buf() };
+        let s = Settings {
+            dir: d.path().to_path_buf(),
+        };
         assert!(s.history().is_empty());
         assert!(s.confirm_write());
         s.save_history(&["select 1".into(), "привет".into()]);

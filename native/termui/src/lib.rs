@@ -9,8 +9,7 @@ pub mod kernel;
 pub mod screen;
 pub mod window;
 
-pub use window::{open_terminal_window, TermParams, TermWindow, TermStatus};
+pub use window::{open_terminal_window, TermParams, TermStatus, TermWindow};
 
 #[cfg(test)]
 mod tests;
-

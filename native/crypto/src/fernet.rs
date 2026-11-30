@@ -5,7 +5,7 @@
 //! AES-CBC(PKCS7) || HMAC-SHA256`, всё urlsafe-base64 без паддинга.
 //! decrypt без TTL — timestamp не проверяется (python ttl не передаёт).
 
-use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit, KeyInit};
+use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -78,12 +78,9 @@ impl Fernet {
         let mut iv = [0u8; 16];
         getrandom_fill(&mut iv);
 
-        let ciphertext = <Aes128CbcEnc as KeyIvInit>::new_from_slices(
-            &self.encryption_key,
-            &iv,
-        )
-        .expect("AES-128 ключ и IV ровно 16 байт")
-        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+        let ciphertext = <Aes128CbcEnc as KeyIvInit>::new_from_slices(&self.encryption_key, &iv)
+            .expect("AES-128 ключ и IV ровно 16 байт")
+            .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
 
         let mut body = Vec::with_capacity(1 + 8 + 16 + ciphertext.len());
         body.push(0x80);
@@ -144,17 +141,13 @@ pub fn generate_key() -> String {
 fn getrandom_fill(buf: &mut [u8]) {
     #[link(name = "advapi32")]
     unsafe extern "system" {
-        fn SystemFunction036(
-            random_buffer: *mut u8,
-            random_buffer_length: u32,
-        ) -> u8;
+        fn SystemFunction036(random_buffer: *mut u8, random_buffer_length: u32) -> u8;
     }
     if buf.is_empty() {
         return;
     }
     // TRUE = 1; фолбэк на ts-микс невозможен: случайность криптографическая.
-    let ok = unsafe {
-        SystemFunction036(buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32)
-    };
+    let ok =
+        unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32) };
     assert_eq!(ok, 1, "RtlGenRandom failed");
 }

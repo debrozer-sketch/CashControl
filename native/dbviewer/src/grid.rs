@@ -49,18 +49,27 @@ impl GridState {
     }
 
     pub fn is_pk_col(&self, c: usize) -> bool {
-        self.columns.get(c).is_some_and(|col| self.pk.contains(&col.name))
+        self.columns
+            .get(c)
+            .is_some_and(|col| self.pk.contains(&col.name))
     }
 
     /// Редактируемость: не readonly, не PK-колонка, kind != other.
     pub fn editable(&self, c: usize) -> bool {
         !self.readonly
             && !self.is_pk_col(c)
-            && self.columns.get(c).is_some_and(|col| editable_kind(kind(&col.type_)))
+            && self
+                .columns
+                .get(c)
+                .is_some_and(|col| editable_kind(kind(&col.type_)))
     }
 
     pub fn orig_text(&self, r: usize, c: usize) -> String {
-        self.rows.get(r).and_then(|x| x.get(c)).map(fmt).unwrap_or_default()
+        self.rows
+            .get(r)
+            .and_then(|x| x.get(c))
+            .map(fmt)
+            .unwrap_or_default()
     }
 
     pub fn cell_text(&self, r: usize, c: usize) -> String {
@@ -73,7 +82,11 @@ impl GridState {
     pub fn is_null_cell(&self, r: usize, c: usize) -> bool {
         self.nulled.contains(&(r, c))
             || (!self.edits.contains_key(&(r, c))
-                && self.rows.get(r).and_then(|x| x.get(c)).is_some_and(|v| v.is_null()))
+                && self
+                    .rows
+                    .get(r)
+                    .and_then(|x| x.get(c))
+                    .is_some_and(|v| v.is_null()))
     }
 
     /// `_on_item_changed`: фиксация/снятие правки. true — изменилось dirty-состояние.
@@ -267,9 +280,20 @@ impl GridModel {
             // раскладка заново по начальным оценкам.
             let same_table = source.is_some()
                 && s.widths.len() == columns.len()
-                && s.columns.iter().map(|c| &c.name).eq(columns.iter().map(|c| &c.name));
+                && s.columns
+                    .iter()
+                    .map(|c| &c.name)
+                    .eq(columns.iter().map(|c| &c.name));
             let carried = same_table.then(|| (std::mem::take(&mut s.widths), s.manual));
-            *s = GridState { columns, pk, rows, readonly, source, sort, ..Default::default() };
+            *s = GridState {
+                columns,
+                pk,
+                rows,
+                readonly,
+                source,
+                sort,
+                ..Default::default()
+            };
             // строки короче набора колонок дополняются NULL (защита P3)
             let n = s.columns.len();
             for r in &mut s.rows {
@@ -292,7 +316,11 @@ impl GridModel {
             let mut s = self.state.borrow_mut();
             let source = s.source.take();
             let sort = s.sort.take();
-            *s = GridState { source, sort, ..Default::default() };
+            *s = GridState {
+                source,
+                sort,
+                ..Default::default()
+            };
         }
         self.rebuild_heads();
         self.notify.reset();
@@ -308,7 +336,13 @@ impl GridModel {
                 name: c.name.clone().into(),
                 width: s.widths.get(i).copied().unwrap_or(MIN_COL_W),
                 sort: match s.sort {
-                    Some((sc, desc)) if sc == i => if desc { 2 } else { 1 },
+                    Some((sc, desc)) if sc == i => {
+                        if desc {
+                            2
+                        } else {
+                            1
+                        }
+                    }
                     _ => 0,
                 },
             })
@@ -404,15 +438,29 @@ mod tests {
     use super::*;
 
     fn col(n: &str, t: &str) -> DbCol {
-        DbCol { name: n.into(), type_: t.into(), nullable: true, default: String::new(), comment: String::new() }
+        DbCol {
+            name: n.into(),
+            type_: t.into(),
+            nullable: true,
+            default: String::new(),
+            comment: String::new(),
+        }
     }
 
     fn state() -> GridState {
         let mut s = GridState {
-            columns: vec![col("id", "integer"), col("name", "text"), col("tags", "text[]")],
+            columns: vec![
+                col("id", "integer"),
+                col("name", "text"),
+                col("tags", "text[]"),
+            ],
             pk: vec!["id".into()],
             rows: vec![
-                vec![CellValue::Int(1), CellValue::Text("a".into()), CellValue::Null],
+                vec![
+                    CellValue::Int(1),
+                    CellValue::Text("a".into()),
+                    CellValue::Null,
+                ],
                 vec![CellValue::Int(2), CellValue::Null, CellValue::Null],
             ],
             ..Default::default()

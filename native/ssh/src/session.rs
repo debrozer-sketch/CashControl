@@ -22,8 +22,8 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::known_hosts::{HostKeyDecision, KnownHosts};
-use russh_sftp::client::rawsession::RawSftpSession;
 use crate::pty::{open_pty, PtyError, PtySession};
+use russh_sftp::client::rawsession::RawSftpSession;
 
 /// Строка ключа сервера: `<алгоритм> <base64>` — формат known_hosts.
 fn key_openssh(key: &PublicKey) -> String {
@@ -156,6 +156,26 @@ pub trait HostKeyGate: Send + Sync + 'static {
         bits: u32,
         actual_fingerprint: String,
     ) -> GateVerdict;
+}
+
+/// Только уже записанные ключи: первый контакт и смена — отказ.
+pub struct StrictGate;
+
+#[async_trait]
+impl HostKeyGate for StrictGate {
+    async fn decide(
+        &self,
+        decision: HostKeyDecision,
+        _expected: Option<String>,
+        _algorithm: String,
+        _bits: u32,
+        _actual: String,
+    ) -> GateVerdict {
+        match decision {
+            HostKeyDecision::Trusted => GateVerdict::Accept,
+            _ => GateVerdict::Reject,
+        }
+    }
 }
 
 /// Автодоверие: первый контакт записывается без вопросов, смена
@@ -342,7 +362,7 @@ fn host_expr_of(host: &str, port: u16) -> String {
 
 /// Отпечаток из openssh-строки ключа: SHA256:base64-nopad хеша блоба
 /// (формат диалога _3).
-fn fingerprint_of_openssh(openssh: &str) -> String {
+pub fn fingerprint_of_openssh(openssh: &str) -> String {
     let Some((_, blob)) = openssh.split_once(' ') else {
         return "SHA256:unknown".to_string();
     };
@@ -351,7 +371,10 @@ fn fingerprint_of_openssh(openssh: &str) -> String {
     };
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(&decoded);
-    format!("SHA256:{}", data_encoding::BASE64_NOPAD.encode(digest.as_slice()))
+    format!(
+        "SHA256:{}",
+        data_encoding::BASE64_NOPAD.encode(digest.as_slice())
+    )
 }
 
 /// base64 стандартный (с паддингом) — узкий помощник без зависимости.
@@ -460,8 +483,7 @@ impl SshSession {
     /// Список паролей для перебора — мост получает его от
     /// PasswordManager в момент connect (ядру заранее не нужен).
     pub fn set_passwords(&self, passwords: Vec<String>) {
-        *self.passwords.blocking_lock() =
-            passwords.into_iter().map(Zeroizing::new).collect();
+        *self.passwords.blocking_lock() = passwords.into_iter().map(Zeroizing::new).collect();
     }
 
     /// Забыть ключ этого хоста — действие пользователя из диалога
@@ -486,6 +508,16 @@ impl SshSession {
     pub fn successful_password(&self) -> Option<String> {
         self.successful_password
             .blocking_lock()
+            .as_ref()
+            .map(|s| s.as_str().to_string())
+    }
+
+    /// Async-вариант: безопасно читать использованный пароль из async-кода
+    /// без blocking_lock (нельзя звать внутри tokio-контекста).
+    pub async fn successful_password_async(&self) -> Option<String> {
+        self.successful_password
+            .lock()
+            .await
             .as_ref()
             .map(|s| s.as_str().to_string())
     }
@@ -569,7 +601,12 @@ impl SshSession {
         };
 
         let connect_fut = client::connect(config, (self.host.as_str(), self.port), handler);
-        let mut handle = match tokio::time::timeout(self.connect_timeout, connect_fut).await {
+        let timeout = if self.known_hosts.has_entry(&self.host, self.port) {
+            self.connect_timeout
+        } else {
+            Duration::from_secs(600)
+        };
+        let mut handle = match tokio::time::timeout(timeout, connect_fut).await {
             Ok(Ok(handle)) => handle,
             Ok(Err(russh::Error::UnknownKey)) => {
                 return Err(SshError::HostKeyMismatch {
@@ -638,9 +675,7 @@ impl SshSession {
             };
             match msg {
                 Some(ChannelMsg::Data { ref data }) => stdout.extend_from_slice(data),
-                Some(ChannelMsg::ExtendedData { ref data, .. }) => {
-                    stderr.extend_from_slice(data)
-                }
+                Some(ChannelMsg::ExtendedData { ref data, .. }) => stderr.extend_from_slice(data),
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
                     exit_code = Some(exit_status as i32)
                 }
@@ -674,7 +709,12 @@ impl SshSession {
         let known_hosts = KnownHosts::new(self.known_hosts.path().to_path_buf());
         tokio::spawn(async move {
             let result = run_streaming(
-                &shared, &channel_limit, &id, &command, timeout, default_timeout,
+                &shared,
+                &channel_limit,
+                &id,
+                &command,
+                timeout,
+                default_timeout,
             )
             .await;
             let terminal = match result {
@@ -683,13 +723,11 @@ impl SshSession {
                     exit_code,
                     stderr,
                 },
-                Err(SshError::CommandTimeout) => {
-                    SshEvent::StreamEnd {
-                        id,
-                        exit_code: -1,
-                        stderr: "таймаут выполнения команды".into(),
-                    }
-                }
+                Err(SshError::CommandTimeout) => SshEvent::StreamEnd {
+                    id,
+                    exit_code: -1,
+                    stderr: "таймаут выполнения команды".into(),
+                },
                 Err(SshError::Disconnected(reason)) => SshEvent::StreamEnd {
                     id,
                     exit_code: -1,
@@ -770,9 +808,7 @@ impl SshSession {
         }
     }
 
-    async fn open_sftp_channel(
-        &self,
-    ) -> Result<crate::sftp::RawOps, crate::sftp::SftpError> {
+    async fn open_sftp_channel(&self) -> Result<crate::sftp::RawOps, crate::sftp::SftpError> {
         use crate::sftp::{RawOps, SftpError};
         use russh::ChannelMsg;
         let mut channel = self
@@ -812,7 +848,9 @@ impl SshSession {
         self.shared
             .pty_slots
             .close_active("сессия закрыта приложением");
-        self.shared.sftp_slots.close_active("сессия закрыта приложением");
+        self.shared
+            .sftp_slots
+            .close_active("сессия закрыта приложением");
         let handle = self.shared.handle.lock().await.take();
         self.shared.has_handle.store(false, Ordering::SeqCst);
         if let Some(handle) = handle {
@@ -913,12 +951,8 @@ async fn run_streaming(
                         .await;
                 }
             }
-            Some(ChannelMsg::ExtendedData { ref data, .. }) => {
-                stderr.extend_from_slice(data)
-            }
-            Some(ChannelMsg::ExitStatus { exit_status }) => {
-                exit_code = Some(exit_status as i32)
-            }
+            Some(ChannelMsg::ExtendedData { ref data, .. }) => stderr.extend_from_slice(data),
+            Some(ChannelMsg::ExitStatus { exit_status }) => exit_code = Some(exit_status as i32),
             Some(ChannelMsg::Eof) => continue,
             Some(ChannelMsg::Close) | None => break,
             Some(_) => {}
@@ -927,9 +961,11 @@ async fn run_streaming(
     if let Some(tail) = decoder.flush() {
         shared
             .events
-            .send(SshEvent::StreamLine { id: *id, line: tail })
+            .send(SshEvent::StreamLine {
+                id: *id,
+                line: tail,
+            })
             .await;
     }
     Ok((exit_code.unwrap_or(-1), ExecResult::decode(&stderr)))
 }
-

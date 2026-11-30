@@ -24,8 +24,7 @@ fn extract_finds_marker_and_strips_separator_line() {
     // Вывод команды + пустая строка-разделитель + маркер с кодом.
     let token = "RF1_abc12345";
     let stream = b"total 12\nfile.txt\n\nRF1_abc12345:0\n";
-    let (out, rc) = ShellFrame::extract(stream, token.as_bytes())
-        .expect("маркер найден");
+    let (out, rc) = ShellFrame::extract(stream, token.as_bytes()).expect("маркер найден");
     assert_eq!(out, b"total 12\nfile.txt\n");
     assert_eq!(rc, 0);
 }
@@ -35,8 +34,7 @@ fn extract_keeps_output_without_trailing_newline() {
     // Команда не завершила вывод \n: пустая строка-разделитель всё
     // равно приходит, маркер ищется после неё.
     let stream = b"no-newline-tail\n\nRF2_00000000:3\n";
-    let (out, rc) =
-        ShellFrame::extract(stream, b"RF2_00000000").expect("найден");
+    let (out, rc) = ShellFrame::extract(stream, b"RF2_00000000").expect("найден");
     assert_eq!(out, b"no-newline-tail\n");
     assert_eq!(rc, 3);
 }
@@ -48,8 +46,7 @@ fn extract_without_marker_is_none() {
 
 #[test]
 fn extract_parses_negative_and_multidigit_codes() {
-    let (out, rc) =
-        ShellFrame::extract(b"\nRF4_ffffffff:127\n", b"RF4_ffffffff").unwrap();
+    let (out, rc) = ShellFrame::extract(b"\nRF4_ffffffff:127\n", b"RF4_ffffffff").unwrap();
     assert_eq!(out, b"");
     assert_eq!(rc, 127);
 }

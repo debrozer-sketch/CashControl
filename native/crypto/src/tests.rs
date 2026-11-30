@@ -7,7 +7,7 @@ fn protect_unprotect_round_trip() {
     let data = "fernet-key-текст-123".as_bytes();
     let sealed = dpapi_protect(data, b"entropy").unwrap();
     assert!(!sealed.is_empty());
-    assert_eq!(dpapi_unprotect(&sealed, b"entropy").as_deref(), Some(&data[..]));
+    assert_eq!(dpapi_unprotect(&sealed, b"entropy").as_deref(), Some(data));
 }
 
 #[test]
@@ -27,7 +27,10 @@ fn large_blob_round_trip() {
     // 1 МБ: проверка BLOB-размера и копирования буфера.
     let data: Vec<u8> = (0..1_048_576).map(|i| (i % 251) as u8).collect();
     let sealed = dpapi_protect(&data, b"entropy").unwrap();
-    assert_eq!(dpapi_unprotect(&sealed, b"entropy").as_deref(), Some(&data[..]));
+    assert_eq!(
+        dpapi_unprotect(&sealed, b"entropy").as_deref(),
+        Some(&data[..])
+    );
 }
 
 /// Пустые данные: CryptProtectData принимает, unprotect возвращает пустое.

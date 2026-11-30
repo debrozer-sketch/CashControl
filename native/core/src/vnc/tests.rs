@@ -1,9 +1,9 @@
-﻿//! Тесты RFB-клиента против in-process мок-сервера (tokio TcpListener).
+//! Тесты RFB-клиента против in-process мок-сервера (tokio TcpListener).
 
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 use super::*;
 
@@ -78,7 +78,7 @@ async fn handshake_and_first_update() {
             m.extend_from_slice(&2u16.to_be_bytes());
             m.extend_from_slice(&2u16.to_be_bytes());
             m.extend_from_slice(&0i32.to_be_bytes()); // Raw
-            // 4 пикселя BGRX: B=0,G=0,R=255,X
+                                                      // 4 пикселя BGRX: B=0,G=0,R=255,X
             for _ in 0..4 {
                 m.extend_from_slice(&[0, 0, 255, 0]);
             }
@@ -102,7 +102,12 @@ async fn handshake_and_first_update() {
     };
     assert_eq!(patches.len(), 1);
     assert_eq!(
-        (patches[0].x, patches[0].y, patches[0].width, patches[0].height),
+        (
+            patches[0].x,
+            patches[0].y,
+            patches[0].width,
+            patches[0].height
+        ),
         (0, 0, 2, 2)
     );
     assert_eq!(&patches[0].rgba[0..4], &[255, 0, 0, 255]);

@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use super::session::{Cmd, spawn};
+use super::session::{spawn, Cmd};
 use super::{Depth, VncEvent};
 
 /// Мок x11vnc: рукопожатие 3.8 (32 bpp, 4x2), затем один raw-кадр,
@@ -71,7 +71,13 @@ fn spawn_connects_and_delivers_frame_then_close() {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert!(matches!(connected, VncEvent::Connected { width: 4, height: 2 }));
+        assert!(matches!(
+            connected,
+            VncEvent::Connected {
+                width: 4,
+                height: 2
+            }
+        ));
 
         let first = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
             .await
@@ -157,10 +163,7 @@ fn set_depth_is_deferred_to_frame_boundary() {
             .unwrap()
             .unwrap();
         assert!(matches!(frame, VncEvent::Frame { .. }));
-        handle
-            .command(Cmd::Close)
-            .await
-            .unwrap();
+        handle.command(Cmd::Close).await.unwrap();
     });
 }
 
@@ -208,10 +211,7 @@ fn spawn_sends_pixel_format_before_first_request() {
         let _ = tokio::time::timeout(Duration::from_secs(5), handle.next_event())
             .await
             .unwrap();
-        handle
-            .command(Cmd::Close)
-            .await
-            .unwrap();
+        handle.command(Cmd::Close).await.unwrap();
     });
 }
 
@@ -224,17 +224,19 @@ fn update_frame_4x2_bgrx32() -> Vec<u8> {
     update
 }
 
-
 /// Живая касса: x11vnc должен быть поднят (bg -forever). Клик + клавиша,
 /// считаем кадры 6 c. Запуск: cargo test -p cc-core -- --ignored --nocapture
 #[test]
 #[ignore]
 fn live_register_click_produces_frames() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     rt.block_on(async {
         let mut h = spawn("172.18.105.97", 5900, Depth::Bpp8).await.unwrap();
         let mut frames = 0u32;
-        let mut got_sizes: Option<(u16, u16)> = None;
+        let _got_sizes: Option<(u16, u16)> = None;
         // пропускаем Connected, ждём первый кадр
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut clicked = false;
@@ -249,28 +251,70 @@ fn live_register_click_produces_frames() {
                         clicked = true;
                         // Реплика UI-потока: поток движений mask=0 до клика.
                         for i in 0..40 {
-                            h.command(Cmd::Pointer { x: 300 + i, y: 300, mask: 0 }).await.unwrap();
+                            h.command(Cmd::Pointer {
+                                x: 300 + i,
+                                y: 300,
+                                mask: 0,
+                            })
+                            .await
+                            .unwrap();
                             tokio::time::sleep(Duration::from_millis(30)).await;
                         }
                         // Тот же угол, куда кликал пользователь в UI.
-                        h.command(Cmd::Pointer { x: 415, y: 333, mask: 1 }).await.unwrap();
-                        h.command(Cmd::Pointer { x: 415, y: 333, mask: 0 }).await.unwrap();
+                        h.command(Cmd::Pointer {
+                            x: 415,
+                            y: 333,
+                            mask: 1,
+                        })
+                        .await
+                        .unwrap();
+                        h.command(Cmd::Pointer {
+                            x: 415,
+                            y: 333,
+                            mask: 0,
+                        })
+                        .await
+                        .unwrap();
                         // И зона кассового меню.
-                        h.command(Cmd::Pointer { x: 100, y: 100, mask: 1 }).await.unwrap();
-                        h.command(Cmd::Pointer { x: 100, y: 100, mask: 0 }).await.unwrap();
+                        h.command(Cmd::Pointer {
+                            x: 100,
+                            y: 100,
+                            mask: 1,
+                        })
+                        .await
+                        .unwrap();
+                        h.command(Cmd::Pointer {
+                            x: 100,
+                            y: 100,
+                            mask: 0,
+                        })
+                        .await
+                        .unwrap();
                     } else if !typed {
                         typed = true;
-                        h.command(Cmd::Key { keysym: 0x31, down: true }).await.unwrap();
-                        h.command(Cmd::Key { keysym: 0x31, down: false }).await.unwrap();
+                        h.command(Cmd::Key {
+                            keysym: 0x31,
+                            down: true,
+                        })
+                        .await
+                        .unwrap();
+                        h.command(Cmd::Key {
+                            keysym: 0x31,
+                            down: false,
+                        })
+                        .await
+                        .unwrap();
                     }
                 }
-                Ok(Some(Ok(ev))) => match ev {
-                    VncEvent::Connected { width, height } => {
+                Ok(Some(Ok(ev))) => {
+                    if let VncEvent::Connected { width, height } = ev {
                         println!("connected {width}x{height}");
                     }
-                    _ => {}
-                },
-                Ok(Some(Err(e))) => { println!("err {e}"); break; }
+                }
+                Ok(Some(Err(e))) => {
+                    println!("err {e}");
+                    break;
+                }
                 Ok(None) => break,
                 Err(_) => {}
             }

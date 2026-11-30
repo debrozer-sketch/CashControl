@@ -79,7 +79,7 @@ pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
         Char => None,
     };
     if let Some(seq) = seq {
-        let mut bytes = seq.as_bytes().to_vec();
+        let bytes = seq.as_bytes().to_vec();
         if input.alt {
             let mut v = vec![0x1b];
             v.extend_from_slice(&bytes);
@@ -155,7 +155,6 @@ fn encode_fn(n: u8, input: &KeyInput) -> Vec<u8> {
     if input.control || input.alt || input.shift {
         let m = modifier_param(input.control, input.alt, input.shift);
         if n <= 4 {
-            bytes = format!("\x1b[1;{m}P").into_bytes();
             // Номер функциональной клавиши в xterm для F1..F4 при
             // модификаторах остаётся P/Q/R/S.
             let code = match n {

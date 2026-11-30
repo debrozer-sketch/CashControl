@@ -1,0 +1,486 @@
+import { Button, ComboBox, CheckBox, ListView, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { Pal, MenuEntry, Toast, ProfileRow } from "theme.slint";
+
+component Modal inherits Rectangle {
+    in property <length> card-w: 460px;
+    in property <length> card-h: 200px;
+    background: #00000066;
+    TouchArea { }
+    Rectangle {
+        width: min(root.card-w, parent.width - 24px);
+        height: min(root.card-h, parent.height - 24px);
+        background: Pal.bg;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Pal.sep;
+        @children
+    }
+}
+
+export component ConfirmDialog inherits Modal {
+    in property <string> title;
+    in property <string> text;
+    in property <string> yes;
+    in property <bool> destructive;
+    callback result(bool);
+    card-w: 480px;
+    card-h: 220px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.title; font-size: 16px; font-weight: 700; }
+        Text { text: root.text; wrap: word-wrap; vertical-stretch: 1; overflow: elide; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Отмена"; clicked => { root.result(false); } }
+            Button { text: root.yes; primary: !root.destructive; clicked => { root.result(true); } }
+        }
+    }
+}
+
+export component InputDialog inherits Modal {
+    in property <string> title;
+    in property <string> label;
+    in property <string> ok-text: "OK";
+    in property <string> error;
+    in-out property <string> value;
+    callback result(bool, string);
+    callback focus-me();
+    card-w: 460px;
+    card-h: 190px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.title; font-size: 16px; font-weight: 700; }
+        Text { text: root.label; wrap: word-wrap; }
+        le := LineEdit {
+            text <=> root.value;
+            init => { self.focus(); self.select-all(); }
+            accepted(t) => { root.result(true, t); }
+        }
+        Text { text: root.error; color: Pal.danger; font-size: 12px; visible: root.error != ""; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Отмена"; clicked => { root.result(false, ""); } }
+            Button { text: root.ok-text; primary: true; clicked => { root.result(true, root.value); } }
+        }
+    }
+}
+
+export component CopyDialog inherits Modal {
+    in property <string> title;
+    in property <string> summary;
+    in property <string> ok-text: "Копировать";
+    in-out property <string> dest;
+    in-out property <int> policy: 0;
+    in property <string> error;
+    callback result(bool);
+    card-w: 560px;
+    card-h: 300px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.title; font-size: 16px; font-weight: 700; }
+        Text { text: root.summary; wrap: word-wrap; }
+        le := LineEdit {
+            text <=> root.dest;
+            init => { self.focus(); self.select-all(); }
+            accepted(_t) => { root.result(true); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "Если файл существует:"; vertical-alignment: center; }
+            ComboBox {
+                model: ["Спрашивать", "Перезаписать", "Пропустить", "Только если новее", "Оставить оба"];
+                current-index <=> root.policy;
+            }
+        }
+        Text { text: root.error; color: Pal.danger; font-size: 12px; visible: root.error != ""; wrap: word-wrap; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Отмена"; clicked => { root.result(false); } }
+            Button { text: root.ok-text; primary: true; clicked => { root.result(true); } }
+        }
+    }
+}
+
+export component ConflictDialog inherits Modal {
+    in property <string> name;
+    in property <string> src-info;
+    in property <string> dst-info;
+    in property <string> job-title;
+    in-out property <bool> for-all;
+    // 0 заменить, 1 пропустить, 2 оставить оба, 3 отмена
+    callback decided(int, bool);
+    card-w: 520px;
+    card-h: 290px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        Text { text: "Файл уже существует"; font-size: 16px; font-weight: 700; }
+        Text { text: root.name; font-weight: 600; overflow: elide; }
+        Rectangle {
+            border-width: 1px;
+            border-color: Pal.sep;
+            border-radius: 6px;
+            background: Pal.bg2;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                Text { text: "Новый:     " + root.src-info; font-family: Pal.mono; font-size: 12px; }
+                Text { text: "Существует: " + root.dst-info; font-family: Pal.mono; font-size: 12px; }
+            }
+        }
+        CheckBox { text: "Применить ко всем следующим"; checked <=> root.for-all; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            Button { text: "Отмена"; clicked => { root.decided(3, root.for-all); } }
+            Button { text: "Оставить оба"; clicked => { root.decided(2, root.for-all); } }
+            Button { text: "Пропустить"; clicked => { root.decided(1, root.for-all); } }
+            Button { text: "Заменить"; primary: true; clicked => { root.decided(0, root.for-all); } }
+        }
+    }
+}
+
+export component PasswordDialog inherits Modal {
+    in property <string> title;
+    in property <string> label;
+    in property <string> error;
+    in-out property <string> value;
+    in-out property <bool> remember: false;
+    callback result(bool, string);
+    card-w: 440px;
+    card-h: 230px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.title; font-size: 16px; font-weight: 700; }
+        Text { text: root.label; wrap: word-wrap; }
+        le := LineEdit {
+            input-type: InputType.password;
+            text <=> root.value;
+            init => { self.focus(); }
+            accepted(t) => { root.result(true, t); }
+        }
+        CheckBox { text: "Запомнить на время работы программы"; checked <=> root.remember; }
+        Text { text: root.error; color: Pal.danger; font-size: 12px; visible: root.error != ""; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Отмена"; clicked => { root.result(false, ""); } }
+            Button { text: "Войти"; primary: true; clicked => { root.result(true, root.value); } }
+        }
+    }
+}
+
+export component HostKeyDialog inherits Modal {
+    in property <string> host;
+    in property <string> algorithm;
+    in property <string> fingerprint;
+    in property <string> warning;
+    // 0 запомнить, 1 только сейчас, 2 отклонить
+    callback decided(int);
+    card-w: 560px;
+    card-h: 320px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.warning != "" ? "Ключ сервера изменился!" : "Неизвестный сервер"; font-size: 16px; font-weight: 700; color: root.warning != "" ? Pal.danger : Pal.fg; }
+        Text { text: root.warning != "" ? root.warning : "Ключ сервера " + root.host + " ещё не сохранён. Сверьте отпечаток с доверенным источником."; wrap: word-wrap; }
+        Rectangle {
+            border-width: 1px;
+            border-color: Pal.sep;
+            border-radius: 6px;
+            background: Pal.bg2;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 4px;
+                Text { text: root.algorithm; font-size: 12px; color: Pal.sub; }
+                Text { text: root.fingerprint; font-family: Pal.mono; font-size: 12px; wrap: word-wrap; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Отклонить"; clicked => { root.decided(2); } }
+            Button { text: "Только сейчас"; clicked => { root.decided(1); } }
+            Button { text: "Запомнить и войти"; primary: root.warning == ""; clicked => { root.decided(0); } }
+        }
+    }
+}
+
+export component ViewerDialog inherits Modal {
+    in property <string> title;
+    in property <string> notice;
+    in property <string> text;
+    callback copy();
+    callback edit();
+    callback close();
+    card-w: 860px;
+    card-h: 600px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text { text: root.title; font-weight: 600; overflow: elide; }
+        Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
+        TextEdit {
+            read-only: true;
+            text: root.text;
+            wrap: no-wrap;
+            font-size: 12px;
+            vertical-stretch: 1;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Копировать"; clicked => { root.copy(); } }
+            Button { text: "Править (F4)"; clicked => { root.edit(); } }
+            Button { text: "Закрыть"; primary: true; clicked => { root.close(); } }
+        }
+    }
+}
+
+export component PropsDialog inherits Modal {
+    in property <string> name;
+    in property <string> path;
+    in property <string> kind;
+    in property <string> size;
+    in property <string> modified;
+    in property <string> owner;
+    in property <string> rwx;
+    in property <bool> can-chmod;
+    in property <string> error;
+    in-out property <string> mode: "";
+    callback mode-edited(string);
+    callback apply();
+    callback close();
+    card-w: 520px;
+    card-h: 380px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        Text { text: root.name; font-size: 16px; font-weight: 700; overflow: elide; }
+        Text { text: root.path; color: Pal.sub; font-size: 12px; overflow: elide; }
+        Rectangle { height: 4px; }
+        for row in [ ["Тип", root.kind], ["Размер", root.size], ["Изменён", root.modified], ["Владелец", root.owner] ]: HorizontalLayout {
+            Text { text: row[0]; color: Pal.sub; width: 100px; }
+            Text { text: row[1]; overflow: elide; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            visible: root.can-chmod;
+            Text { text: "Права (восьм.)"; color: Pal.sub; width: 100px; vertical-alignment: center; }
+            LineEdit {
+                width: 90px;
+                text <=> root.mode;
+                font-family: Pal.mono;
+                edited(t) => { root.mode-edited(t); }
+                accepted(_t) => { root.apply(); }
+            }
+            Text { text: root.rwx; font-family: Pal.mono; vertical-alignment: center; }
+        }
+        Text { text: root.error; color: Pal.danger; font-size: 12px; visible: root.error != ""; wrap: word-wrap; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Применить права"; enabled: root.can-chmod; clicked => { root.apply(); } }
+            Button { text: "Закрыть"; primary: true; clicked => { root.close(); } }
+        }
+    }
+}
+
+export component ConnectDialog inherits Modal {
+    in property <[ProfileRow]> profiles;
+    in-out property <int> index: -1;
+    in-out property <string> name;
+    in-out property <string> host;
+    in-out property <string> port: "22";
+    in-out property <string> user;
+    in-out property <int> auth: 0;
+    in-out property <string> key-path;
+    in-out property <string> start-dir;
+    in-out property <int> zone: 0;
+    in property <string> error;
+    callback pick(int);
+    callback add-new();
+    callback remove();
+    callback save();
+    callback connect();
+    callback browse-key();
+    callback close();
+    card-w: 820px;
+    card-h: 520px;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        // список
+        VerticalLayout {
+            width: 230px;
+            spacing: 8px;
+            Text { text: "Подключения"; font-size: 16px; font-weight: 700; }
+            Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: Pal.sep;
+                border-radius: 4px;
+                clip: true;
+                ListView {
+                    for p[i] in root.profiles: Rectangle {
+                        height: 44px;
+                        background: i == root.index ? Pal.sel : ta.has-hover ? Pal.bg2 : transparent;
+                        VerticalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            alignment: center;
+                            Text { text: p.name; font-weight: 600; overflow: elide; }
+                            Text { text: p.desc; color: Pal.sub; font-size: 11px; overflow: elide; }
+                        }
+                        ta := TouchArea { clicked => { root.pick(i); } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: "Новое"; clicked => { root.add-new(); } }
+                Button { text: "Удалить"; enabled: root.index >= 0; clicked => { root.remove(); } }
+            }
+        }
+        // форма
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text { text: "Параметры (SFTP)"; font-size: 16px; font-weight: 700; }
+            HorizontalLayout { spacing: 8px; Text { text: "Название"; width: 120px; vertical-alignment: center; } LineEdit { text <=> root.name; } }
+            HorizontalLayout { spacing: 8px; Text { text: "Хост"; width: 120px; vertical-alignment: center; } LineEdit { text <=> root.host; placeholder-text: "192.168.1.10 или kassa1.local"; } }
+            HorizontalLayout { spacing: 8px; Text { text: "Порт"; width: 120px; vertical-alignment: center; } LineEdit { text <=> root.port; width: 90px; input-type: InputType.number; } Rectangle { } }
+            HorizontalLayout { spacing: 8px; Text { text: "Пользователь"; width: 120px; vertical-alignment: center; } LineEdit { text <=> root.user; } }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Вход"; width: 120px; vertical-alignment: center; }
+                ComboBox { model: ["Пароль (спросим при подключении)", "Файл ключа"]; current-index <=> root.auth; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                visible: root.auth == 1;
+                Text { text: "Файл ключа"; width: 120px; vertical-alignment: center; }
+                LineEdit { text <=> root.key-path; }
+                Button { text: "Обзор…"; clicked => { root.browse-key(); } }
+            }
+            HorizontalLayout { spacing: 8px; Text { text: "Начальная папка"; width: 120px; vertical-alignment: center; } LineEdit { text <=> root.start-dir; placeholder-text: "пусто — домашняя папка"; } }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Открыть в зоне"; width: 120px; vertical-alignment: center; }
+                ComboBox { model: ["Левая", "Правая"]; current-index <=> root.zone; }
+            }
+            Text { text: root.error; color: Pal.danger; font-size: 12px; visible: root.error != ""; wrap: word-wrap; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: "Закрыть"; clicked => { root.close(); } }
+                Button { text: "Сохранить"; clicked => { root.save(); } }
+                Button { text: "Подключиться"; primary: true; clicked => { root.connect(); } }
+            }
+        }
+    }
+}
+
+export component MenuOverlay inherits Rectangle {
+    in property <[MenuEntry]> items;
+    in property <length> mx;
+    in property <length> my;
+    callback picked(int);
+    callback dismissed();
+    TouchArea {
+        clicked => { root.dismissed(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.dismissed();
+            }
+        }
+    }
+    Rectangle {
+        x: max(4px, min(root.mx, root.width - self.width - 4px));
+        y: max(4px, min(root.my, root.height - self.height - 4px));
+        width: 300px;
+        height: min(root.items.length * 28px + 8px, root.height - 20px);
+        background: Pal.bg;
+        border-width: 1px;
+        border-color: Pal.sep;
+        border-radius: 6px;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000050;
+        clip: true;
+        ListView {
+            for it[i] in root.items: Rectangle {
+                height: it.separator ? 9px : 28px;
+                if it.separator: Rectangle {
+                    y: 4px;
+                    height: 1px;
+                    background: Pal.sep;
+                }
+                if !it.separator: Rectangle {
+                    background: (ta.has-hover && it.enabled) ? Pal.sel : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 80px;
+                        text: it.text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        color: it.enabled ? Pal.fg : Pal.sub;
+                    }
+                    Text {
+                        x: parent.width - 66px;
+                        width: 58px;
+                        text: it.hint;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        color: Pal.sub;
+                        font-size: 11px;
+                    }
+                    ta := TouchArea {
+                        enabled: it.enabled;
+                        clicked => { root.picked(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ToastStack inherits Rectangle {
+    in property <[Toast]> toasts;
+    VerticalLayout {
+        alignment: start;
+        spacing: 6px;
+        for t in root.toasts: Rectangle {
+            height: 40px;
+            background: Pal.bg;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: t.level == 3 ? Pal.danger : t.level == 2 ? Pal.warn : t.level == 1 ? Pal.success : Pal.sep;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #00000040;
+            Rectangle {
+                width: 4px;
+                x: 0;
+                background: t.level == 3 ? Pal.danger : t.level == 2 ? Pal.warn : t.level == 1 ? Pal.success : Pal.accent;
+            }
+            Text {
+                x: 14px;
+                width: parent.width - 24px;
+                text: t.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

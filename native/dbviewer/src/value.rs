@@ -6,7 +6,7 @@ use crate::format::{hex, py_dumps, py_float};
 
 pub use cc_db::CellValue;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{NaiveDateTime, NaiveTime};
 
 /// Хелперы python-паритета поверх внешнего типа (cc_db::CellValue):
 /// расширение трейтом, у чужого enum нельзя объявить inherent-impl.
@@ -92,17 +92,27 @@ pub fn iso_datetime(dt: &NaiveDateTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn params() {
         assert_eq!(CellValue::Null.to_param(), None);
         assert_eq!(CellValue::Bool(true).to_param().unwrap(), "true");
         assert_eq!(CellValue::Float(1.0).to_param().unwrap(), "1.0");
-        assert_eq!(CellValue::Bytes(vec![0xde, 0xad]).to_param().unwrap(), "\\xdead");
+        assert_eq!(
+            CellValue::Bytes(vec![0xde, 0xad]).to_param().unwrap(),
+            "\\xdead"
+        );
         let d = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
         let t = d.and_hms_micro_opt(3, 4, 5, 0).unwrap();
-        assert_eq!(CellValue::Timestamp(t).to_param().unwrap(), "2026-01-02 03:04:05+00:00");
+        assert_eq!(
+            CellValue::Timestamp(t).to_param().unwrap(),
+            "2026-01-02 03:04:05+00:00"
+        );
         let t2 = d.and_hms_micro_opt(3, 4, 5, 120).unwrap();
-        assert_eq!(CellValue::Timestamp(t2).to_param().unwrap(), "2026-01-02 03:04:05.000120+00:00");
+        assert_eq!(
+            CellValue::Timestamp(t2).to_param().unwrap(),
+            "2026-01-02 03:04:05.000120+00:00"
+        );
     }
 }

@@ -8,8 +8,12 @@ fn read_ssh_string(buf: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     if offset + 4 > buf.len() {
         return None;
     }
-    let len = u32::from_be_bytes([buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]])
-        as usize;
+    let len = u32::from_be_bytes([
+        buf[offset],
+        buf[offset + 1],
+        buf[offset + 2],
+        buf[offset + 3],
+    ]) as usize;
     let end = offset + 4 + len;
     if end > buf.len() {
         return None;
@@ -48,7 +52,9 @@ pub fn fingerprint_entry(line: &str) -> Option<String> {
         return None;
     }
     let (algo, blob_b64) = (parts[1], parts[2]);
-    let blob = base64::engine::general_purpose::STANDARD.decode(blob_b64).ok()?;
+    let blob = base64::engine::general_purpose::STANDARD
+        .decode(blob_b64)
+        .ok()?;
     let (wire_algo, _) = read_ssh_string(&blob, 0)?;
     if std::str::from_utf8(wire_algo).ok()? != algo {
         return None;
@@ -60,7 +66,9 @@ pub fn fingerprint_entry(line: &str) -> Option<String> {
 
 /// Все fingerprints хоста (строки дописываются, ротация сохраняет старые).
 pub fn read_host_fingerprints(path: &std::path::Path, host_expr: &str) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![];
+    };
     text.lines()
         .filter(|l| l.split_whitespace().next() == Some(host_expr))
         .filter_map(fingerprint_entry)
@@ -86,7 +94,13 @@ mod tests {
         let b64 = B64.encode(&blob);
         let line = format!("172.18.105.97 ssh-ed25519 {b64}");
         let fp = fingerprint_entry(&line).unwrap();
-        assert_eq!(fp, format!("ssh-ed25519 255 {}", B64.encode(Sha256::digest(&blob)).trim_end_matches('=')));
+        assert_eq!(
+            fp,
+            format!(
+                "ssh-ed25519 255 {}",
+                B64.encode(Sha256::digest(&blob)).trim_end_matches('=')
+            )
+        );
     }
 
     #[test]

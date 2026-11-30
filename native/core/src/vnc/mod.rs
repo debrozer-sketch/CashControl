@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::TcpStream;
 
 mod session;
 #[cfg(test)]
@@ -27,7 +27,7 @@ mod session_tests;
 #[cfg(test)]
 mod tests;
 
-pub use session::{Cmd, SessionHandle, spawn};
+pub use session::{spawn, Cmd, SessionHandle};
 
 /// Максимальный размер кадра: 64M пикселей ≈ 244 MiB RGBA (3.x).
 pub const MAX_FRAMEBUFFER_PIXELS: u64 = 64_000_000;
@@ -158,11 +158,7 @@ where
     // подключение навсегда: ретраи вверх по стеку перезапускают сессию.
     tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake_inner(read, write, depth))
         .await
-        .map_err(|_| {
-            VncError::Protocol(
-                "Таймаут рукопожатия RFB (сервер не отвечает)".into(),
-            )
-        })?
+        .map_err(|_| VncError::Protocol("Таймаут рукопожатия RFB (сервер не отвечает)".into()))?
 }
 
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -333,8 +329,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
     fn rect_history(&self) -> String {
         (0..self.rect_log.len())
             .map(|i| {
-                let (x, y, w, h, e) =
-                    self.rect_log[(self.rect_log_pos + i) % self.rect_log.len()];
+                let (x, y, w, h, e) = self.rect_log[(self.rect_log_pos + i) % self.rect_log.len()];
                 format!("{x},{y} {w}x{h} enc={e}")
             })
             .collect::<Vec<_>>()
@@ -515,7 +510,11 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
                     let g6 = ((v >> 5) & 0x3F) as u8;
                     let b5 = (v & 0x1F) as u8;
                     // Битовая репликация: полный диапазон 0..255.
-                    ((r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2))
+                    (
+                        (r5 << 3) | (r5 >> 2),
+                        (g6 << 2) | (g6 >> 4),
+                        (b5 << 3) | (b5 >> 2),
+                    )
                 }
                 Depth::Bpp8 => {
                     let entry = self.palette[raw[index] as usize];
@@ -736,5 +735,3 @@ impl RfbClient {
         self.writer.set_depth(depth).await
     }
 }
-
-

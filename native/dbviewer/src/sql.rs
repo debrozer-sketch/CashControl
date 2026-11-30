@@ -11,11 +11,14 @@ use crate::value::{CellValue, CellValueExt};
 
 // ---------- каталог запросов (дословно из sql.py) ----------
 
-pub const SQL_DATABASES: &str = "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1";
-pub const SQL_TABLES: &str = "SELECT c.relname AS name, c.relkind AS kind, c.reltuples::bigint AS est
+pub const SQL_DATABASES: &str =
+    "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1";
+pub const SQL_TABLES: &str =
+    "SELECT c.relname AS name, c.relkind AS kind, c.reltuples::bigint AS est
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=($1::text)::name AND c.relkind IN ('r','p','v','m') ORDER BY c.relname";
-pub const SQL_COLUMNS: &str = "SELECT a.attname AS name, format_type(a.atttypid,a.atttypmod) AS type,
+pub const SQL_COLUMNS: &str =
+    "SELECT a.attname AS name, format_type(a.atttypid,a.atttypmod) AS type,
     NOT a.attnotnull AS nullable, COALESCE(pg_get_expr(ad.adbin,ad.adrelid),'') AS default_value,
     COALESCE(col_description(a.attrelid,a.attnum),'') AS comment
     FROM pg_attribute a LEFT JOIN pg_attrdef ad ON a.attrelid=ad.adrelid AND a.attnum=ad.adnum
@@ -188,9 +191,8 @@ pub fn parse_literal(raw: &str) -> Result<Lit, String> {
 /// `_build_where`: `id > 10, name LIKE 'A%'` -> AND-цепочка.
 pub fn build_where(filter_text: &str, columns: &[DbCol]) -> Result<String, String> {
     static OP: OnceLock<Regex> = OnceLock::new();
-    let op_re = OP.get_or_init(|| {
-        Regex::new(r"(?is)^(<=|>=|!=|<>|=|>|<|LIKE|ILIKE|IN)(.*)$").unwrap()
-    });
+    let op_re =
+        OP.get_or_init(|| Regex::new(r"(?is)^(<=|>=|!=|<>|=|>|<|LIKE|ILIKE|IN)(.*)$").unwrap());
     let mut parts: Vec<String> = vec![];
     for raw in split(filter_text) {
         let s = raw.trim();
@@ -205,7 +207,11 @@ pub fn build_where(filter_text: &str, columns: &[DbCol]) -> Result<String, Strin
             return Err(format!("Колонка «{col}» не найдена в таблице"));
         }
         let rest = s[m.end()..].trim();
-        let norm_rest = rest.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase();
+        let norm_rest = rest
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_uppercase();
         if norm_rest == "IS NULL" {
             parts.push(format!("{} IS NULL", ident(col)));
             continue;
@@ -240,11 +246,21 @@ pub fn build_where(filter_text: &str, columns: &[DbCol]) -> Result<String, Strin
                 ));
             }
             "LIKE" | "ILIKE" => {
-                parts.push(format!("{} {} {}", ident(col), op, literal(&parse_literal(val)?)));
+                parts.push(format!(
+                    "{} {} {}",
+                    ident(col),
+                    op,
+                    literal(&parse_literal(val)?)
+                ));
             }
             _ => {
                 let o = if op == "<>" { "!=" } else { op.as_str() };
-                parts.push(format!("{} {} {}", ident(col), o, literal(&parse_literal(val)?)));
+                parts.push(format!(
+                    "{} {} {}",
+                    ident(col),
+                    o,
+                    literal(&parse_literal(val)?)
+                ));
             }
         }
     }
@@ -352,7 +368,11 @@ pub fn combine_where(
     if let Some(q) = quick_where(quick, columns, search_col) {
         clauses.push(q);
     }
-    Ok(if clauses.is_empty() { None } else { Some(clauses.join(" AND ")) })
+    Ok(if clauses.is_empty() {
+        None
+    } else {
+        Some(clauses.join(" AND "))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -390,7 +410,11 @@ pub fn sel_query(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> String {
-    let cols = columns.iter().map(|c| ident(&c.name)).collect::<Vec<_>>().join(", ");
+    let cols = columns
+        .iter()
+        .map(|c| ident(&c.name))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut q = format!("SELECT {cols} FROM {}.{}", ident(schema), ident(table));
     if let Some(w) = where_ {
         q.push_str(" WHERE ");
@@ -436,7 +460,11 @@ pub fn load_meta(conn: &Conn, schema: &str, table: &str) -> DbResult<Meta> {
         .first()
         .and_then(|r| r[0].as_i64())
         .unwrap_or(0);
-    Ok(Meta { columns, pk, estimated: est.max(0) })
+    Ok(Meta {
+        columns,
+        pk,
+        estimated: est.max(0),
+    })
 }
 
 pub struct PageRequest {
@@ -465,7 +493,10 @@ pub fn load_page(conn: &Conn, req: &PageRequest) -> DbResult<Page> {
     let order: Option<Order> = match &req.order {
         PageOrder::None => None,
         PageOrder::By(o) => Some(o.clone()),
-        PageOrder::LastByPk => meta.pk.first().map(|c| Order { column: c.clone(), desc: true }),
+        PageOrder::LastByPk => meta.pk.first().map(|c| Order {
+            column: c.clone(),
+            desc: true,
+        }),
     };
     let where_ = combine_where(
         &req.filter_text,
@@ -506,7 +537,12 @@ pub fn load_page(conn: &Conn, req: &PageRequest) -> DbResult<Page> {
             .unwrap_or(0),
         None => meta.estimated,
     };
-    Ok(Page { meta, rows, count, truncated })
+    Ok(Page {
+        meta,
+        rows,
+        count,
+        truncated,
+    })
 }
 
 // ---------- запись (UPDATE / DELETE / INSERT) ----------
@@ -520,10 +556,19 @@ pub struct RowUpdate {
 }
 
 /// UPDATE/DELETE построчно, **в одной транзакции** (U-D9): либо всё, либо ничего.
-pub fn run_updates(conn: &Conn, schema: &str, table: &str, columns: &[DbCol], pk: &[String], updates: &[RowUpdate]) -> DbResult<u64> {
+pub fn run_updates(
+    conn: &Conn,
+    schema: &str,
+    table: &str,
+    columns: &[DbCol],
+    pk: &[String],
+    updates: &[RowUpdate],
+) -> DbResult<u64> {
     let qt = format!("{}.{}", ident(schema), ident(table));
-    let types: std::collections::HashMap<&str, &str> =
-        columns.iter().map(|c| (c.name.as_str(), pg_type(&c.type_))).collect();
+    let types: std::collections::HashMap<&str, &str> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), pg_type(&c.type_)))
+        .collect();
     conn.batch_execute("BEGIN")?;
     let res = (|| -> DbResult<u64> {
         let mut n = 0;
@@ -534,7 +579,13 @@ pub fn run_updates(conn: &Conn, schema: &str, table: &str, columns: &[DbCol], pk
                 .enumerate()
                 .map(|(i, (c, _))| {
                     let nm = &columns[*c].name;
-                    format!("{} = (($ {}::text)::{})", ident(nm), i + 1, types[nm.as_str()]).replace("$ ", "$")
+                    format!(
+                        "{} = (($ {}::text)::{})",
+                        ident(nm),
+                        i + 1,
+                        types[nm.as_str()]
+                    )
+                    .replace("$ ", "$")
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -542,8 +593,13 @@ pub fn run_updates(conn: &Conn, schema: &str, table: &str, columns: &[DbCol], pk
                 .iter()
                 .enumerate()
                 .map(|(j, p)| {
-                    format!("{} = (($ {}::text)::{})", ident(p), u.cells.len() + j + 1, types[p.as_str()])
-                        .replace("$ ", "$")
+                    format!(
+                        "{} = (($ {}::text)::{})",
+                        ident(p),
+                        u.cells.len() + j + 1,
+                        types[p.as_str()]
+                    )
+                    .replace("$ ", "$")
                 })
                 .collect::<Vec<_>>()
                 .join(" AND ");
@@ -556,17 +612,34 @@ pub fn run_updates(conn: &Conn, schema: &str, table: &str, columns: &[DbCol], pk
     finish_tx(conn, res)
 }
 
-pub fn run_deletes(conn: &Conn, schema: &str, table: &str, columns: &[DbCol], pk: &[String], keys: &[Vec<Option<String>>]) -> DbResult<u64> {
+pub fn run_deletes(
+    conn: &Conn,
+    schema: &str,
+    table: &str,
+    columns: &[DbCol],
+    pk: &[String],
+    keys: &[Vec<Option<String>>],
+) -> DbResult<u64> {
     let qt = format!("{}.{}", ident(schema), ident(table));
-    let types: std::collections::HashMap<&str, &str> =
-        columns.iter().map(|c| (c.name.as_str(), pg_type(&c.type_))).collect();
+    let types: std::collections::HashMap<&str, &str> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), pg_type(&c.type_)))
+        .collect();
     conn.batch_execute("BEGIN")?;
     let res = (|| -> DbResult<u64> {
         let mut n = 0;
         let cond = pk
             .iter()
             .enumerate()
-            .map(|(j, p)| format!("{} = (($ {}::text)::{})", ident(p), j + 1, types[p.as_str()]).replace("$ ", "$"))
+            .map(|(j, p)| {
+                format!(
+                    "{} = (($ {}::text)::{})",
+                    ident(p),
+                    j + 1,
+                    types[p.as_str()]
+                )
+                .replace("$ ", "$")
+            })
             .collect::<Vec<_>>()
             .join(" AND ");
         for key in keys {
@@ -625,7 +698,10 @@ pub fn insert_batch(
             }
             values.push(format!("({})", cells.join(", ")));
         }
-        let sql = format!("INSERT INTO {qtable_} ({cols_sql}) VALUES {}", values.join(", "));
+        let sql = format!(
+            "INSERT INTO {qtable_} ({cols_sql}) VALUES {}",
+            values.join(", ")
+        );
         conn.execute_params(&sql, &params)?;
         inserted += chunk.len();
     }
@@ -639,7 +715,13 @@ mod tests {
     fn cols(names: &[&str]) -> Vec<DbCol> {
         names
             .iter()
-            .map(|n| DbCol { name: n.to_string(), type_: "text".into(), nullable: true, default: String::new(), comment: String::new() })
+            .map(|n| DbCol {
+                name: n.to_string(),
+                type_: "text".into(),
+                nullable: true,
+                default: String::new(),
+                comment: String::new(),
+            })
             .collect()
     }
 
@@ -652,10 +734,19 @@ mod tests {
             build_where("id >= 1, name LIKE 'A%'", &c).unwrap(),
             "\"id\" >= 1 AND \"name\" LIKE 'A%'"
         );
-        assert_eq!(build_where("name ilike 'x''y'", &c).unwrap(), "\"name\" ILIKE 'x''y'");
+        assert_eq!(
+            build_where("name ilike 'x''y'", &c).unwrap(),
+            "\"name\" ILIKE 'x''y'"
+        );
         assert_eq!(build_where("d IS NULL", &c).unwrap(), "\"d\" IS NULL");
-        assert_eq!(build_where("d is not null", &c).unwrap(), "\"d\" IS NOT NULL");
-        assert_eq!(build_where("id IN (1, 2, 3)", &c).unwrap(), "\"id\" IN (1, 2, 3)");
+        assert_eq!(
+            build_where("d is not null", &c).unwrap(),
+            "\"d\" IS NOT NULL"
+        );
+        assert_eq!(
+            build_where("id IN (1, 2, 3)", &c).unwrap(),
+            "\"id\" IN (1, 2, 3)"
+        );
         assert_eq!(
             build_where("name IN ('a,b', 'c')", &c).unwrap(),
             "\"name\" IN ('a,b', 'c')"
@@ -669,12 +760,24 @@ mod tests {
     #[test]
     fn where_errors() {
         let c = cols(&["id"]);
-        assert!(build_where("zzz = 1", &c).unwrap_err().contains("не найдена"));
-        assert!(build_where("= 1", &c).unwrap_err().contains("Некорректный фильтр"));
-        assert!(build_where("id ~ 1", &c).unwrap_err().contains("Неизвестный оператор"));
-        assert!(build_where("id IN 1", &c).unwrap_err().contains("IN требует"));
-        assert!(build_where("id IN ()", &c).unwrap_err().contains("Пустой список"));
-        assert!(build_where("id =", &c).unwrap_err().contains("пустое значение"));
+        assert!(build_where("zzz = 1", &c)
+            .unwrap_err()
+            .contains("не найдена"));
+        assert!(build_where("= 1", &c)
+            .unwrap_err()
+            .contains("Некорректный фильтр"));
+        assert!(build_where("id ~ 1", &c)
+            .unwrap_err()
+            .contains("Неизвестный оператор"));
+        assert!(build_where("id IN 1", &c)
+            .unwrap_err()
+            .contains("IN требует"));
+        assert!(build_where("id IN ()", &c)
+            .unwrap_err()
+            .contains("Пустой список"));
+        assert!(build_where("id =", &c)
+            .unwrap_err()
+            .contains("пустое значение"));
         assert_eq!(build_where(" , ", &c).unwrap_err(), "пустой фильтр");
     }
 
@@ -682,7 +785,10 @@ mod tests {
     fn literal_escaping() {
         assert_eq!(literal(&Lit::Str("O'Reilly".into())), "'O''Reilly'");
         assert_eq!(literal(&Lit::Str("a\\nb".into())), "E'a\\\\nb'");
-        assert_eq!(literal(&Lit::Str("Касса №1 'тест'".into())), "'Касса №1 ''тест'''");
+        assert_eq!(
+            literal(&Lit::Str("Касса №1 'тест'".into())),
+            "'Касса №1 ''тест'''"
+        );
         assert_eq!(literal(&Lit::Null), "NULL");
         assert_eq!(literal(&Lit::Bool(true)), "true");
     }
@@ -717,18 +823,26 @@ mod tests {
     #[test]
     fn select_query() {
         let c = cols(&["id", "n"]);
-        let o = Order { column: "id".into(), desc: true };
+        let o = Order {
+            column: "id".into(),
+            desc: true,
+        };
         assert_eq!(
             sel_query("public", "t", &c, Some("\"id\" > 1"), Some(&o), Some(100), Some(200)),
             "SELECT \"id\", \"n\" FROM \"public\".\"t\" WHERE \"id\" > 1 ORDER BY \"id\" DESC LIMIT 100 OFFSET 200"
         );
-        assert_eq!(sel_query("s", "t", &c, None, None, None, None), "SELECT \"id\", \"n\" FROM \"s\".\"t\"");
+        assert_eq!(
+            sel_query("s", "t", &c, None, None, None, None),
+            "SELECT \"id\", \"n\" FROM \"s\".\"t\""
+        );
     }
 
     #[test]
     fn combined() {
         let c = cols(&["id", "n"]);
-        let w = combine_where("id > 1", "x", None, Some(Quick::Empty), &c).unwrap().unwrap();
+        let w = combine_where("id > 1", "x", None, Some(Quick::Empty), &c)
+            .unwrap()
+            .unwrap();
         assert!(w.starts_with("\"id\" > 1 AND (\"id\"::text ILIKE '%x%'"));
         assert!(w.contains(") AND (\"id\" IS NULL"));
         assert_eq!(combine_where("", "", None, None, &c).unwrap(), None);
@@ -738,6 +852,9 @@ mod tests {
     fn catalog_text_matches_python() {
         assert!(SQL_TABLES.contains("c.relkind IN ('r','p','v','m')"));
         assert!(SQL_PK.contains("array_position(i.indkey,a.attnum)"));
-        assert_eq!(SQL_DATABASES, "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1");
+        assert_eq!(
+            SQL_DATABASES,
+            "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"
+        );
     }
 }

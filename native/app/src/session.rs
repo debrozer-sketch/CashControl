@@ -16,13 +16,19 @@ pub enum TabEvent {
     Info(SessionInfo),
     HostKey {
         decision: HostKeyDecision,
-        algorithm: String,
-        bits: u32,
         fingerprint: String,
         reply: mpsc::Sender<bool>,
     },
     /// Успешный пароль последнего подключения (в памяти, для kitty/winscp).
     Authed(String),
+}
+
+pub(crate) fn needs_hostkey_prompt(decision: HostKeyDecision, confirm_first_key: bool) -> bool {
+    match decision {
+        HostKeyDecision::Trusted => false,
+        HostKeyDecision::FirstUse => confirm_first_key,
+        HostKeyDecision::Mismatch => true,
+    }
 }
 
 /// Гейт, который спрашивает пользователя через UI-канал. Блокирующий
@@ -38,24 +44,28 @@ impl HostKeyGate for UiGate {
         &self,
         decision: HostKeyDecision,
         _expected: Option<String>,
-        algorithm: String,
-        bits: u32,
+        _algorithm: String,
+        _bits: u32,
         fingerprint: String,
     ) -> GateVerdict {
-        // FirstUse и Trusted — автодоверие без диалога (TOFU); диалог
-        // остаётся только для Mismatch (реальный риск MITM/переустановки).
-        if !matches!(decision, HostKeyDecision::Mismatch) {
+        if !needs_hostkey_prompt(decision.clone(), self.confirm_first_key) {
             return GateVerdict::Accept;
         }
         let tx = self.tx.clone();
         let (rtx, rrx) = mpsc::channel::<bool>();
-        let _ = tx.send(TabEvent::HostKey { decision, algorithm, bits, fingerprint, reply: rtx });
+        let _ = tx.send(TabEvent::HostKey {
+            decision,
+            fingerprint,
+            reply: rtx,
+        });
         // Ждём ответа UI на blocking-потоке, чтобы не блокировать
         // async-исполнитель.
-        let verdict = tokio::task::spawn_blocking(move || rrx.recv().ok()).await;
+        let verdict = tokio::task::spawn_blocking(move || {
+            rrx.recv_timeout(std::time::Duration::from_secs(180)).ok()
+        })
+        .await;
         match verdict {
             Ok(Some(true)) => GateVerdict::Accept,
-            Ok(Some(false)) => GateVerdict::Reject,
             _ => GateVerdict::Reject,
         }
     }
@@ -74,9 +84,6 @@ pub struct TabSession {
     pub stop: mpsc::Sender<()>,
 }
 
-pub type TabRuntime = TabSession;
-
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_tab(
     host: String,
     cfg: crate::config::ConnectionSettings,
@@ -95,25 +102,44 @@ pub fn spawn_tab(
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(session_loop(
-                host, cfg, passwords, key, known_hosts, confirm, tx, stop_rx,
-            ));
+            rt.block_on(session_loop(SessionLoopArgs {
+                host,
+                cfg,
+                passwords,
+                key,
+                known_hosts,
+                confirm_first_key: confirm,
+                tx,
+                stop: stop_rx,
+            }));
         })
         .expect("spawn tab thread");
 
     (TabSession { stop: stop_tx }, rx)
 }
 
-async fn session_loop(
+struct SessionLoopArgs {
     host: String,
     cfg: crate::config::ConnectionSettings,
-    mut passwords: Vec<String>,
+    passwords: Vec<String>,
     key: Option<String>,
     known_hosts: std::path::PathBuf,
     confirm_first_key: bool,
     tx: mpsc::Sender<TabEvent>,
     stop: mpsc::Receiver<()>,
-) {
+}
+
+async fn session_loop(args: SessionLoopArgs) {
+    let SessionLoopArgs {
+        host,
+        cfg,
+        mut passwords,
+        key,
+        known_hosts,
+        confirm_first_key,
+        tx,
+        stop,
+    } = args;
     let _ = tx.send(TabEvent::Status("connecting"));
     if let Some(k) = key {
         // Ключ, который был успешным ранее, пробуем первым (паритет
@@ -123,7 +149,10 @@ async fn session_loop(
     }
 
     let (events, mut event_rx) = cc_ssh::EventBus::new(16);
-    let gate: Arc<dyn HostKeyGate> = Arc::new(UiGate { tx: tx.clone(), confirm_first_key });
+    let gate: Arc<dyn HostKeyGate> = Arc::new(UiGate {
+        tx: tx.clone(),
+        confirm_first_key,
+    });
     let session = Arc::new(SshSession::new(
         host.clone(),
         cfg.ssh_port,
@@ -151,14 +180,15 @@ async fn session_loop(
         eprintln!("connect {host}: {e}");
         let _ = tx.send(TabEvent::Status("error"));
         drain_events(&mut event_rx, &tx);
-        // Ожидаем закрытия вкладки; ping не делаем.
-        let _ = stop.recv();
         return;
     }
     // successful_password() — blocking_lock: из async-контекста паникует,
     // уводим на блокирующий пул.
-    if let Ok(Some(pw)) =
-        tokio::task::spawn_blocking({ let s = session.clone(); move || s.successful_password() }).await
+    if let Ok(Some(pw)) = tokio::task::spawn_blocking({
+        let s = session.clone();
+        move || s.successful_password()
+    })
+    .await
     {
         let _ = tx.send(TabEvent::Authed(pw));
     }
@@ -188,6 +218,9 @@ async fn session_loop(
                 if new_alive != alive {
                     alive = new_alive;
                     let _ = tx.send(TabEvent::Status(status_after_ping("online", alive)));
+                    if !alive {
+                        break;
+                    }
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(200)) => {
@@ -200,9 +233,19 @@ async fn session_loop(
 
 /// Перекладываем HostKey-события ядра (если гейт не перехватил) — туда
 /// попадают события при реконнектах; для среза достаточно тишины.
-fn drain_events(rx: &mut tokio::sync::mpsc::Receiver<cc_ssh::SshEvent>, tx: &mpsc::Sender<TabEvent>) {
+fn drain_events(
+    rx: &mut tokio::sync::mpsc::Receiver<cc_ssh::SshEvent>,
+    tx: &mpsc::Sender<TabEvent>,
+) {
     while let Ok(ev) = rx.try_recv() {
-        if let cc_ssh::SshEvent::HostKey { decision, expected_fingerprint: _, algorithm, bits, actual_fingerprint } = ev {
+        if let cc_ssh::SshEvent::HostKey {
+            decision,
+            expected_fingerprint: _,
+            algorithm,
+            bits,
+            actual_fingerprint,
+        } = ev
+        {
             // Ядро шлёт событие, пока гейт думает; UiGate решает сам,
             // сюда попадаем только на авто-путях. Ничего не делаем.
             let _ = (decision, algorithm, bits, actual_fingerprint, tx);
@@ -223,9 +266,10 @@ mod tests {
     }
 
     #[test]
-    fn gate_first_use_without_confirm_is_auto() {
-        // Проверяется семантически: confirm_first_key=false не шлёт событие.
-        // Полный прогон гейта — в Task 10 на живом хосте.
-        assert!(true);
+    fn hostkey_prompt_matrix() {
+        assert!(!needs_hostkey_prompt(HostKeyDecision::Trusted, true));
+        assert!(needs_hostkey_prompt(HostKeyDecision::FirstUse, true));
+        assert!(!needs_hostkey_prompt(HostKeyDecision::FirstUse, false));
+        assert!(needs_hostkey_prompt(HostKeyDecision::Mismatch, false));
     }
 }

@@ -21,8 +21,8 @@ pub fn app_root() -> PathBuf {
         return exe_dir;
     }
     // dev: exe в native/target/{debug,release}/... — ищем pyproject.toml вверх.
-    find_ancestor(&exe_dir, "pyproject.toml")
-        .or_else(|| find_ancestor(&std::env::current_dir().expect("cwd"), "pyproject.toml"))
+    find_ancestor(&exe_dir, "version.txt")
+        .or_else(|| find_ancestor(&std::env::current_dir().expect("cwd"), "version.txt"))
         .expect("app root: ни dist-раскладка, ни pyproject.toml не найдены")
 }
 
@@ -69,7 +69,7 @@ mod tests {
     fn dev_root_found() {
         let root = app_root();
         assert!(
-            root.join("pyproject.toml").exists() || root.join("version.txt").exists(),
+            root.join("version.txt").exists() || root.join("version.txt").exists(),
             "root={root:?}"
         );
     }
@@ -79,6 +79,9 @@ mod tests {
         assert_eq!(config_file().file_name().unwrap(), "settings.json");
         assert_eq!(sessions_file().file_name().unwrap(), "sessions.json");
         assert_eq!(keystore_file().file_name().unwrap(), ".keystore");
-        assert_eq!(usb_mapping_file().file_name().unwrap(), "usb_id_mapping.json");
+        assert_eq!(
+            usb_mapping_file().file_name().unwrap(),
+            "usb_id_mapping.json"
+        );
     }
 }

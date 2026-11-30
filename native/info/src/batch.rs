@@ -26,7 +26,9 @@ pub fn hw_script() -> String {
     let mut section = |key: &str, cmd: &str| {
         // echo "" перед маркером: файл без завершающего перевода
         // строки склеил бы маркер с последней строкой содержимого.
-        s.push_str(&format!("echo \"\"\necho {SECTION_PREFIX}{key}===\n{cmd}\n"));
+        s.push_str(&format!(
+            "echo \"\"\necho {SECTION_PREFIX}{key}===\n{cmd}\n"
+        ));
     };
     section(
         "keyboard",
@@ -81,8 +83,7 @@ pub fn parse_sections(stdout: &str) -> HashMap<&'static str, String> {
     ];
     let mut sections: HashMap<&'static str, String> = HashMap::new();
     let mut current: Option<&'static str> = None;
-    let mut close = |sections: &mut HashMap<&'static str, String>,
-                     current: &Option<&'static str>| {
+    let close = |sections: &mut HashMap<&'static str, String>, current: &Option<&'static str>| {
         // Пустая строка-разделитель скрипта осела в секции хвостовым
         // '\n' — срезаем (сам файл хвостового '\n' в cat-выводе не
         // даёт: lines() его не порождает).

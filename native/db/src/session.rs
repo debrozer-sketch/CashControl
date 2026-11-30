@@ -157,8 +157,7 @@ impl DbSession {
             config.password(password.as_str());
             config.application_name("CashControl");
 
-            let attempt =
-                tokio::time::timeout(self.connect_timeout, config.connect(NoTls));
+            let attempt = tokio::time::timeout(self.connect_timeout, config.connect(NoTls));
             let (client, connection) = match attempt.await {
                 Ok(Ok(pair)) => pair,
                 Ok(Err(err)) => {
@@ -209,8 +208,7 @@ impl DbSession {
         let cancel_token = client.cancel_token();
         let run = client.query(sql, &[]);
 
-        let rows: Vec<Row> = match tokio::time::timeout(self.query_timeout, run).await
-        {
+        let rows: Vec<Row> = match tokio::time::timeout(self.query_timeout, run).await {
             Ok(Ok(rows)) => rows,
             Ok(Err(err)) => {
                 return Err(if err.is_closed() {
@@ -240,11 +238,7 @@ impl DbSession {
     /// Запрос с именами колонок и параметрами (db_viewer, кусок 7).
     /// Таймаут/CancelRequest — паритет query; prepare даёт колонки
     /// даже при нуле строк.
-    pub async fn query_full(
-        &self,
-        sql: &str,
-        params: &SqlParams,
-    ) -> Result<QueryFull, DbError> {
+    pub async fn query_full(&self, sql: &str, params: &SqlParams) -> Result<QueryFull, DbError> {
         let client = self
             .client
             .lock()
@@ -253,8 +247,10 @@ impl DbSession {
             .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
         let cancel_token = client.cancel_token();
         let bound: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
-        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-            bound.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
+        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = bound
+            .iter()
+            .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
+            .collect();
 
         let statement = match tokio::time::timeout(self.connect_timeout, client.prepare(sql)).await
         {
@@ -337,11 +333,7 @@ impl DbSession {
 
     /// Параметризованная запись (UPDATE/DELETE/INSERT), rows affected.
     /// Таймаут/CancelRequest — паритет query; автокоммит.
-    pub async fn execute_params(
-        &self,
-        sql: &str,
-        params: &SqlParams,
-    ) -> Result<u64, DbError> {
+    pub async fn execute_params(&self, sql: &str, params: &SqlParams) -> Result<u64, DbError> {
         let client = self
             .client
             .lock()
@@ -350,8 +342,10 @@ impl DbSession {
             .ok_or_else(|| DbError::Closed("нет соединения".into()))?;
         let cancel_token = client.cancel_token();
         let bound: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
-        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-            bound.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
+        let bound_ref: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = bound
+            .iter()
+            .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
+            .collect();
 
         let statement = match tokio::time::timeout(self.connect_timeout, client.prepare(sql)).await
         {
@@ -455,7 +449,12 @@ mod integration {
         let raw = std::fs::read_to_string(path).ok()?;
         let passwords: Vec<String> = raw
             .lines()
-            .filter(|l| !l.starts_with('[') && !l.is_empty() && !l.contains("| INFO") && !l.contains("Logger"))
+            .filter(|l| {
+                !l.starts_with('[')
+                    && !l.is_empty()
+                    && !l.contains("| INFO")
+                    && !l.contains("Logger")
+            })
             .map(str::to_string)
             .collect();
         (!passwords.is_empty()).then_some(passwords)
@@ -469,8 +468,12 @@ mod integration {
         let user = std::env::var("CC4_DB_USER").unwrap_or_else(|_| "postgres".into());
         let database = std::env::var("CC4_DB_NAME").unwrap_or_else(|_| "cards".into());
         Some(DbSession::new(
-            host, 5432, user, database,
-            Duration::from_secs(10), query_timeout,
+            host,
+            5432,
+            user,
+            database,
+            Duration::from_secs(10),
+            query_timeout,
         ))
     }
 
@@ -487,7 +490,10 @@ mod integration {
         let password = session.connect(&passwords).await.expect("connect");
         assert_eq!(password, expected);
         assert!(session.is_connected());
-        assert_eq!(session.successful_password().as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            session.successful_password().as_deref(),
+            Some(expected.as_str())
+        );
 
         let rows = session.query("SELECT version()").await.expect("version");
         assert!(matches!(&rows[0][0], CellValue::Text(t) if t.contains("PostgreSQL")));
@@ -513,7 +519,9 @@ mod integration {
 
     #[tokio::test]
     async fn wrong_first_password_falls_through() {
-        let Some(mut passwords) = db_passwords() else { return; };
+        let Some(mut passwords) = db_passwords() else {
+            return;
+        };
         passwords.insert(0, "неверный-пароль".into());
         let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
@@ -525,7 +533,9 @@ mod integration {
 
     #[tokio::test]
     async fn query_timeout_cancels_but_connection_survives() {
-        let Some(passwords) = db_passwords() else { return; };
+        let Some(passwords) = db_passwords() else {
+            return;
+        };
         let Some(session) = env_session(Duration::from_millis(800)) else {
             return;
         };
@@ -542,7 +552,9 @@ mod integration {
 
     #[tokio::test]
     async fn query_full_returns_columns_and_rows() {
-        let Some(passwords) = db_passwords() else { return; };
+        let Some(passwords) = db_passwords() else {
+            return;
+        };
         let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
         };
@@ -550,7 +562,10 @@ mod integration {
 
         // Колонки известны даже при нуле строк (prepare-метаданные).
         let full = session
-            .query_full("SELECT 1::int8 AS a, 'текст'::text AS b, NULL::text AS c", &[])
+            .query_full(
+                "SELECT 1::int8 AS a, 'текст'::text AS b, NULL::text AS c",
+                &[],
+            )
             .await
             .expect("query_full");
         assert_eq!(full.columns, ["a", "b", "c"]);
@@ -580,7 +595,10 @@ mod integration {
             )
             .await
             .expect("insert via query_full");
-        assert!(write.columns.is_empty(), "INSERT без RETURNING: колонок нет");
+        assert!(
+            write.columns.is_empty(),
+            "INSERT без RETURNING: колонок нет"
+        );
         assert!(write.rows.is_empty());
         assert_eq!(write.affected, 3, "INSERT: affected = строк затронуто");
 
@@ -589,7 +607,9 @@ mod integration {
 
     #[tokio::test]
     async fn numeric_and_uuid_decode_to_text() {
-        let Some(passwords) = db_passwords() else { return; };
+        let Some(passwords) = db_passwords() else {
+            return;
+        };
         let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
         };
@@ -618,7 +638,9 @@ mod integration {
 
     #[tokio::test]
     async fn execute_params_roundtrip_with_text_casts() {
-        let Some(passwords) = db_passwords() else { return; };
+        let Some(passwords) = db_passwords() else {
+            return;
+        };
         let Some(session) = env_session(Duration::from_secs(10)) else {
             return;
         };
@@ -666,7 +688,9 @@ mod integration {
 
     #[tokio::test]
     async fn cancel_running_kills_long_query_connection_survives() {
-        let Some(passwords) = db_passwords() else { return; };
+        let Some(passwords) = db_passwords() else {
+            return;
+        };
         let Some(session) = env_session(Duration::from_secs(30)) else {
             return;
         };

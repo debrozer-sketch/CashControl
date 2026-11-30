@@ -157,7 +157,10 @@ fn interval_text(b: &[u8]) -> String {
         parts.push(format!("{m} mon{}", if m.abs() == 1 { "" } else { "s" }));
     }
     if days != 0 {
-        parts.push(format!("{days} day{}", if days.abs() == 1 { "" } else { "s" }));
+        parts.push(format!(
+            "{days} day{}",
+            if days.abs() == 1 { "" } else { "s" }
+        ));
     }
     if micros != 0 || parts.is_empty() {
         let neg = micros < 0;
@@ -167,7 +170,7 @@ fn interval_text(b: &[u8]) -> String {
         let (s, us) = (rem / 1_000_000, rem % 1_000_000);
         let mut t = format!("{}{:02}:{:02}:{:02}", if neg { "-" } else { "" }, h, mi, s);
         if us != 0 {
-            t.push_str(&format!(".{us:06}").trim_end_matches('0').to_string());
+            t.push_str(format!(".{us:06}").trim_end_matches('0'));
         }
         parts.push(t);
     }
@@ -187,12 +190,7 @@ fn decode_array(raw: &[u8]) -> CellValue {
         dims.push(be_i32(&raw[pos..pos + 4]).max(0) as usize);
         pos += 8;
     }
-    fn build(
-        raw: &[u8],
-        pos: &mut usize,
-        dims: &[usize],
-        ty: &Option<Type>,
-    ) -> serde_json::Value {
+    fn build(raw: &[u8], pos: &mut usize, dims: &[usize], ty: &Option<Type>) -> serde_json::Value {
         let mut out = Vec::with_capacity(dims[0]);
         for _ in 0..dims[0] {
             if dims.len() > 1 {
@@ -265,11 +263,12 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
             Ok(v) => json_cell(v),
             Err(_) => text_or_bytes(raw),
         },
-        Type::JSONB => match serde_json::from_slice::<serde_json::Value>(raw.get(1..).unwrap_or(&[]))
-        {
-            Ok(v) => json_cell(v),
-            Err(_) => text_or_bytes(raw),
-        },
+        Type::JSONB => {
+            match serde_json::from_slice::<serde_json::Value>(raw.get(1..).unwrap_or(&[])) {
+                Ok(v) => json_cell(v),
+                Err(_) => text_or_bytes(raw),
+            }
+        }
         Type::DATE => {
             let d = be_i32(raw);
             match i32::MAX == d || i32::MIN == d {
@@ -348,7 +347,10 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
             }
         }
         Type::MACADDR => CellValue::Text(
-            raw.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
+            raw.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(":"),
         ),
         Type::CHAR => CellValue::Text((raw[0] as char).to_string()),
         _ => text_or_bytes(raw),
@@ -400,8 +402,14 @@ mod tests {
     fn scalar_decoding() {
         assert_eq!(decode(&Type::INT4, &5i32.to_be_bytes()), CellValue::Int(5));
         assert_eq!(decode(&Type::BOOL, &[1]), CellValue::Bool(true));
-        assert_eq!(decode(&Type::TEXT, "привет".as_bytes()), CellValue::Text("привет".into()));
-        assert_eq!(decode(&Type::FLOAT4, &0.1f32.to_be_bytes()), CellValue::Float(0.1));
+        assert_eq!(
+            decode(&Type::TEXT, "привет".as_bytes()),
+            CellValue::Text("привет".into())
+        );
+        assert_eq!(
+            decode(&Type::FLOAT4, &0.1f32.to_be_bytes()),
+            CellValue::Float(0.1)
+        );
         let d = decode(&Type::DATE, &366i32.to_be_bytes());
         assert_eq!(
             d,
@@ -410,15 +418,20 @@ mod tests {
         let ts = decode(&Type::TIMESTAMP, &(86_400_000_000i64).to_be_bytes());
         assert_eq!(
             ts,
-            CellValue::Timestamp(NaiveDate::from_ymd_opt(2000, 1, 2).unwrap().and_hms_opt(0, 0, 0).unwrap())
+            CellValue::Timestamp(
+                NaiveDate::from_ymd_opt(2000, 1, 2)
+                    .unwrap()
+                    .and_hms_opt(0, 0, 0)
+                    .unwrap()
+            )
         );
         let uuid = decode(&Type::UUID, &[0x12u8; 16]);
-        assert_eq!(uuid, CellValue::Text("12121212-1212-1212-1212-121212121212".into()));
-        let j = decode(&Type::JSONB, b"\x01{\"a\": [1, 2]}");
         assert_eq!(
-            j,
-            CellValue::Json(serde_json::json!({"a": [1, 2]}))
+            uuid,
+            CellValue::Text("12121212-1212-1212-1212-121212121212".into())
         );
+        let j = decode(&Type::JSONB, b"\x01{\"a\": [1, 2]}");
+        assert_eq!(j, CellValue::Json(serde_json::json!({"a": [1, 2]})));
     }
 
     #[test]

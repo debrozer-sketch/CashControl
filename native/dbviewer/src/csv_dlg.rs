@@ -16,7 +16,9 @@ impl App {
     /// `import_csv`: гард на мету и PK, затем подтверждение потери правок.
     pub fn import_csv(self: &Rc<Self>) {
         let Some(id) = self.active_id() else { return };
-        let ok = self.with_tab(id, |t| t.meta.as_ref().is_some_and(|m| !m.pk.is_empty())).unwrap_or(false);
+        let ok = self
+            .with_tab(id, |t| t.meta.as_ref().is_some_and(|m| !m.pk.is_empty()))
+            .unwrap_or(false);
         if !ok {
             return;
         }
@@ -24,16 +26,31 @@ impl App {
     }
 
     fn open_csv_dialog(self: &Rc<Self>, id: u64) {
-        let Some(names) = self.with_tab(id, |t| {
-            t.meta.as_ref().map(|m| m.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>())
-        }).flatten() else {
+        let Some(names) = self
+            .with_tab(id, |t| {
+                t.meta
+                    .as_ref()
+                    .map(|m| m.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>())
+            })
+            .flatten()
+        else {
             return;
         };
-        self.st.borrow_mut().csv = Some(CsvDlg { tab_id: id, rows: vec![], ncols: 0, mapping: vec![] });
+        self.st.borrow_mut().csv = Some(CsvDlg {
+            tab_id: id,
+            rows: vec![],
+            ncols: 0,
+            mapping: vec![],
+        });
         let mut targets = vec!["— пропустить —".to_string()];
         targets.extend(names);
         let ui = self.ui();
-        ui.set_csv_targets(ModelRc::new(VecModel::from(targets.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+        ui.set_csv_targets(ModelRc::new(VecModel::from(
+            targets
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        )));
         ui.set_csv_path("".into());
         ui.set_csv_enc_index(0);
         ui.set_csv_delim_index(0);
@@ -47,8 +64,13 @@ impl App {
     }
 
     pub fn csv_browse(self: &Rc<Self>) {
-        if let Some(p) = rfd::FileDialog::new().set_title("CSV файл").add_filter("csv", &["csv"]).pick_file() {
-            self.ui().set_csv_path(p.to_string_lossy().to_string().into());
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title("CSV файл")
+            .add_filter("csv", &["csv"])
+            .pick_file()
+        {
+            self.ui()
+                .set_csv_path(p.to_string_lossy().to_string().into());
             self.csv_refresh(true);
         }
     }
@@ -75,7 +97,9 @@ impl App {
             let s = self.st.borrow();
             let Some(d) = &s.csv else { return };
             let t = s.tabs.iter().find(|t| t.id == d.tab_id);
-            t.and_then(|t| t.meta.as_ref()).map(|m| m.columns.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
+            t.and_then(|t| t.meta.as_ref())
+                .map(|m| m.columns.iter().map(|c| c.name.clone()).collect())
+                .unwrap_or_default()
         };
         let mut mapping = vec![];
         let mut map_rows = vec![];
@@ -86,15 +110,24 @@ impl App {
                 format!("колонка {}", c + 1)
             };
             // автоподбор только при заголовках (перестраивается при смене — фикс D1)
-            let t = if header { auto_map(&src, &targets).map(|i| i + 1).unwrap_or(0) } else { 0 };
+            let t = if header {
+                auto_map(&src, &targets).map(|i| i + 1).unwrap_or(0)
+            } else {
+                0
+            };
             mapping.push(t);
-            map_rows.push(MapRow { source: src.into(), target: t as i32 });
+            map_rows.push(MapRow {
+                source: src.into(),
+                target: t as i32,
+            });
         }
         let prev: Vec<PrevRow> = rows
             .iter()
             .map(|r| PrevRow {
                 cells: ModelRc::new(VecModel::from(
-                    (0..ncols).map(|c| SharedString::from(r.get(c).map(String::as_str).unwrap_or(""))).collect::<Vec<_>>(),
+                    (0..ncols)
+                        .map(|c| SharedString::from(r.get(c).map(String::as_str).unwrap_or("")))
+                        .collect::<Vec<_>>(),
                 )),
             })
             .collect();
@@ -119,7 +152,13 @@ impl App {
         let (ncols, map) = {
             let s = self.st.borrow();
             match &s.csv {
-                Some(d) => (d.ncols, d.mapping.iter().map(|t| if *t == 0 { None } else { Some(*t - 1) }).collect::<Vec<_>>()),
+                Some(d) => (
+                    d.ncols,
+                    d.mapping
+                        .iter()
+                        .map(|t| if *t == 0 { None } else { Some(*t - 1) })
+                        .collect::<Vec<_>>(),
+                ),
                 None => return,
             }
         };
@@ -168,19 +207,38 @@ impl App {
             ui.get_csv_header_index() == 0,
             ui.get_csv_empty_null(),
         );
-        let Some(dlg) = self.st.borrow_mut().csv.take() else { return };
+        let Some(dlg) = self.st.borrow_mut().csv.take() else {
+            return;
+        };
         ui.set_csv_open(false);
         let id = dlg.tab_id;
-        let mapped: Vec<(usize, usize)> =
-            dlg.mapping.iter().enumerate().filter(|(_, t)| **t != 0).map(|(j, t)| (j, *t - 1)).collect();
-        let Some((meta, schema, table, db)) = self.with_tab(id, |t| {
-            t.meta.clone().map(|m| (m, t.schema.clone(), t.table.clone(), t.database.clone()))
-        }).flatten() else {
+        let mapped: Vec<(usize, usize)> = dlg
+            .mapping
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t != 0)
+            .map(|(j, t)| (j, *t - 1))
+            .collect();
+        let Some((meta, schema, table, db)) = self
+            .with_tab(id, |t| {
+                t.meta
+                    .clone()
+                    .map(|m| (m, t.schema.clone(), t.table.clone(), t.database.clone()))
+            })
+            .flatten()
+        else {
             return;
         };
         let qtable_ = format!("{}.{}", qi(&schema), qi(&table));
-        let cols_sql = mapped.iter().map(|(_, t)| qi(&meta.columns[*t].name)).collect::<Vec<_>>().join(", ");
-        let types: Vec<String> = mapped.iter().map(|(_, t)| meta.columns[*t].type_.clone()).collect();
+        let cols_sql = mapped
+            .iter()
+            .map(|(_, t)| qi(&meta.columns[*t].name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let types: Vec<String> = mapped
+            .iter()
+            .map(|(_, t)| meta.columns[*t].type_.clone())
+            .collect();
         self.set_tab_busy(id, true);
         let h = self.spawn(
             Some(db),

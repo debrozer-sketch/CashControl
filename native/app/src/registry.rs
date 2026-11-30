@@ -31,10 +31,11 @@ fn resolve_substring(value: &str) -> Option<&'static str> {
     let lowered = value.trim().to_lowercase();
     let mut best: Option<(&str, &'static str)> = None;
     for (alias, type_id) in ALIASES {
-        if alias.len() > 2 && lowered.contains(alias) {
-            if best.map(|(b, _)| alias.len() > b.len()).unwrap_or(true) {
-                best = Some((alias, type_id));
-            }
+        if alias.len() > 2
+            && lowered.contains(alias)
+            && best.map(|(b, _)| alias.len() > b.len()).unwrap_or(true)
+        {
+            best = Some((alias, type_id));
         }
     }
     best.map(|(_, t)| t)
@@ -49,7 +50,9 @@ fn xml_candidates(xml: &str) -> Vec<String> {
     while i < bytes.len() {
         if bytes[i] == b'<' {
             // Найти конец тега.
-            let Some(end_rel) = xml[i + 1..].find('>') else { break };
+            let Some(end_rel) = xml[i + 1..].find('>') else {
+                break;
+            };
             let tag_end = i + 1 + end_rel;
             let tag = &xml[i + 1..tag_end];
             // Атрибуты: attr="value" или attr='value'.
@@ -118,7 +121,6 @@ pub fn extract_sw_version(xml: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    
     #[test]
     fn detects_pos() {
         let xml = r#"<modules productVersion="10.5.1.8"><module name="pos"/></modules>"#;

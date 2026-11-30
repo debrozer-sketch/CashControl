@@ -43,7 +43,9 @@ pub fn bind(app: &Rc<App>) {
     on!(on_prev_page, |a| a.go_page(-1));
     on!(on_next_page, |a| a.go_page(1));
     on!(on_size_selected, |a, i| a.size_selected(i));
-    on!(on_reload, |a| if let Some(id) = a.active_id() { a.reload(id) });
+    on!(on_reload, |a| if let Some(id) = a.active_id() {
+        a.reload(id)
+    });
     on!(on_header_clicked, |a, c| a.header_clicked(c));
     on!(on_col_resized, |a, c, w| {
         if let Some(id) = a.active_id() {
@@ -54,7 +56,8 @@ pub fn bind(app: &Rc<App>) {
             }
         }
     });
-    on!(on_cell_pressed, |a, r, c, ctrl, shift| a.cell_pressed(false, r, c, ctrl, shift));
+    on!(on_cell_pressed, |a, r, c, ctrl, shift| a
+        .cell_pressed(false, r, c, ctrl, shift));
     on!(on_cell_dragged, |a, r, c| a.cell_dragged(false, r, c));
     {
         let a = app.clone();
@@ -64,8 +67,13 @@ pub fn bind(app: &Rc<App>) {
         let a = app.clone();
         ui.on_edit_text_for(move |r, c| a.edit_text_for(false, r, c).into());
     }
-    on!(on_cell_commit, |a, r, c, t| a.cell_commit(r, c, t.to_string()));
-    on!(on_grid_context, |a, r, c, x, y| a.grid_context(false, r, c, x, y));
+    on!(on_cell_commit, |a, r, c, t| a.cell_commit(
+        r,
+        c,
+        t.to_string()
+    ));
+    on!(on_grid_context, |a, r, c, x, y| a
+        .grid_context(false, r, c, x, y));
     on!(on_key_delete, |a| a.delete_selected());
     on!(on_key_nav, |a, d| a.key_nav(d));
     on!(on_grid_viewport, |a, w| a.grid_viewport(w));
@@ -85,7 +93,8 @@ pub fn bind(app: &Rc<App>) {
         ui.on_editor_key(move |k| a.editor_key(k));
     }
     on!(on_comp_picked, |a, i| a.apply_completion(i.max(0) as usize));
-    on!(on_res_cell_pressed, |a, r, c, ctrl, shift| a.cell_pressed(true, r, c, ctrl, shift));
+    on!(on_res_cell_pressed, |a, r, c, ctrl, shift| a
+        .cell_pressed(true, r, c, ctrl, shift));
     on!(on_res_cell_dragged, |a, r, c| a.cell_dragged(true, r, c));
     {
         let a = app.clone();
@@ -95,7 +104,8 @@ pub fn bind(app: &Rc<App>) {
         let a = app.clone();
         ui.on_res_edit_text_for(move |r, c| a.edit_text_for(true, r, c).into());
     }
-    on!(on_res_context, |a, r, c, x, y| a.grid_context(true, r, c, x, y));
+    on!(on_res_context, |a, r, c, x, y| a
+        .grid_context(true, r, c, x, y));
     on!(on_res_viewport, |a, w| a.res_viewport(w));
     // оверлеи
     on!(on_confirm_result, |a, ok| a.confirm_result(ok));
@@ -103,10 +113,12 @@ pub fn bind(app: &Rc<App>) {
     on!(on_cell_close, |a| a.ui().set_cell_open(false));
     on!(on_edit_apply, |a, t| a.edit_dialog_apply(t.to_string()));
     on!(on_edit_close, |a| a.ui().set_edit_open(false));
-    on!(on_input_result, |a, ok, t| a.input_result(ok, t.to_string()));
+    on!(on_input_result, |a, ok, t| a
+        .input_result(ok, t.to_string()));
     on!(on_bm_delete, |a, i| a.bm_delete(i));
     on!(on_bm_close, |a| a.ui().set_bm_open(false));
-    on!(on_menu_picked, |a, i| a.console_menu_picked(i.max(0) as usize));
+    on!(on_menu_picked, |a, i| a
+        .console_menu_picked(i.max(0) as usize));
     on!(on_menu_dismissed, |a| a.menu_dismissed());
     // CSV-диалог
     on!(on_csv_browse, |a| a.csv_browse());

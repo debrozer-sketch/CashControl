@@ -15,10 +15,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::console::{CompletionData, History};
 use crate::consts::*;
 use crate::db::{spawn_job, Conn, ConnFactory, DbResult, JobHandle};
-use crate::value::CellValueExt;
 use crate::grid::GridModel;
 use crate::settings::Settings;
 use crate::sql::{Meta, Order, Quick, SQL_DATABASES};
+use crate::value::CellValueExt;
 use crate::{MenuEntry, TabInfo, TableItem, Toast, ViewerWindow};
 
 // уровни уведомлений (feedback.notify / Level)
@@ -109,6 +109,7 @@ pub struct CsvDlg {
 }
 
 pub type Cont = Box<dyn FnOnce(&Rc<App>)>;
+pub type InputCont = Box<dyn FnOnce(&Rc<App>, String)>;
 
 pub struct State {
     pub current_db: String,
@@ -145,7 +146,7 @@ pub struct State {
     pub completion_gen: u64,
     // диалоги
     pub confirm_cont: Option<Cont>,
-    pub input_cont: Option<Box<dyn FnOnce(&Rc<App>, String)>>,
+    pub input_cont: Option<InputCont>,
     pub cell_text: String,
     pub menu: MenuCtx,
     pub csv: Option<CsvDlg>,
@@ -173,7 +174,8 @@ impl App {
     }
 
     pub fn new(win: &ViewerWindow, p: ViewerParams) -> Rc<App> {
-        let factory = ConnFactory::new(&p.host, p.port, &p.user, p.passwords, p.database.as_deref());
+        let factory =
+            ConnFactory::new(&p.host, p.port, &p.user, p.passwords, p.database.as_deref());
         let settings = Settings { dir: p.data_dir };
         let db = factory.database.clone();
         let app = Rc::new(App {
@@ -239,7 +241,10 @@ impl App {
         ui.set_table_items(ModelRc::from(self.tables_model.clone()));
         ui.set_toasts(ModelRc::from(self.toasts.clone()));
         ui.set_size_labels(ModelRc::new(VecModel::from(
-            size_labels().into_iter().map(SharedString::from).collect::<Vec<_>>(),
+            size_labels()
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
         )));
         ui.set_size_index(DEFAULT_SIZE_INDEX as i32);
         ui.set_res_heads(self.console_grid.heads_model());
@@ -294,13 +299,19 @@ impl App {
     // ---------- уведомления / busy ----------
 
     pub fn notify(&self, text: &str, level: i32) {
-        self.toasts.push(Toast { text: text.into(), level });
-        let toasts = self.toasts.clone();
-        slint::Timer::single_shot(Duration::from_millis(if level == ERROR { 7000 } else { 4500 }), move || {
-            if slint::Model::row_count(&*toasts) > 0 {
-                toasts.remove(0);
-            }
+        self.toasts.push(Toast {
+            text: text.into(),
+            level,
         });
+        let toasts = self.toasts.clone();
+        slint::Timer::single_shot(
+            Duration::from_millis(if level == ERROR { 7000 } else { 4500 }),
+            move || {
+                if slint::Model::row_count(&*toasts) > 0 {
+                    toasts.remove(0);
+                }
+            },
+        );
     }
 
     pub fn busy_start(&self) {
@@ -332,8 +343,12 @@ impl App {
         let h = self.spawn(
             None,
             |c: &Conn| {
-                let dbs: Vec<String> =
-                    c.query(SQL_DATABASES)?.rows.iter().map(|r| r[0].as_str()).collect();
+                let dbs: Vec<String> = c
+                    .query(SQL_DATABASES)?
+                    .rows
+                    .iter()
+                    .map(|r| r[0].as_str())
+                    .collect();
                 let version = c.sess_version()?;
                 Ok((dbs, version))
             },
@@ -371,7 +386,11 @@ impl App {
     /// Учётные данные (логин, адрес) нигде не показываются: окно видно в записи экрана.
     pub fn update_conn_label(&self) {
         let s = self.st.borrow();
-        let ver = s.server_version.strip_prefix("PostgreSQL").map(str::trim_start).unwrap_or(&s.server_version);
+        let ver = s
+            .server_version
+            .strip_prefix("PostgreSQL")
+            .map(str::trim_start)
+            .unwrap_or(&s.server_version);
         let label = format!("{} · {}", s.current_db, ver);
         drop(s);
         let ui = self.ui();
@@ -415,7 +434,9 @@ impl App {
     pub fn open_table(self: &Rc<Self>, database: &str, schema: &str, table: &str) {
         let existing = {
             let s = self.st.borrow();
-            s.tabs.iter().position(|t| t.database == database && t.schema == schema && t.table == table)
+            s.tabs
+                .iter()
+                .position(|t| t.database == database && t.schema == schema && t.table == table)
         };
         if let Some(i) = existing {
             // уже открыта — просто активируем (без перезагрузки, W11/S1)
@@ -490,7 +511,9 @@ impl App {
     fn remove_tab(self: &Rc<Self>, id: u64) {
         {
             let mut s = self.st.borrow_mut();
-            let Some(i) = s.tabs.iter().position(|t| t.id == id) else { return };
+            let Some(i) = s.tabs.iter().position(|t| t.id == id) else {
+                return;
+            };
             // shutdown() панели ДО удаления
             let tab = s.tabs.remove(i);
             for j in tab.jobs.iter().chain(tab.cur_job.iter()) {
@@ -554,7 +577,12 @@ impl App {
         }
     }
 
-    pub fn ask_input(self: &Rc<Self>, title: &str, label: &str, then: impl FnOnce(&Rc<App>, String) + 'static) {
+    pub fn ask_input(
+        self: &Rc<Self>,
+        title: &str,
+        label: &str,
+        then: impl FnOnce(&Rc<App>, String) + 'static,
+    ) {
         self.st.borrow_mut().input_cont = Some(Box::new(then));
         let ui = self.ui();
         ui.set_input_title(title.into());
@@ -588,10 +616,18 @@ impl App {
     }
 
     pub fn menu_entry(text: &str, enabled: bool) -> MenuEntry {
-        MenuEntry { text: text.into(), enabled, separator: false }
+        MenuEntry {
+            text: text.into(),
+            enabled,
+            separator: false,
+        }
     }
     pub fn menu_sep() -> MenuEntry {
-        MenuEntry { text: "".into(), enabled: false, separator: true }
+        MenuEntry {
+            text: "".into(),
+            enabled: false,
+            separator: true,
+        }
     }
 
     pub fn clipboard(&self, text: &str) {
@@ -609,12 +645,12 @@ impl App {
         s.closing = true;
         s.busy = 0;
         let mut all: Vec<JobHandle> = vec![];
-        all.extend(s.jobs.drain(..));
-        all.extend(s.tables_jobs.drain(..));
-        all.extend(s.console_jobs.drain(..));
+        all.append(&mut s.jobs);
+        all.append(&mut s.tables_jobs);
+        all.append(&mut s.console_jobs);
         all.extend(s.console_job.take());
         for t in &mut s.tabs {
-            all.extend(t.jobs.drain(..));
+            all.append(&mut t.jobs);
             all.extend(t.cur_job.take());
         }
         drop(s);

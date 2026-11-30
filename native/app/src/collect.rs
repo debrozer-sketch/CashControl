@@ -15,13 +15,17 @@ pub struct UiRow {
 
 impl UiRow {
     fn new(label: &str, value: impl Into<String>, style: &'static str) -> Self {
-        Self { label: label.to_string(), value: value.into(), style }
+        Self {
+            label: label.to_string(),
+            value: value.into(),
+            style,
+        }
     }
 }
 
 #[derive(Debug, Default)]
 pub struct SessionInfo {
-    pub cash_type: Option<&'static str>,
+    pub os_type: Option<String>,
     pub cards: Vec<(String, Vec<UiRow>)>,
 }
 
@@ -43,13 +47,25 @@ pub fn load_usb_map() -> UsbMap {
     };
     let Some(obj) = v.as_object() else { return map };
     for (name, info) in obj {
-        let Some(info) = info.as_object() else { continue };
-        for p in info.get("device_paths").and_then(|x| x.as_array()).into_iter().flatten() {
+        let Some(info) = info.as_object() else {
+            continue;
+        };
+        for p in info
+            .get("device_paths")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+        {
             if let Some(s) = p.as_str() {
                 map.by_path.insert(s.to_string(), name.clone());
             }
         }
-        for id in info.get("usb_ids").and_then(|x| x.as_array()).into_iter().flatten() {
+        for id in info
+            .get("usb_ids")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+        {
             if let Some(s) = id.as_str() {
                 map.by_id.insert(s.to_lowercase(), name.clone());
             }
@@ -65,7 +81,9 @@ fn xml_prop(xml: &str, wanted: &str) -> Option<String> {
     let mut i = 0;
     while let Some(rel) = xml[i..].find('<') {
         let tag_start = i + rel;
-        let Some(end_rel) = xml[tag_start..].find('>') else { break };
+        let Some(end_rel) = xml[tag_start..].find('>') else {
+            break;
+        };
         let tag = &xml[tag_start + 1..tag_start + end_rel];
         i = tag_start + end_rel;
         if !tag_contains_key(tag, wanted) {
@@ -102,7 +120,9 @@ fn xml_props_all(xml: &str, wanted: &str) -> Vec<String> {
     let mut i = 0;
     while let Some(rel) = xml[i..].find('<') {
         let tag_start = i + rel;
-        let Some(end_rel) = xml[tag_start..].find('>') else { break };
+        let Some(end_rel) = xml[tag_start..].find('>') else {
+            break;
+        };
         let tag = &xml[tag_start + 1..tag_start + end_rel];
         i = tag_start + end_rel;
         if tag_contains_key(tag, wanted) {
@@ -151,7 +171,9 @@ pub fn fr_row(ini: &str) -> Option<UiRow> {
         .trim()
         .to_string();
     let value = if let Some(rest) = raw.strip_prefix("/dev/ttyS") {
-        rest.parse::<u32>().map(|n| format!("COM{}", n + 1)).unwrap_or(raw.clone())
+        rest.parse::<u32>()
+            .map(|n| format!("COM{}", n + 1))
+            .unwrap_or(raw.clone())
     } else if raw.contains("usbPIRIT") {
         "USB (PIRIT)".to_string()
     } else if raw.starts_with("/dev/usb") || raw.starts_with("/dev/ttyUSB") {
@@ -167,7 +189,9 @@ pub fn pinpad_row(ini: &str) -> Option<UiRow> {
     let mut com_port: Option<String> = None;
     let mut enable_usb = false;
     for line in ini.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let k = k.trim();
         let v = v.trim();
         if k == "ComPort" {
@@ -208,16 +232,26 @@ pub fn qrid_row(xml: &str) -> Option<UiRow> {
         .or_else(|| tag_attr_first(xml, "cashLinkQrId"))
         .unwrap_or_default();
     if value.trim().is_empty() {
-        return Some(UiRow::new("QRID (Газпром СБП)", "cashLinkQrId пустой", "muted"));
+        return Some(UiRow::new(
+            "QRID (Газпром СБП)",
+            "cashLinkQrId пустой",
+            "muted",
+        ));
     }
-    Some(UiRow::new("QRID (Газпром СБП)", value.trim().to_string(), "normal"))
+    Some(UiRow::new(
+        "QRID (Газпром СБП)",
+        value.trim().to_string(),
+        "normal",
+    ))
 }
 
 fn tag_attr_first(xml: &str, name: &str) -> Option<String> {
     let mut i = 0;
     while let Some(rel) = xml[i..].find('<') {
         let tag_start = i + rel;
-        let Some(end_rel) = xml[tag_start..].find('>') else { break };
+        let Some(end_rel) = xml[tag_start..].find('>') else {
+            break;
+        };
         let tag = &xml[tag_start + 1..tag_start + end_rel];
         i = tag_start + end_rel;
         if let Some(v) = tag_attr(tag, name) {
@@ -253,9 +287,17 @@ pub fn scanner_rows(xml: &str, map: &UsbMap, found_ids: &[String]) -> Vec<UiRow>
         };
         let mut value = name;
         if usb_ids.is_some() {
-            value.push_str(if connected { " — подключено" } else { " — отключено" });
+            value.push_str(if connected {
+                " — подключено"
+            } else {
+                " — отключено"
+            });
         }
-        let label = if multi { format!("Сканер N{}", i + 1) } else { "Сканер".to_string() };
+        let label = if multi {
+            format!("Сканер N{}", i + 1)
+        } else {
+            "Сканер".to_string()
+        };
         rows.push(UiRow::new(&label, value, "link"));
     }
     rows
@@ -298,8 +340,14 @@ pub fn extras_script() -> String {
     let mut section = |key: &str, cmd: &str| {
         s.push_str(&format!("echo \"\"\necho {APP_PREFIX}{key}===\n{cmd}\n"));
     };
-    section("modules", &format!("cat {base}/config/register-modules.xml 2>/dev/null"));
-    for base_path in ["/home/tc/storage/crystal-cash", "/opt/tce/storage/crystal-cash"] {
+    section(
+        "modules",
+        &format!("cat {base}/config/register-modules.xml 2>/dev/null"),
+    );
+    for base_path in [
+        "/home/tc/storage/crystal-cash",
+        "/opt/tce/storage/crystal-cash",
+    ] {
         section(
             "pinpad",
             &format!("cat {base_path}/banks/sberbank/linux/pinpad.ini 2>/dev/null"),
@@ -313,7 +361,10 @@ pub fn extras_script() -> String {
         "qrid",
         &format!("cat {base}/config/plugins/bank-gazprom_sbp-config.xml 2>/dev/null"),
     );
-    section("fr", "cat /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null");
+    section(
+        "fr",
+        "cat /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null",
+    );
     section("dns", "cat /etc/resolv.conf 2>/dev/null");
     s.push_str("echo \"\"\nexit 0\n");
     s
@@ -338,7 +389,10 @@ pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
     let mut values = [String::new(), String::new()];
     for (i, (key, _)) in DNS_TARGETS.iter().enumerate() {
         let Ok(cmd) = crate::psql::build_read_command(key) else {
-            return DnsDb { values: [String::new(), String::new()], error: Some(format!("команда psql для {key} не собрана")) };
+            return DnsDb {
+                values: [String::new(), String::new()],
+                error: Some(format!("команда psql для {key} не собрана")),
+            };
         };
         let out = match ssh.exec(&cmd, Some(Duration::from_secs(10))).await {
             Ok(r) => crate::psql::ExecOut {
@@ -347,18 +401,27 @@ pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
                 stderr: String::from_utf8_lossy(&r.stderr).into_owned(),
             },
             Err(e) => {
-                return DnsDb { values: [String::new(), String::new()], error: Some(e.to_string()) };
+                return DnsDb {
+                    values: [String::new(), String::new()],
+                    error: Some(e.to_string()),
+                };
             }
         };
         match crate::psql::interpret(&out, key) {
             Ok(v) => values[i] = v,
             Err(e) if e == format!("{key} не найден") => values[i] = String::new(),
             Err(e) => {
-                return DnsDb { values: [String::new(), String::new()], error: Some(e) };
+                return DnsDb {
+                    values: [String::new(), String::new()],
+                    error: Some(e),
+                };
             }
         }
     }
-    DnsDb { values, error: None }
+    DnsDb {
+        values,
+        error: None,
+    }
 }
 
 /// Строка DNS для карточки «Прочее» с проверкой по базе (порт DnsCheck).
@@ -367,7 +430,10 @@ pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
 pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
     let servers = dns_servers(conf);
     if db.error.is_none() {
-        let all_match = DNS_TARGETS.iter().enumerate().all(|(i, (_, want))| db.values[i] == *want);
+        let all_match = DNS_TARGETS
+            .iter()
+            .enumerate()
+            .all(|(i, (_, want))| db.values[i] == *want);
         if all_match {
             return UiRow::new("DNS", servers.join(", "), "normal");
         }
@@ -378,7 +444,7 @@ pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
             wrong.push(PUBLIC_DNS.to_string());
         }
         let mut missing = false;
-        for (i, (key, want)) in DNS_TARGETS.iter().enumerate() {
+        for (i, (_, want)) in DNS_TARGETS.iter().enumerate() {
             let v = &db.values[i];
             if !v.is_empty() && v != want && !wrong.contains(v) {
                 wrong.push(v.clone());
@@ -402,7 +468,11 @@ pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
         return UiRow::new("DNS", "Серверы DNS не заданы", "error");
     }
     if servers.iter().any(|s| s == PUBLIC_DNS) {
-        return UiRow::new("DNS", format!("Используется {PUBLIC_DNS}, нужно перенастроить"), "warning");
+        return UiRow::new(
+            "DNS",
+            format!("Используется {PUBLIC_DNS}, нужно перенастроить"),
+            "warning",
+        );
     }
     UiRow::new("DNS", servers.join(", "), "normal")
 }
@@ -454,7 +524,6 @@ pub async fn collect_all(ssh: &SshSession, usb: &UsbMap) -> SessionInfo {
                 .map(str::trim)
                 .filter(|l| l.contains(':'))
                 .map(str::to_lowercase)
-                .map(String::from)
                 .collect()
         })
         .unwrap_or_default();
@@ -523,7 +592,7 @@ pub async fn collect_all(ssh: &SshSession, usb: &UsbMap) -> SessionInfo {
     }
 
     SessionInfo {
-        cash_type,
+        os_type: probe.os_type.clone(),
         cards: vec![
             ("Касса".to_string(), kassa),
             ("Оборудование".to_string(), hw_rows),
@@ -540,7 +609,8 @@ mod tests {
 
     #[test]
     fn test_keyboard_row() {
-        let xml = r#"<settings><property key="localizedName" value="QWERTY клавиатура"/></settings>"#;
+        let xml =
+            r#"<settings><property key="localizedName" value="QWERTY клавиатура"/></settings>"#;
         let r = keyboard_row(xml).unwrap();
         assert_eq!(r.value, "QWERTY клавиатура");
         assert_eq!(r.label, "Клавиатура");
@@ -568,14 +638,19 @@ mod tests {
 
     #[test]
     fn test_pinpad_row_usb_and_com() {
-        assert_eq!(pinpad_row("ComPort=86\nEnableUSB=1\n").unwrap().value, "USB (EnableUSB)");
+        assert_eq!(
+            pinpad_row("ComPort=86\nEnableUSB=1\n").unwrap().value,
+            "USB (EnableUSB)"
+        );
         assert_eq!(pinpad_row("ComPort=9\n").unwrap().value, "COM9");
     }
 
     #[test]
     fn test_loymax_row() {
         assert_eq!(
-            loymax_row("# comment\nloymax.login=setkya0021005\n").unwrap().value,
+            loymax_row("# comment\nloymax.login=setkya0021005\n")
+                .unwrap()
+                .value,
             "setkya0021005"
         );
         assert!(loymax_row("other=1\n").is_none());
@@ -584,11 +659,15 @@ mod tests {
     #[test]
     fn test_qrid_row_empty_and_filled() {
         assert_eq!(
-            qrid_row(r#"<property key="cashLinkQrId" value=""/>"#).unwrap().value,
+            qrid_row(r#"<property key="cashLinkQrId" value=""/>"#)
+                .unwrap()
+                .value,
             "cashLinkQrId пустой"
         );
         assert_eq!(
-            qrid_row(r#"<property key="cashLinkQrId" value="12345"/>"#).unwrap().value,
+            qrid_row(r#"<property key="cashLinkQrId" value="12345"/>"#)
+                .unwrap()
+                .value,
             "12345"
         );
     }
@@ -608,23 +687,41 @@ mod tests {
             error: None,
         };
         let r = dns_check_row(conf, &ok);
-        assert_eq!((r.value.as_str(), r.style), ("172.18.0.202, 77.88.8.8", "normal"));
+        assert_eq!(
+            (r.value.as_str(), r.style),
+            ("172.18.0.202, 77.88.8.8", "normal")
+        );
         // в базе 8.8.8.8 и пустой DNS2 — warning-fix с кнопкой
-        let bad = DnsDb { values: ["8.8.8.8".into(), String::new()], error: None };
+        let bad = DnsDb {
+            values: ["8.8.8.8".into(), String::new()],
+            error: None,
+        };
         let r = dns_check_row(conf, &bad);
         assert_eq!(r.style, "warning-fix");
         assert_eq!(r.value, "Некорректный DNS 8.8.8.8, в БД записи нет");
         // чужой сервер в базе — он и в тексте
-        let other = DnsDb { values: ["1.2.3.4".into(), "192.168.0.254".into()], error: None };
+        let other = DnsDb {
+            values: ["1.2.3.4".into(), "192.168.0.254".into()],
+            error: None,
+        };
         let r = dns_check_row(conf, &other);
         assert_eq!(r.value, "Некорректный DNS 1.2.3.4");
         // база недоступна: фолбэк на resolv — 8.8.8.8 → warning
-        let err = DnsDb { values: [String::new(), String::new()], error: Some("psql не найден".into()) };
+        let err = DnsDb {
+            values: [String::new(), String::new()],
+            error: Some("psql не найден".into()),
+        };
         let r = dns_check_row("nameserver 8.8.8.8", &err);
-        assert_eq!((r.value.as_str(), r.style), ("Используется 8.8.8.8, нужно перенастроить", "warning"));
+        assert_eq!(
+            (r.value.as_str(), r.style),
+            ("Используется 8.8.8.8, нужно перенастроить", "warning")
+        );
         // база недоступна и resolv пуст → error
         let r = dns_check_row("", &err);
-        assert_eq!((r.value.as_str(), r.style), ("Серверы DNS не заданы", "error"));
+        assert_eq!(
+            (r.value.as_str(), r.style),
+            ("Серверы DNS не заданы", "error")
+        );
         // база недоступна, resolv нормальный → normal
         let r = dns_check_row(conf, &err);
         assert_eq!(r.style, "normal");
@@ -634,8 +731,12 @@ mod tests {
     fn test_scanner_rows_via_map() {
         let xml = r#"<property key="port" value="/dev/usbSV05e0P1701"/>"#;
         let mut map = UsbMap::default();
-        map.by_path.insert("/dev/usbSV05e0P1701".into(), "Zebra DS2208/DS9308 COM".into());
-        map.by_id.insert("05e0:1701".into(), "Zebra DS2208/DS9308 COM".into());
+        map.by_path.insert(
+            "/dev/usbSV05e0P1701".into(),
+            "Zebra DS2208/DS9308 COM".into(),
+        );
+        map.by_id
+            .insert("05e0:1701".into(), "Zebra DS2208/DS9308 COM".into());
         let found = vec!["05e0:1701".to_string()];
         let rows = scanner_rows(xml, &map, &found);
         assert_eq!(rows.len(), 1);
@@ -656,7 +757,7 @@ mod tests {
         let m = parse_extras(out);
         assert_eq!(m.get("modules").unwrap(), "<modules/>");
         assert_eq!(m.get("dns").unwrap(), "nameserver 1.1.1.1");
-        assert!(m.get("loymax").is_none());
+        assert!(!m.contains_key("loymax"));
     }
 
     #[test]

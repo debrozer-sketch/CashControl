@@ -1,0 +1,252 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use cc_core::vnc::{self, Cmd, Depth, RectPatch, VncEvent};
+use serde::Serialize;
+use tauri::ipc::Response;
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+struct FrameBuffer {
+    width: u16,
+    height: u16,
+    rgba: Vec<u8>,
+    dirty: bool,
+    connected: bool,
+    closed: bool,
+    error: Option<String>,
+}
+
+struct VncSessionEntry {
+    cmds: mpsc::Sender<Cmd>,
+    fb: Arc<Mutex<FrameBuffer>>,
+}
+
+static VNC_SESSIONS: Mutex<Option<HashMap<String, VncSessionEntry>>> = Mutex::new(None);
+
+fn with_sessions<R>(f: impl FnOnce(&mut HashMap<String, VncSessionEntry>) -> R) -> R {
+    let mut guard = VNC_SESSIONS.lock().expect("vnc sessions mutex");
+    let map = guard.get_or_insert_with(HashMap::new);
+    f(map)
+}
+
+fn map_depth(bits: u8) -> Depth {
+    match bits {
+        8 => Depth::Bpp8,
+        16 => Depth::Bpp16,
+        _ => Depth::Bpp32,
+    }
+}
+
+fn x11vnc_cmd(port: u16) -> String {
+    format!(
+        "X11VNC=$(which x11vnc 2>/dev/null \
+         || ls /usr/local/bin/x11vnc /usr/bin/x11vnc 2>/dev/null | head -1); \
+         [ -z \"$X11VNC\" ] && exit 1; \
+         DISP=$(w -h 2>/dev/null | awk '{{print $3}}' | grep -m1 ^: || echo :0); \
+         sudo killall x11vnc 2>/dev/null; sleep 0.3; \
+         nohup \"$X11VNC\" -display \"$DISP\" -forever -shared -bg \
+         -listen 0.0.0.0 -rfbport {port} -nopw \
+         </dev/null >/dev/null 2>&1 &"
+    )
+}
+
+fn apply_patches(buf: &mut [u8], w: u16, h: u16, patches: &[RectPatch]) {
+    for p in patches {
+        let pw = p.width.min(w.saturating_sub(p.x));
+        let ph = p.height.min(h.saturating_sub(p.y));
+        for row in 0..ph {
+            let src = row as usize * p.width as usize * 4;
+            let dst = ((p.y + row) as usize * w as usize + p.x as usize) * 4;
+            let n = pw as usize * 4;
+            if p.rgba.len() >= src + n && buf.len() >= dst + n {
+                buf[dst..dst + n].copy_from_slice(&p.rgba[src..src + n]);
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct VncStateDto {
+    pub connected: bool,
+    pub closed: bool,
+    pub width: u16,
+    pub height: u16,
+    pub error: Option<String>,
+}
+
+pub async fn ensure_x11vnc(ip: &str, port: u16, data_dir: &Path) -> Result<(), String> {
+    let ssh = crate::cash_ops::connect_ssh(ip, data_dir).await?;
+    let cmd = x11vnc_cmd(port);
+    let exec_res = ssh.exec(&cmd, Some(Duration::from_secs(10))).await;
+    ssh.disconnect().await;
+    match exec_res {
+        Ok(r) if r.exit_code == 0 => Ok(()),
+        Ok(_) => Err("x11vnc не запущен (нет на кассе?)".into()),
+        Err(e) => Err(format!("SSH при запуске x11vnc: {e}")),
+    }
+}
+
+pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> Result<(), String> {
+    disconnect(&ip).await;
+
+    // 1) Поднимаем x11vnc на кассе по SSH (как в native/app/src/vnc.rs)
+    ensure_x11vnc(&ip, port, data_dir).await?;
+
+    // 2) Подключаемся к RFB (с ретраями, пока x11vnc слушает порт)
+    let mut handle = None;
+    let mut last_err = String::new();
+    for _ in 0..10 {
+        match vnc::spawn(&ip, port, map_depth(depth_bits)).await {
+            Ok(h) => {
+                handle = Some(h);
+                break;
+            }
+            Err(e) => {
+                last_err = format!("{e}");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    }
+    let mut handle = handle.ok_or_else(|| format!("VNC: {last_err}"))?;
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Cmd>(32);
+    let fb = Arc::new(Mutex::new(FrameBuffer::default()));
+    let fb_task = fb.clone();
+
+    with_sessions(|map| {
+        map.insert(ip.clone(), VncSessionEntry { cmds: cmd_tx, fb });
+    });
+
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                ev = handle.next_event() => {
+                    match ev {
+                        Some(Ok(VncEvent::Connected { width, height }))
+                        | Some(Ok(VncEvent::Resized { width, height })) => {
+                            let mut g = fb_task.lock().expect("fb lock");
+                            g.width = width;
+                            g.height = height;
+                            g.rgba.resize(width as usize * height as usize * 4, 0);
+                            g.connected = true;
+                            g.closed = false;
+                            g.dirty = true;
+                        }
+                        Some(Ok(VncEvent::Frame { patches })) => {
+                            let mut g = fb_task.lock().expect("fb lock");
+                            let w = g.width;
+                            let h = g.height;
+                            apply_patches(&mut g.rgba, w, h, &patches);
+                            g.dirty = true;
+                        }
+                        Some(Ok(VncEvent::Bell)) => {}
+                        Some(Ok(VncEvent::Closed)) | None => {
+                            let mut g = fb_task.lock().expect("fb lock");
+                            g.connected = false;
+                            g.closed = true;
+                            break;
+                        }
+                        Some(Err(e)) => {
+                            let mut g = fb_task.lock().expect("fb lock");
+                            g.connected = false;
+                            g.closed = true;
+                            g.error = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(Cmd::Close) | None => {
+                            let _ = handle.command(Cmd::Close).await;
+                            let mut g = fb_task.lock().expect("fb lock");
+                            g.connected = false;
+                            g.closed = true;
+                            break;
+                        }
+                        Some(other) => {
+                            if handle.command(other).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+pub fn poll_state(ip: &str) -> VncStateDto {
+    let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
+    match fb {
+        Some(f) => {
+            let g = f.lock().expect("fb lock");
+            VncStateDto {
+                connected: g.connected,
+                closed: g.closed,
+                width: g.width,
+                height: g.height,
+                error: g.error.clone(),
+            }
+        }
+        None => VncStateDto {
+            connected: false,
+            closed: true,
+            width: 0,
+            height: 0,
+            error: None,
+        },
+    }
+}
+
+/// Возвращает бинарный кадр: [w: u16 LE, h: u16 LE, ...rgba] если буфер изменился,
+/// иначе пустой Response (0 байт).
+pub fn poll_frame(ip: &str) -> Response {
+    let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
+    let Some(f) = fb else {
+        return Response::new(Vec::new());
+    };
+    let mut g = f.lock().expect("fb lock");
+    if !g.dirty || g.width == 0 || g.height == 0 || g.rgba.is_empty() {
+        return Response::new(Vec::new());
+    }
+    g.dirty = false;
+    let mut out = Vec::with_capacity(4 + g.rgba.len());
+    out.extend_from_slice(&g.width.to_le_bytes());
+    out.extend_from_slice(&g.height.to_le_bytes());
+    out.extend_from_slice(&g.rgba);
+    Response::new(out)
+}
+
+pub async fn disconnect(ip: &str) {
+    let entry = with_sessions(|map| map.remove(ip));
+    if let Some(e) = entry {
+        let _ = e.cmds.send(Cmd::Close).await;
+    }
+}
+
+pub async fn send_pointer(ip: &str, x: u16, y: u16, mask: u8) {
+    let sender = with_sessions(|map| map.get(ip).map(|e| e.cmds.clone()));
+    if let Some(tx) = sender {
+        let _ = tx.send(Cmd::Pointer { x, y, mask }).await;
+    }
+}
+
+pub async fn send_key(ip: &str, keysym: u32, down: bool) {
+    let sender = with_sessions(|map| map.get(ip).map(|e| e.cmds.clone()));
+    if let Some(tx) = sender {
+        let _ = tx.send(Cmd::Key { keysym, down }).await;
+    }
+}
+
+pub async fn set_depth(ip: &str, depth_bits: u8) {
+    let sender = with_sessions(|map| map.get(ip).map(|e| e.cmds.clone()));
+    if let Some(tx) = sender {
+        let _ = tx.send(Cmd::SetDepth(map_depth(depth_bits))).await;
+    }
+}

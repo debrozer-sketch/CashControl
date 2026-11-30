@@ -37,7 +37,11 @@ impl Future for Sleep {
     }
 }
 fn sleep() -> Sleep {
-    Sleep { done: Rc::new(Cell::new(false)), waker: Rc::new(RefCell::new(None)), started: false }
+    Sleep {
+        done: Rc::new(Cell::new(false)),
+        waker: Rc::new(RefCell::new(None)),
+        started: false,
+    }
 }
 async fn wait(what: &str, cond: impl Fn() -> bool) {
     for _ in 0..400 {
@@ -50,22 +54,59 @@ async fn wait(what: &str, cond: impl Fn() -> bool) {
 }
 
 fn port() -> u16 {
-    std::env::var("PG_TEST_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(54329)
+    std::env::var("PG_TEST_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(54329)
 }
 
 fn setup(q: &'static str) {
-    let f = ConnFactory::new("127.0.0.1", port(), "postgres", vec!["wrong".into(), std::env::var("PG_TEST_PASSWORD").unwrap_or_default()], Some("postgres"));
+    let f = ConnFactory::new(
+        "127.0.0.1",
+        port(),
+        "postgres",
+        vec![
+            "wrong".into(),
+            std::env::var("PG_TEST_PASSWORD").unwrap_or_default(),
+        ],
+        Some("postgres"),
+    );
     let (tx, rx) = std::sync::mpsc::channel();
-    spawn_job(f, None, move |c| c.batch_execute(q), move |r| tx.send(r).unwrap());
+    spawn_job(
+        f,
+        None,
+        move |c| c.batch_execute(q),
+        move |r| tx.send(r).unwrap(),
+    );
     rx.recv().unwrap().unwrap()
 }
 
 fn sql(q: &'static str) -> Vec<Vec<String>> {
-    let f = ConnFactory::new("127.0.0.1", port(), "postgres", vec!["wrong".into(), std::env::var("PG_TEST_PASSWORD").unwrap_or_default()], Some("postgres"));
+    let f = ConnFactory::new(
+        "127.0.0.1",
+        port(),
+        "postgres",
+        vec![
+            "wrong".into(),
+            std::env::var("PG_TEST_PASSWORD").unwrap_or_default(),
+        ],
+        Some("postgres"),
+    );
     let (tx, rx) = std::sync::mpsc::channel();
-    spawn_job(f, None, move |c| Ok(c.query(q)?.rows.iter().map(|r| r.iter().map(|v| v.as_str()).collect()).collect::<Vec<Vec<String>>>()), move |r| {
-        tx.send(r).unwrap();
-    });
+    spawn_job(
+        f,
+        None,
+        move |c| {
+            Ok(c.query(q)?
+                .rows
+                .iter()
+                .map(|r| r.iter().map(|v| v.as_str()).collect())
+                .collect::<Vec<Vec<String>>>())
+        },
+        move |r| {
+            tx.send(r).unwrap();
+        },
+    );
     rx.recv().unwrap().unwrap()
 }
 
@@ -79,7 +120,10 @@ fn full_window_flow() {
         host: "127.0.0.1".into(),
         port: port(),
         user: "postgres".into(),
-        passwords: vec!["wrong".into(), std::env::var("PG_TEST_PASSWORD").unwrap_or_default()],
+        passwords: vec![
+            "wrong".into(),
+            std::env::var("PG_TEST_PASSWORD").unwrap_or_default(),
+        ],
         database: Some("postgres".into()),
         data_dir: dir.path().to_path_buf(),
         audit: None,

@@ -4,12 +4,21 @@ use super::input::{encode, KeyCode, KeyInput};
 use super::kernel::{KernelEvent, Size, TermKernel};
 
 fn input(key: KeyCode, text: &str) -> KeyInput {
-    KeyInput { key, text: text.into(), control: false, alt: false, shift: false }
+    KeyInput {
+        key,
+        text: text.into(),
+        control: false,
+        alt: false,
+        shift: false,
+    }
 }
 
 #[test]
 fn feed_renders_text() {
-    let mut kernel = TermKernel::new(Size { columns: 20, screen_lines: 5 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 20,
+        screen_lines: 5,
+    });
     kernel.feed(b"hello");
     let model = kernel.render();
     assert_eq!(model.cell(0, 0).unwrap().c, 'h');
@@ -20,7 +29,10 @@ fn feed_renders_text() {
 
 #[test]
 fn newline_and_color() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     // Красный текст "ab", затем обычный "cd" на новой строке.
     kernel.feed(b"\x1b[31mab\r\n\x1b[0mcd");
     let model = kernel.render();
@@ -35,13 +47,20 @@ trait IntoRgb {
 }
 impl IntoRgb for (u8, u8, u8) {
     fn into_rgb(self) -> alacritty_terminal::vte::ansi::Rgb {
-        alacritty_terminal::vte::ansi::Rgb { r: self.0, g: self.1, b: self.2 }
+        alacritty_terminal::vte::ansi::Rgb {
+            r: self.0,
+            g: self.1,
+            b: self.2,
+        }
     }
 }
 
 #[test]
 fn inverse_video() {
-    let mut kernel = TermKernel::new(Size { columns: 8, screen_lines: 2 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 8,
+        screen_lines: 2,
+    });
     kernel.feed(b"\x1b[7mX");
     let model = kernel.render();
     let cell = model.cell(0, 0).unwrap();
@@ -51,7 +70,10 @@ fn inverse_video() {
 
 #[test]
 fn scrollback_accumulates() {
-    let mut kernel = TermKernel::new(Size { columns: 5, screen_lines: 3 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 5,
+        screen_lines: 3,
+    });
     for _ in 0..10 {
         kernel.feed(b"line\r\n");
     }
@@ -63,7 +85,10 @@ fn scrollback_accumulates() {
 
 #[test]
 fn scroll_display_shows_history() {
-    let mut kernel = TermKernel::new(Size { columns: 5, screen_lines: 3 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 5,
+        screen_lines: 3,
+    });
     for i in 0..10 {
         kernel.feed(format!("line{i}\r\n").as_bytes());
     }
@@ -76,9 +101,15 @@ fn scroll_display_shows_history() {
 
 #[test]
 fn resize_keeps_content() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"abc");
-    kernel.resize(Size { columns: 20, screen_lines: 6 });
+    kernel.resize(Size {
+        columns: 20,
+        screen_lines: 6,
+    });
     let model = kernel.render();
     assert_eq!(model.cell(0, 0).unwrap().c, 'a');
     assert_eq!(model.size.columns, 20);
@@ -87,25 +118,38 @@ fn resize_keeps_content() {
 #[test]
 fn pty_write_on_da_request() {
     // DA-запрос (ESC[c) требует ответа в PTY.
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"\x1b[c");
     let events = kernel.take_events();
-    assert!(events.iter().any(|e| matches!(e, KernelEvent::PtyWrite(text) if text == "\x1b[?6c")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, KernelEvent::PtyWrite(text) if text == "\x1b[?6c")));
     // Очередь событий опустошена.
     assert!(kernel.take_events().is_empty());
 }
 
 #[test]
 fn title_via_osc() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed("\x1b]0;касса 42\x07".as_bytes());
     let events = kernel.take_events();
-    assert!(events.iter().any(|e| matches!(e, KernelEvent::Title(t) if t == "касса 42")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, KernelEvent::Title(t) if t == "касса 42")));
 }
 
 #[test]
 fn bell_event() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"\x07");
     let events = kernel.take_events();
     assert!(events.iter().any(|e| matches!(e, KernelEvent::Bell)));
@@ -113,7 +157,10 @@ fn bell_event() {
 
 #[test]
 fn alt_screen_and_cursor_mode() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"\x1b[?1h\x1b[?1049h");
     assert!(kernel.term_state().app_cursor);
     kernel.feed(b"\x1b[?1l");
@@ -123,16 +170,28 @@ fn alt_screen_and_cursor_mode() {
 #[test]
 fn keys_plain() {
     assert_eq!(encode(&input(KeyCode::Enter, ""), false).unwrap(), b"\r");
-    assert_eq!(encode(&input(KeyCode::Backspace, ""), false).unwrap(), b"\x7f");
+    assert_eq!(
+        encode(&input(KeyCode::Backspace, ""), false).unwrap(),
+        b"\x7f"
+    );
     assert_eq!(encode(&input(KeyCode::Tab, "\t"), false).unwrap(), b"\t");
     assert_eq!(encode(&input(KeyCode::Escape, ""), false).unwrap(), b"\x1b");
     assert_eq!(encode(&input(KeyCode::Up, ""), false).unwrap(), b"\x1b[A");
     assert_eq!(encode(&input(KeyCode::Up, ""), true).unwrap(), b"\x1bOA");
-    assert_eq!(encode(&input(KeyCode::PageUp, ""), false).unwrap(), b"\x1b[5~");
+    assert_eq!(
+        encode(&input(KeyCode::PageUp, ""), false).unwrap(),
+        b"\x1b[5~"
+    );
     assert_eq!(encode(&input(KeyCode::F(1), ""), false).unwrap(), b"\x1bOP");
-    assert_eq!(encode(&input(KeyCode::F(5), ""), false).unwrap(), b"\x1b[15~");
+    assert_eq!(
+        encode(&input(KeyCode::F(5), ""), false).unwrap(),
+        b"\x1b[15~"
+    );
     assert_eq!(encode(&input(KeyCode::Char, "a"), false).unwrap(), b"a");
-    assert_eq!(encode(&input(KeyCode::Char, "ж"), false).unwrap(), "ж".as_bytes());
+    assert_eq!(
+        encode(&input(KeyCode::Char, "ж"), false).unwrap(),
+        "ж".as_bytes()
+    );
 }
 
 #[test]
@@ -156,7 +215,10 @@ fn keys_with_modifiers() {
 
 #[test]
 fn utf8_multibyte_across_chunks() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 2 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 2,
+    });
     let text = "привет";
     let bytes = text.as_bytes();
     // Разрезаем посреди многобайтовой последовательности.
@@ -177,7 +239,10 @@ fn indexed_color_cube() {
 
 #[test]
 fn selection_text_and_render() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"hello\r\nworld");
     // Выделение с (0,0) до (2,0) → "hel".
     kernel.start_selection(0, 0);
@@ -193,23 +258,39 @@ fn selection_text_and_render() {
     kernel.clear_selection();
     assert!(!kernel.has_selection());
     let model = kernel.render();
-    assert_eq!((model.cell(0, 0).unwrap().bg.r, model.cell(0, 0).unwrap().bg.g, model.cell(0, 0).unwrap().bg.b), (0x10, 0x14, 0x18));
+    assert_eq!(
+        (
+            model.cell(0, 0).unwrap().bg.r,
+            model.cell(0, 0).unwrap().bg.g,
+            model.cell(0, 0).unwrap().bg.b
+        ),
+        (0x10, 0x14, 0x18)
+    );
 }
 
 #[test]
 fn selection_across_lines() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
     kernel.feed(b"hello\r\nworld");
     kernel.start_selection(3, 0); // "lo\r\nwo"
     kernel.update_selection(2, 1);
     let text = kernel.selection_text().unwrap();
     // alacritty склеивает переносы строк: "lo\r\nwo" или "lo\nwo".
-    assert!(text.contains("lo") && text.contains("wo"), "text = {text:?}");
+    assert!(
+        text.contains("lo") && text.contains("wo"),
+        "text = {text:?}"
+    );
 }
 
 #[test]
 fn selection_with_scrollback() {
-    let mut kernel = TermKernel::new(Size { columns: 10, screen_lines: 3 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 3,
+    });
     for i in 0..10 {
         kernel.feed(format!("line{i}\r\n").as_bytes());
     }
@@ -223,7 +304,10 @@ fn selection_with_scrollback() {
 
 #[test]
 fn keyboard_selection_from_cursor() {
-    let mut kernel = TermKernel::new(Size { columns: 20, screen_lines: 4 });
+    let mut kernel = TermKernel::new(Size {
+        columns: 20,
+        screen_lines: 4,
+    });
     kernel.feed(b"hello world");
     // Shift+Right ×4: выделение от курсора (после 'd' — конец, левее не бывает)
     // Старт берёт курсор, расширение движется влево.

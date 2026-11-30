@@ -43,8 +43,16 @@ async fn shell_run_ten_commands_and_rc() {
     let Some(session) = env_session() else { return };
     session.connect().await.expect("connect");
 
-    let r = session.shell_run("echo привет", None).await.expect("shell_run");
-    assert_eq!(r.exit_code, 0, "stdout: {}", String::from_utf8_lossy(&r.stdout));
+    let r = session
+        .shell_run("echo привет", None)
+        .await
+        .expect("shell_run");
+    assert_eq!(
+        r.exit_code,
+        0,
+        "stdout: {}",
+        String::from_utf8_lossy(&r.stdout)
+    );
     assert!(String::from_utf8_lossy(&r.stdout).contains("привет"));
 
     // Ненулевой код выхода через подкосный exit: сам persist-shell
@@ -57,7 +65,10 @@ async fn shell_run_ten_commands_and_rc() {
 
     // Каприз dropbear: много команд подряд одним каналом.
     for i in 0..10 {
-        let r = session.shell_run(&format!("echo n{i}"), None).await.expect("n-я команда");
+        let r = session
+            .shell_run(&format!("echo n{i}"), None)
+            .await
+            .expect("n-я команда");
         assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), format!("n{i}"));
     }
 
@@ -67,8 +78,14 @@ async fn shell_run_ten_commands_and_rc() {
     let local = tmp.join("probe.txt");
     std::fs::write(&local, "scp probe 12345\n".repeat(100)).unwrap();
     let remote = "/tmp/cc4_scp_live_probe.txt";
-    session.scp_upload(&local, remote, true).await.expect("upload");
-    let back = session.scp_download(remote, &tmp.join("back.txt"), true).await.expect("download");
+    session
+        .scp_upload(&local, remote, true)
+        .await
+        .expect("upload");
+    let back = session
+        .scp_download(remote, &tmp.join("back.txt"), true)
+        .await
+        .expect("download");
     assert_eq!(
         std::fs::read(&back).unwrap(),
         std::fs::read(&local).unwrap(),

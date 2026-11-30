@@ -15,7 +15,7 @@ use crate::screen::render_to_buffer;
 slint::include_modules!();
 
 use cc_ssh::session::AutoTrustGate;
-use cc_ssh::{EventBus, PtyEvent, PtySession, SshSession};
+use cc_ssh::{EventBus, HostKeyGate, PtyEvent, PtySession, SshSession, StrictGate};
 
 /// Параметры подключения к кассе.
 pub struct TermParams {
@@ -24,6 +24,7 @@ pub struct TermParams {
     pub login: String,
     pub passwords: Vec<String>,
     pub known_hosts: PathBuf,
+    pub confirm_first_key: bool,
 }
 
 /// Общее состояние одного окна терминала (разделяется с колбэками Slint).
@@ -44,6 +45,7 @@ struct ConnectParams {
     login: String,
     passwords: Vec<String>,
     known_hosts: PathBuf,
+    confirm_first_key: bool,
 }
 
 const COLS: usize = 100;
@@ -53,11 +55,15 @@ const ROWS: usize = 30;
 /// ссылку: окно удерживает само себя и живёт до закрытия пользователем.
 pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow>, String> {
     let font = MonoFont::load_system(16.0).map_err(|e| format!("шрифт: {e}"))?;
-    let kernel = TermKernel::new(Size { columns: COLS, screen_lines: ROWS });
+    let kernel = TermKernel::new(Size {
+        columns: COLS,
+        screen_lines: ROWS,
+    });
 
     let ui = TermWindow::new().map_err(|e| format!("окно терминала: {e}"))?;
     let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 26);
-    ui.window().set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
+    ui.window()
+        .set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
 
     let shared = TerminalShared {
         kernels: Arc::new(Mutex::new(kernel)),
@@ -72,6 +78,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
             login: params.login,
             passwords: params.passwords,
             known_hosts: params.known_hosts,
+            confirm_first_key: params.confirm_first_key,
         }),
     };
     ui.set_cols(COLS as i32);
@@ -100,17 +107,18 @@ fn connect(shared: &TerminalShared) {
     if let Some(ui) = shared.weak.upgrade() {
         ui.set_status(status);
     }
-    spawn_connect(&shared.connect, &shared.pty_slot, &shared.ssh_slot, &shared.weak);
+    spawn_connect(
+        &shared.connect,
+        &shared.pty_slot,
+        &shared.ssh_slot,
+        &shared.weak,
+    );
 }
 
 fn wire(shared: &TerminalShared) {
     // --- Рисование: kernel → SharedPixelBuffer → Image.
     let weak = shared.weak.clone();
-    fn draw(
-        weak: &slint::Weak<TermWindow>,
-        fonts: &Mutex<MonoFont>,
-        kernels: &Mutex<TermKernel>,
-    ) {
+    fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
         let Some(ui) = weak.upgrade() else { return };
         let model = kernels.lock().unwrap().render();
         let buf = render_to_buffer(&model, &mut fonts.lock().unwrap());
@@ -173,7 +181,10 @@ fn wire(shared: &TerminalShared) {
                                 } else {
                                     SharedString::from(title)
                                 };
-                                ui.set_status(TermStatus { text, connected: st.connected });
+                                ui.set_status(TermStatus {
+                                    text,
+                                    connected: st.connected,
+                                });
                             }
                         }
                         KernelEvent::ClipboardStore(_text) => {
@@ -199,25 +210,23 @@ fn wire(shared: &TerminalShared) {
         let last_copied = shared.last_copied.clone();
         let weak = shared.weak.clone();
         let fonts = shared.fonts.clone();
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             ui.on_key_input(move |e| {
                 use slint::platform::Key;
                 let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
                 let modifiers = e.modifiers;
                 if debug_keys {
                     log_key(&format!(
-                        "key text={:?} ctrl={} alt={} shift={} repeat={}",
-                        e.text.escape_unicode(),
-                        modifiers.control,
-                        modifiers.alt,
-                        modifiers.shift,
-                        e.repeat,
+                        "key ctrl={} alt={} shift={} repeat={}",
+                        modifiers.control, modifiers.alt, modifiers.shift, e.repeat,
                     ));
                 }
                 let ch = e.text.chars().next();
                 let (code, text) = match ch {
                     Some(c) if c == char::from(Key::Return) => (KeyCode::Enter, String::new()),
-                    Some(c) if c == char::from(Key::Backspace) => (KeyCode::Backspace, String::new()),
+                    Some(c) if c == char::from(Key::Backspace) => {
+                        (KeyCode::Backspace, String::new())
+                    }
                     Some(c) if c == char::from(Key::Tab) => (KeyCode::Tab, String::new()),
                     Some(c) if c == char::from(Key::Escape) => (KeyCode::Escape, String::new()),
                     Some(c) if c == char::from(Key::UpArrow) => (KeyCode::Up, String::new()),
@@ -249,12 +258,15 @@ fn wire(shared: &TerminalShared) {
                             "\u{3}" => (KeyCode::Char, "c".into()),
                             "\u{16}" => (KeyCode::Char, "v".into()),
                             _ => {
-                                let Some(c) = text.chars().next() else { return false };
+                                let Some(c) = text.chars().next() else {
+                                    return false;
+                                };
                                 let code = c as u32;
                                 // Модификаторы и служебные PUA-коды на сервер
                                 // не идут; отклоняем — Slint сам ведёт учёт
                                 // модификаторов.
-                                if code < 0x20 || code == 0x7f || (0xe000..=0xf8ff).contains(&code) {
+                                if code < 0x20 || code == 0x7f || (0xe000..=0xf8ff).contains(&code)
+                                {
                                     return false;
                                 }
                                 (KeyCode::Char, text)
@@ -271,12 +283,16 @@ fn wire(shared: &TerminalShared) {
                 };
                 // Ctrl+C / Ctrl+Ins: копирование, только если есть выделение;
                 // иначе обычный SIGINT через encode (\x03).
-                if input.control && (code == KeyCode::Char && matches!(input.text.as_str(), "c" | "с")
-                    || code == KeyCode::Insert)
+                if input.control
+                    && (code == KeyCode::Char && matches!(input.text.as_str(), "c" | "с")
+                        || code == KeyCode::Insert)
                 {
                     let copy = {
                         let kernel = kernels.lock().unwrap();
-                        kernel.has_selection().then(|| kernel.selection_text()).flatten()
+                        kernel
+                            .has_selection()
+                            .then(|| kernel.selection_text())
+                            .flatten()
                     };
                     if let Some(text) = copy {
                         *last_copied.lock().unwrap() = Some(text.clone());
@@ -289,10 +305,19 @@ fn wire(shared: &TerminalShared) {
                     }
                 }
                 // Ctrl+V / Shift+Ins: вставка из буфера (bracketed paste).
-                if input.control && code == KeyCode::Char && matches!(input.text.as_str(), "v" | "м")
+                if input.control
+                    && code == KeyCode::Char
+                    && matches!(input.text.as_str(), "v" | "м")
                     || !input.control && input.shift && code == KeyCode::Insert
                 {
-                    paste_from_clipboard(&kernels, &pty_slot, &last_copied, &fonts, &weak, debug_keys);
+                    paste_from_clipboard(
+                        &kernels,
+                        &pty_slot,
+                        &last_copied,
+                        &fonts,
+                        &weak,
+                        debug_keys,
+                    );
                     return true;
                 }
                 // Shift+стрелки — расширение выделения, на сервер не уходит.
@@ -311,13 +336,15 @@ fn wire(shared: &TerminalShared) {
                     }
                 }
                 let state = kernels.lock().unwrap().term_state();
-                let Some(bytes) = encode(&input, state.app_cursor) else { return false };
+                let Some(bytes) = encode(&input, state.app_cursor) else {
+                    return false;
+                };
                 if let Some(pty) = pty_slot.lock().unwrap().clone() {
                     pty.write(&bytes);
                 }
                 true
             });
-        });
+        }
     }
 
     // --- Скролл (scrollback).
@@ -325,12 +352,12 @@ fn wire(shared: &TerminalShared) {
         let weak = shared.weak.clone();
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             ui.on_scroll_lines(move |lines| {
                 kernels.lock().unwrap().scroll_display(lines);
                 draw(&weak, &fonts, &kernels);
             });
-        });
+        }
     }
 
     // --- Ресайз окна → resize терминала + window_change серверу.
@@ -339,16 +366,21 @@ fn wire(shared: &TerminalShared) {
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
         let pty_slot = shared.pty_slot.clone();
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             ui.on_size_changed(move || {
-                let Some(size) = weak.upgrade().map(|ui| ui.window().size()) else { return };
+                let Some(size) = weak.upgrade().map(|ui| ui.window().size()) else {
+                    return;
+                };
                 let (cell_w, cell_h) = {
                     let font = fonts.lock().unwrap();
                     (font.cell_w.max(1) as u32, font.cell_h.max(1) as u32)
                 };
                 let cols = (size.width / cell_w).max(10) as usize;
                 let rows = (size.height.saturating_sub(26) / cell_h).max(5) as usize;
-                let target = Size { columns: cols, screen_lines: rows };
+                let target = Size {
+                    columns: cols,
+                    screen_lines: rows,
+                };
                 {
                     let mut kernel = kernels.lock().unwrap();
                     if kernel.size() == target {
@@ -365,7 +397,7 @@ fn wire(shared: &TerminalShared) {
                 }
                 draw(&weak, &fonts, &kernels);
             });
-        });
+        }
     }
 
     // --- Мышь: выделение (drag), shift+клик — расширить, отпускание — копия.
@@ -376,11 +408,15 @@ fn wire(shared: &TerminalShared) {
                 (row.max(0.0) as usize).min(rows.saturating_sub(1)),
             )
         };
-        let (k, f, w) = (shared.kernels.clone(), shared.fonts.clone(), shared.weak.clone());
+        let (k, f, w) = (
+            shared.kernels.clone(),
+            shared.fonts.clone(),
+            shared.weak.clone(),
+        );
         // Клетка нажатия: клик без перетаскивания не пишет в буфер обмена
         // (иначе клик-фокус затирает внешний контент пустотой).
         let press_cell: Arc<Mutex<Option<(usize, usize)>>> = Arc::new(Mutex::new(None));
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             let press_cell = press_cell.clone();
             ui.on_mouse_press(move |col, row, shift| {
                 let (c, r) = {
@@ -398,9 +434,13 @@ fn wire(shared: &TerminalShared) {
                 // Guard ядра отпущен до отрисовки: draw берёт тот же мьютекс.
                 draw(&w, &f, &k);
             });
-        });
-        let (k, f, w) = (shared.kernels.clone(), shared.fonts.clone(), shared.weak.clone());
-        shared.weak.upgrade().map(|ui| {
+        }
+        let (k, f, w) = (
+            shared.kernels.clone(),
+            shared.fonts.clone(),
+            shared.weak.clone(),
+        );
+        if let Some(ui) = shared.weak.upgrade() {
             ui.on_mouse_drag(move |col, row| {
                 {
                     let mut kernel = k.lock().unwrap();
@@ -410,9 +450,9 @@ fn wire(shared: &TerminalShared) {
                 }
                 draw(&w, &f, &k);
             });
-        });
+        }
         let k = shared.kernels.clone();
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             let press_cell = press_cell.clone();
             ui.on_mouse_release(move |col, row| {
                 let mut kernel = k.lock().unwrap();
@@ -431,17 +471,21 @@ fn wire(shared: &TerminalShared) {
                     }
                 }
             });
-        });
+        }
         // ПКМ — вставка (паритет PuTTY/KiTTY).
-        let (k, f, w) = (shared.kernels.clone(), shared.fonts.clone(), shared.weak.clone());
+        let (k, f, w) = (
+            shared.kernels.clone(),
+            shared.fonts.clone(),
+            shared.weak.clone(),
+        );
         let pty_slot = shared.pty_slot.clone();
         let last_copied = shared.last_copied.clone();
         let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             ui.on_mouse_paste(move || {
                 paste_from_clipboard(&k, &pty_slot, &last_copied, &f, &w, debug_keys);
             });
-        });
+        }
     }
 
     // --- Ручной ввод IP / переподключение: единый разрыв + подключение.
@@ -451,11 +495,10 @@ fn wire(shared: &TerminalShared) {
             shared.ssh_slot.clone(),
             shared.weak.clone(),
         );
-        let connect_slot: Arc<Mutex<ConnectParams>> = Arc::new(Mutex::new(
-            shared.connect.lock().unwrap().clone(),
-        ));
+        let connect_slot: Arc<Mutex<ConnectParams>> =
+            Arc::new(Mutex::new(shared.connect.lock().unwrap().clone()));
         // Смена host из connect-to должна видеть и reconnect.
-        shared.weak.upgrade().map(|ui| {
+        if let Some(ui) = shared.weak.upgrade() {
             let connect_slot = connect_slot.clone();
             let pty_slot = pty_slot.clone();
             let ssh_slot = ssh_slot.clone();
@@ -476,8 +519,8 @@ fn wire(shared: &TerminalShared) {
                 }
                 spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
             });
-        });
-        shared.weak.upgrade().map(|ui| {
+        }
+        if let Some(ui) = shared.weak.upgrade() {
             let connect_slot = connect_slot.clone();
             let pty_slot = pty_slot.clone();
             let ssh_slot = ssh_slot.clone();
@@ -493,7 +536,7 @@ fn wire(shared: &TerminalShared) {
                 }
                 spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
             });
-        });
+        }
     }
 
     // --- Закрытие окна: Slint 1.18 не даёт close_requested, отслеживаем
@@ -549,9 +592,16 @@ fn spawn_connect(
     ssh_slot: &Arc<Mutex<Option<Arc<SshSession>>>>,
     weak: &slint::Weak<TermWindow>,
 ) {
-    let (host, port, login, passwords, known_hosts) = {
+    let (host, port, login, passwords, known_hosts, confirm_first_key) = {
         let c = connect_slot.lock().unwrap();
-        (c.host.clone(), c.ssh_port, c.login.clone(), c.passwords.clone(), c.known_hosts.clone())
+        (
+            c.host.clone(),
+            c.ssh_port,
+            c.login.clone(),
+            c.passwords.clone(),
+            c.known_hosts.clone(),
+            c.confirm_first_key,
+        )
     };
     let (pty_slot, ssh_slot, weak) = (pty_slot.clone(), ssh_slot.clone(), weak.clone());
     std::thread::spawn(move || {
@@ -562,13 +612,18 @@ fn spawn_connect(
             .expect("tokio runtime");
         rt.block_on(async move {
             let (events, _rx) = EventBus::new(16);
+            let gate: Arc<dyn HostKeyGate> = if confirm_first_key {
+                Arc::new(StrictGate)
+            } else {
+                Arc::new(AutoTrustGate)
+            };
             let ssh = Arc::new(SshSession::new(
                 host.clone(),
                 port,
                 login,
                 passwords,
                 known_hosts,
-                Arc::new(AutoTrustGate),
+                gate,
                 events,
                 std::time::Duration::from_secs(10),
                 std::time::Duration::from_secs(10),
@@ -580,7 +635,10 @@ fn spawn_connect(
             let connect_result = ssh.connect().await;
             let mut pty = None;
             let status_text = match &connect_result {
-                Ok(_) => match ssh.pty_open(COLS as u32, ROWS as u32, "xterm-256color").await {
+                Ok(_) => match ssh
+                    .pty_open(COLS as u32, ROWS as u32, "xterm-256color")
+                    .await
+                {
                     Ok(session) => {
                         pty = Some(session);
                         format!("подключено: {}", ssh.host())

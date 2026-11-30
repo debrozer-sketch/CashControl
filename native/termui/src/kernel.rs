@@ -10,7 +10,9 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, RenderableContent, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Color, CursorShape as TermCursorShape, NamedColor, Processor, Rgb};
+use alacritty_terminal::vte::ansi::{
+    Color, CursorShape as TermCursorShape, NamedColor, Processor, Rgb,
+};
 
 /// Размер экрана: столбцы × строки видимой области.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +114,13 @@ impl TermKernel {
     pub fn new(size: Size) -> Self {
         let (tx, rx) = mpsc::channel();
         let term = Term::new(Config::default(), &size, EventProxy(tx));
-        Self { term, processor: Processor::new(), events: rx, size, sel_delta: None }
+        Self {
+            term,
+            processor: Processor::new(),
+            events: rx,
+            size,
+            sel_delta: None,
+        }
     }
 
     /// Размер экрана.
@@ -236,8 +244,7 @@ impl TermKernel {
         let end = Point::new(Line(line), Column(col as usize));
         let moving_side = if dcol < 0 { Side::Left } else { Side::Right };
         if self.term.selection.is_none() {
-            self.term.selection =
-                Some(Selection::new(SelectionType::Simple, cursor, anchor_side));
+            self.term.selection = Some(Selection::new(SelectionType::Simple, cursor, anchor_side));
         }
         if let Some(sel) = &mut self.term.selection {
             sel.update(end, moving_side);
@@ -318,9 +325,17 @@ impl TermKernel {
             // Выделение: синий фон, светлый текст.
             if let Some(range) = &content.selection {
                 if range.contains_cell(&indexed, content.cursor.point, content.cursor.shape) {
-                    bg = Rgb { r: 0x2b, g: 0x4a, b: 0x6f };
+                    bg = Rgb {
+                        r: 0x2b,
+                        g: 0x4a,
+                        b: 0x6f,
+                    };
                     if fg.r == bg.r && fg.g == bg.g && fg.b == bg.b {
-                        fg = Rgb { r: 0xe8, g: 0xe8, b: 0xe8 };
+                        fg = Rgb {
+                            r: 0xe8,
+                            g: 0xe8,
+                            b: 0xe8,
+                        };
                     }
                 }
             }
@@ -329,7 +344,9 @@ impl TermKernel {
                 fg,
                 bg,
                 bold,
-                underline: cell.flags.intersects(Flags::UNDERLINE | Flags::DOUBLE_UNDERLINE),
+                underline: cell
+                    .flags
+                    .intersects(Flags::UNDERLINE | Flags::DOUBLE_UNDERLINE),
                 strikeout: cell.flags.contains(Flags::STRIKEOUT),
             };
         }
@@ -364,8 +381,22 @@ pub fn indexed_rgb(index: usize) -> Rgb {
         0..=15 => {
             use NamedColor::*;
             let named = [
-                Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, BrightBlack, BrightRed,
-                BrightGreen, BrightYellow, BrightBlue, BrightMagenta, BrightCyan, BrightWhite,
+                Black,
+                Red,
+                Green,
+                Yellow,
+                Blue,
+                Magenta,
+                Cyan,
+                White,
+                BrightBlack,
+                BrightRed,
+                BrightGreen,
+                BrightYellow,
+                BrightBlue,
+                BrightMagenta,
+                BrightCyan,
+                BrightWhite,
             ][index];
             palette(named)
         }
@@ -419,20 +450,13 @@ pub fn palette(named: NamedColor) -> Rgb {
         DimWhite => (0x82, 0x82, 0x82),
         BrightForeground => (0xea, 0xea, 0xea),
         DimForeground => (0x82, 0x82, 0x82),
-        _ => (0xd8, 0xd8, 0xd8),
     };
     Rgb { r, g, b }
 }
 
 /// Разрешение цвета клетки: named/indexed/specified с поправками
 /// BOLD (яркий вариант) и DIM (приглушённый).
-fn resolve(
-    color: Color,
-    colors: &Colors,
-    bold: bool,
-    dim: bool,
-    is_fg: bool,
-) -> Rgb {
+fn resolve(color: Color, colors: &Colors, bold: bool, dim: bool, is_fg: bool) -> Rgb {
     match color {
         Color::Spec(rgb) => rgb,
         Color::Indexed(index) => {
@@ -453,7 +477,11 @@ fn resolve(
 
 fn adjust(base: Rgb, bold: bool, dim: bool) -> Rgb {
     if dim {
-        return Rgb { r: base.r / 2, g: base.g / 2, b: base.b / 2 };
+        return Rgb {
+            r: base.r / 2,
+            g: base.g / 2,
+            b: base.b / 2,
+        };
     }
     if bold {
         return Rgb {
@@ -468,6 +496,8 @@ fn adjust(base: Rgb, bold: bool, dim: bool) -> Rgb {
 /// Точка в координатах (столбец, строка) для тестов.
 #[allow(dead_code)]
 pub fn point(line: i32, column: usize) -> Point<Line, Column> {
-    Point { line: Line(line), column: Column(column) }
+    Point {
+        line: Line(line),
+        column: Column(column),
+    }
 }
-

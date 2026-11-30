@@ -49,7 +49,9 @@ fn collect_text(pty: &cc_ssh::PtySession, secs: u64) -> (String, Option<cc_ssh::
 
 #[test]
 fn pty_echo_utf8_resize_exit_code() {
-    let Some(runtime_guard) = tokio_runtime() else { return };
+    let Some(runtime_guard) = tokio_runtime() else {
+        return;
+    };
     let Some(session) = env_session() else { return };
     runtime_guard
         .block_on(async { session.connect().await })
@@ -85,10 +87,16 @@ fn pty_echo_utf8_resize_exit_code() {
     // Exit: код выхода доходит (Eof до Close не рвёт цепочку).
     pty.write(b"exit 7\n");
     let (_, event) = collect_text(&pty, 10);
-    assert!(matches!(
-        event,
-        Some(cc_ssh::PtyEvent::Closed { exit_code: Some(7), .. })
-    ), "код выхода 7 потерян: {event:?}");
+    assert!(
+        matches!(
+            event,
+            Some(cc_ssh::PtyEvent::Closed {
+                exit_code: Some(7),
+                ..
+            })
+        ),
+        "код выхода 7 потерян: {event:?}"
+    );
     assert!(!pty.is_alive());
 
     // После закрытия write/resize — no-op без паники.

@@ -45,21 +45,18 @@ fn header_parses_name_with_spaces() {
 
 #[test]
 fn header_rejects_directory_and_garbage() {
-    assert!(ScpHeader::parse("D0755 0 dir").is_none(), "D-строка — каталог, не файл");
+    assert!(
+        ScpHeader::parse("D0755 0 dir").is_none(),
+        "D-строка — каталог, не файл"
+    );
     assert!(ScpHeader::parse("garbage").is_none());
 }
 
 #[test]
 fn ack_codes_follow_scp_semantics() {
     assert_eq!(ScpWire::ack_meaning(0x00), None);
-    assert_eq!(
-        ScpWire::ack_meaning(0x01),
-        Some("warning".to_string())
-    );
-    assert_eq!(
-        ScpWire::ack_meaning(0x02),
-        Some("fatal".to_string())
-    );
+    assert_eq!(ScpWire::ack_meaning(0x01), Some("warning".to_string()));
+    assert_eq!(ScpWire::ack_meaning(0x02), Some("fatal".to_string()));
     assert_eq!(ScpWire::ack_meaning(0x43), Some("fatal".to_string()));
 }
 

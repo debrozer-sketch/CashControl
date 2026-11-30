@@ -2,9 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod collect;
+mod commands;
 mod config;
 mod hostkeys;
+mod help;
 mod keystore;
+mod keyboard;
+mod logging;
+mod logs_collect;
 mod paths;
 mod psql;
 mod registry;
@@ -16,7 +21,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 use std::sync::mpsc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -40,7 +44,8 @@ struct TabCards {
     kassa: Vec<collect::UiRow>,
     hardware: Vec<collect::UiRow>,
     other: Vec<collect::UiRow>,
-    cash_type: Option<&'static str>,
+    /// Тип ОС кассы (tinycore/ubuntu): сценарии scp/sftp и подписи.
+    os_type: Option<String>,
 }
 
 /// Состояние приложения; живёт в thread_local главного потока —
@@ -96,7 +101,6 @@ impl VncUiSnapshot {
 
 struct AppState {
     tabs: Rc<VecModel<CashTab>>,
-    notifications: Rc<VecModel<HistoryEntry>>,
     runtimes: HashMap<String, session::TabSession>,
     cards: HashMap<String, Rc<TabCards>>,
     /// Встроенный просмотр (кнопка «Подключить» внизу).
@@ -119,16 +123,15 @@ thread_local! {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Один хук паник: файл cc-app-panic.log (диагностика без консоли) +
+    // общий лог приложения.
     std::panic::set_hook(Box::new(|info| {
-        crate::vnc::dbg_log(&format!("PANIC: {info}"));
         let bt = std::backtrace::Backtrace::force_capture();
-        crate::vnc::dbg_log(&format!("BACKTRACE: {bt}"));
-    }));
-
-    // Диагностика паник event loop: без консоли окно просто исчезает.
-    std::panic::set_hook(Box::new(|info| {
-        let msg = format!("PANIC: {info}\nbacktrace:\n{:?}\n", std::backtrace::Backtrace::force_capture());
+        let msg = format!("PANIC: {info}\nbacktrace:\n{:?}\n", bt);
         eprintln!("{msg}");
+        crate::vnc::dbg_log(&format!("PANIC: {info}"));
+        logging::log(logging::Level::Error, "panic", &format!("{info}"));
+        logging::log(logging::Level::Debug, "panic", &format!("backtrace:\n{bt:?}"));
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true)
             .open(paths::data_dir().join("cc-app-panic.log"))
         {
@@ -136,16 +139,16 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = f.write_all(msg.as_bytes());
         }
     }));
+    logging::init();
 
     let ui = CashControlWindow::new()?;
 
     let cfg = config::load();
-    let master_key = match keystore::load_master_key() {
-        Ok(k) => Some(k),
-        Err(e) => {
-            None
-        }
-    };
+    logging::info(
+        "app",
+        &format!("start: app_root={}", paths::app_root().display()),
+    );
+    let master_key = keystore::load_master_key().ok();
     let passwords = master_key
         .as_ref()
         .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, k))
@@ -161,7 +164,6 @@ fn main() -> Result<(), slint::PlatformError> {
     APP.with(|c| {
         *c.borrow_mut() = Some(AppState {
             tabs: tabs.clone(),
-            notifications: notifications.clone(),
             runtimes: HashMap::new(),
             cards: HashMap::new(),
             vncs: HashMap::new(),
@@ -200,8 +202,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if tabs.row_count() > 0 {
         ui.set_active_index(tabs.row_count() as i32 - 1);
-        let last_ip = tabs.row_data((tabs.row_count() - 1) as usize).unwrap().ip.to_string();
-        connect_tab(&ui, &tabs, &last_ip);
+        let last_ip = tabs.row_data(tabs.row_count() - 1).unwrap().ip.to_string();
+        connect_tab(&ui, &last_ip);
     }
 
     // add-tab: вкладка + сразу подключение.
@@ -218,7 +220,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_active_index(tabs.row_count() as i32 - 1);
             }
             save_sessions(&tabs);
-            connect_tab(&weak.upgrade().unwrap(), &tabs, &ip);
+            connect_tab(&weak.upgrade().unwrap(), &ip);
         }
     });
 
@@ -231,7 +233,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ip = t.ip.to_string();
             let is_connected = APP.with(|c| c.borrow().as_ref().unwrap().runtimes.contains_key(&ip));
             if !is_connected {
-                connect_tab(&weak.upgrade().unwrap(), &tabs, &ip);
+                connect_tab(&weak.upgrade().unwrap(), &ip);
                 return;
             }
             let Some(ui) = weak.upgrade() else { return };
@@ -288,7 +290,6 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             APP.with(|c| c.borrow_mut().as_mut().unwrap().cards.remove(&ip));
             let active_before = weak.upgrade().map(|u| u.get_active_index()).unwrap_or(-1);
-            let was_active = i == active_before;
             tabs.remove(i as usize);
             // Показ после закрытия: активной могла стать соседняя вкладка —
             // показываем её кэш; если закрыли последнюю — пустой экран.
@@ -396,7 +397,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let ui2 = ui.clone_strong();
                 let ip2 = ip;
-                connect_tab(&ui2, &tabs, &ip2);
+                connect_tab(&ui2, &ip2);
                 if ui.get_active_index() == i {
                     clear_cards(&ui);
                 }
@@ -518,8 +519,19 @@ fn main() -> Result<(), slint::PlatformError> {
                     launch_db(&ui, &ip);
                 }
                 "settings" => open_settings(&ui),
-                "logs" => notify(&ui, "!", "Скачивание логов — в разработке"),
-                "keyboard" => notify(&ui, "!", "Экранная клавиатура — в разработке"),
+                "command-editor" => open_command_editor(&ui),
+                "journal" => ui.set_status_expanded(true),
+                "about" => open_help(Some(help::PAGES.len() - 1)),
+                "logs" => {
+                    let ip = active_ip(&ui);
+                    if ip.is_empty() {
+                        notify(&ui, "!", "Логи: нет активной вкладки с IP");
+                    } else {
+                        collect_kassa_logs(&ui, &ip);
+                    }
+                }
+                "keyboard" => open_keyboard_window(&ui),
+                "commands" => open_commands_menu(&ui),
                 other => println!("action: {other}"),
             }
         }
@@ -531,8 +543,26 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let ip = ui.get_reboot_ip().to_string();
-            notify(&ui, "…", &format!("{ip}: перезагрузка кассы…"));
+            notify(&ui, ":", &format!("{ip}: перезагрузка кассы:"));
             exec_remote(&ui, &ip, "cash reboot", 10, true, "Команда перезагрузки отправлена");
+        }
+    });
+
+    // Команды: выполнение выбранного пункта меню + конструктор.
+    ui.on_command_run({
+        let weak = ui.as_weak();
+        move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                run_command(&ui, idx);
+            }
+        }
+    });
+    ui.on_commands_editor({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                open_command_editor(&ui);
+            }
         }
     });
 
@@ -605,7 +635,7 @@ fn save_sessions(tabs: &VecModel<CashTab>) {
 }
 
 /// Запуск сессии вкладки + поток-читатель событий в UI.
-fn connect_tab(ui: &CashControlWindow, tabs: &Rc<VecModel<CashTab>>, ip: &str) {
+fn connect_tab(ui: &CashControlWindow, ip: &str) {
     let (cfg, passwords) = APP.with(|c| {
         let a = c.borrow();
         let a = a.as_ref().unwrap();
@@ -614,6 +644,7 @@ fn connect_tab(ui: &CashControlWindow, tabs: &Rc<VecModel<CashTab>>, ip: &str) {
     if APP.with(|c| c.borrow().as_ref().unwrap().runtimes.contains_key(ip)) {
         return;
     }
+    logging::info("session", &format!("connect: {ip}"));
     let (rt, rx) = session::spawn_tab(
         ip.to_string(),
         cfg.connection.clone(),
@@ -661,6 +692,11 @@ fn handle_event(
                 "error" => "timeout",
                 _ => "", // offline — серая точка
             };
+            if s == "error" {
+                logging::warn("session", &format!("{ip}: status error"));
+            } else if s == "offline" {
+                logging::info("session", &format!("{ip}: offline"));
+            }
             if let Some(i) = find_tab(&tabs, ip) {
                 if let Some(mut t) = tabs.row_data(i) {
                     t.status = sl.into();
@@ -677,7 +713,7 @@ fn handle_event(
                 kassa: info.cards.first().map(|(_, r)| r.clone()).unwrap_or_default(),
                 hardware: info.cards.get(1).map(|(_, r)| r.clone()).unwrap_or_default(),
                 other: info.cards.get(2).map(|(_, r)| r.clone()).unwrap_or_default(),
-                cash_type: info.cash_type,
+                os_type: info.os_type,
             });
             let is_active = find_tab(&tabs, ip)
                 .map(|i| i as i32 == ui.get_active_index())
@@ -695,8 +731,6 @@ fn handle_event(
                     .auth_passwords
                     .insert(ip.to_string(), pw);
             });
-        }
-        session::TabEvent::HostKey { ref decision, ref fingerprint, .. } => {
         }
         session::TabEvent::HostKey { decision, fingerprint, reply, .. } => {
             // Канал ответа — в состояние окна; close-tab во время диалога
@@ -738,6 +772,12 @@ fn notify(ui: &CashControlWindow, icon: &str, msg: &str) {
             time: time.into(),
             message: msg.into(),
         });
+    }
+    // Журналируем уведомления: "!" — ошибка, остальное — информация.
+    if icon == "!" {
+        logging::error("notify", msg);
+    } else {
+        logging::info("notify", msg);
     }
 }
 
@@ -810,6 +850,239 @@ fn exec_remote(ui: &CashControlWindow, ip: &str, cmd: &str, timeout: u64, ignore
         .expect("spawn exec thread");
 }
 
+/// Прогресс сбора логов в полосу под тулбаром (v3: status.show_progress).
+fn collect_progress(weak: slint::Weak<CashControlWindow>, text: String, frac: f32) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_collect_text(text.into());
+            ui.set_collect_progress(frac.clamp(0.0, 1.0));
+        }
+    });
+}
+
+/// Сбор логов с кассы (паритет collect_logs v3): упаковка tar на кассе,
+/// скачивание по SCP в data/collected, удаление удалённых временных
+/// файлов, отчёт уведомлением и открытие папки.
+fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
+    let (cfg, passwords) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.connection.clone(), a.passwords.clone())
+    });
+    let ip = ip.to_string();
+    logging::info("logs", &format!("сбор логов: {ip}"));
+    notify(ui, "…", &format!("{ip}: сбор логов — определение размеров…"));
+
+    let weak = ui.as_weak();
+    let ip2 = ip.clone();
+    std::thread::Builder::new()
+        .name(format!("cc-logs:{ip}"))
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let (events, mut rx) = cc_ssh::EventBus::new(4);
+                let ssh = cc_ssh::SshSession::new(
+                    ip2.clone(),
+                    cfg.ssh_port,
+                    cfg.ssh_login.clone(),
+                    passwords,
+                    paths::known_hosts_file(),
+                    std::sync::Arc::new(cc_ssh::session::AutoTrustGate),
+                    events,
+                    std::time::Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+                    std::time::Duration::from_secs(600),
+                    2,
+                    Some(std::time::Duration::from_secs(15)),
+                    3,
+                    std::time::Duration::from_millis(300),
+                );
+                let finish = |weak: slint::Weak<CashControlWindow>, icon: &str, msg: String| {
+                    let icon = icon.to_string();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            notify(&ui, &icon, &msg);
+                            ui.set_collect_text("".into());
+                            ui.set_status_event(msg.into());
+                            let style = if icon == "!" { "error" } else { "ok" };
+                            ui.set_status_event_style(style.into());
+                        }
+                    });
+                };
+                if let Err(e) = ssh.connect().await {
+                    finish(weak.clone(), "!", format!("{ip}: сбор логов — SSH: {e}"));
+                    return;
+                }
+                // 1. Размеры каталогов (до упаковки).
+                let mut size_report = String::new();
+                let t = std::time::Duration::from_secs(60);
+                collect_progress(weak.clone(),  format!("{ip}: определение размеров каталогов"), 0.0);
+                if let Ok(r) = ssh.exec(&logs_collect::build_size_command(), Some(t)).await {
+                    if r.exit_code == 0 {
+                        let rep = logs_collect::REMOTE_SIZE_REPORT;
+                        if let Ok(r) = ssh.exec(&format!("cat '{rep}'"), Some(t)).await {
+                            size_report = String::from_utf8_lossy(&r.stdout).trim().to_string();
+                        }
+                    }
+                }
+                // 2. Подсчёт файлов.
+                collect_progress(weak.clone(),  format!("{ip}: подсчёт файлов"), 0.0);
+                let t = std::time::Duration::from_secs(120);
+                let total = ssh
+                    .exec(&logs_collect::count_files_command(), Some(t))
+                    .await
+                    .ok()
+                    .and_then(|r| String::from_utf8_lossy(&r.stdout).trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                // 3. Упаковка: tar -czvf, строка на объект — как в v3,
+                // проценты по числу строк против подсчёта.
+                let t = std::time::Duration::from_secs(600);
+                let tar_id = ssh.execute_streaming(&logs_collect::build_tar_command(true), Some(t));
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel::<(i32, String)>();
+                {
+                    let weak = weak.clone();
+                    let label = format!(
+                        "{ip}: упаковка{}",
+                        if total > 0 { format!(" ({total} файлов)") } else { String::new() }
+                    );
+                    tokio::spawn(async move {
+                        let mut packed: u64 = 0;
+                        let mut last_pct: i64 = -1;
+                        while let Some(ev) = rx.recv().await {
+                            match ev {
+                                cc_ssh::SshEvent::StreamLine { id, line: _ } if id == tar_id => {
+                                    packed += 1;
+                                    if total > 0 {
+                                        let pct = (packed as f32 / total as f32 * 100.0) as i64;
+                                        if pct != last_pct {
+                                            last_pct = pct;
+                                            collect_progress(
+                                                weak.clone(),
+                                                format!("{label}: {packed}/{total}"),
+                                                packed as f32 / total as f32,
+                                            );
+                                        }
+                                    } else if packed.is_multiple_of(25) {
+                                        collect_progress(weak.clone(), format!("{label}: {packed}"), 0.0);
+                                    }
+                                }
+                                cc_ssh::SshEvent::StreamEnd { id, exit_code, stderr } if id == tar_id => {
+                                    let _ = done_tx.send((exit_code, stderr));
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                }
+                let (tar_code, tar_err) = done_rx.await.unwrap_or((-1, String::new()));
+                if tar_code != 0 {
+                    let err = if tar_err.trim().is_empty() { format!("код {tar_code}") } else { tar_err };
+                    finish(weak.clone(), "!", format!("{ip}: сбор логов — tar: {}", err.trim()));
+                    return;
+                }
+                // 4. Размер архива, потолок.
+                let t = std::time::Duration::from_secs(30);
+                let arc = logs_collect::REMOTE_ARCHIVE;
+                let rep = logs_collect::REMOTE_SIZE_REPORT;
+                let bytes = match ssh.exec(&format!("wc -c < '{arc}'"), Some(t)).await {
+                    Ok(r) => String::from_utf8_lossy(&r.stdout)
+                        .trim()
+                        .parse::<u64>()
+                        .unwrap_or(0),
+                    Err(e) => {
+                        finish(weak.clone(),  "!", format!("{ip}: сбор логов — размер: {e}"));
+                        return;
+                    }
+                };
+                if bytes > logs_collect::MAX_ARCHIVE_BYTES {
+                    let _ = ssh.exec(&format!("rm -f '{arc}'"), Some(t)).await;
+                    finish(
+                        weak.clone(),
+                        "!",
+                        format!(
+                            "{ip}: архив {} — больше потолка 512 МБ, качать не буду",
+                            logs_collect::human_size(bytes as f64)
+                        ),
+                    );
+                    return;
+                }
+                // 5. Скачивание: прогресс по росту локального .part.
+                let dl_label = format!(
+                    "{ip}: скачивание {}",
+                    logs_collect::human_size(bytes as f64)
+                );
+                collect_progress(weak.clone(),  format!("{dl_label}: 0%"), 0.0);
+                let dir = logs_collect::dest_dir();
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    finish(weak.clone(), "!", format!("{ip}: сбор логов — {e}"));
+                    return;
+                }
+                let local = dir.join(format!("{}.part", logs_collect::archive_name(&ip2)));
+                let target = local.with_file_name(
+                    local
+                        .file_name()
+                        .map(|n| n.to_string_lossy().trim_end_matches(".part").to_string())
+                        .unwrap_or_default(),
+                );
+                let poller = {
+                    let weak = weak.clone();
+                    let local = local.clone();
+                    let label = dl_label.clone();
+                    tokio::spawn(async move {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_millis(300));
+                        loop {
+                            tick.tick().await;
+                            let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+                            if bytes > 0 {
+                                let frac = (size as f32 / bytes as f32).clamp(0.0, 1.0);
+                                collect_progress(
+                                    weak.clone(),
+                                    format!("{label}: {}%", (frac * 100.0) as u64),
+                                    frac,
+                                );
+                            }
+                        }
+                    })
+                };
+                if let Err(e) = ssh.scp_download(logs_collect::REMOTE_ARCHIVE, &local, false).await {
+                    poller.abort();
+                    let _ = std::fs::remove_file(&local);
+                    finish(weak.clone(), "!", format!("{ip}: сбор логов — скачивание: {e}"));
+                    return;
+                }
+                poller.abort();
+                if let Err(e) = std::fs::rename(&local, &target) {
+                    finish(weak.clone(),  "!", format!("{ip}: сбор логов — {e}"));
+                    return;
+                }
+                let t = std::time::Duration::from_secs(30);
+                let _ = ssh
+                    .exec(&format!("rm -f '{arc}' '{rep}'"), Some(t))
+                    .await;
+                logging::audit("ui", "collect_logs", &ip2, "success", &target.display().to_string());
+                let mut parts = vec![format!(
+                    "{} — {}",
+                    target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    logs_collect::human_size(bytes as f64)
+                )];
+                if total > 0 {
+                    parts.push(format!("файлов: {total}"));
+                }
+                if let Some((size, path)) = logs_collect::largest_source(&size_report) {
+                    parts.push(format!("наибольший: {size} {path}"));
+                }
+                let folder = dir.clone();
+                finish(weak.clone(), "+", format!("{ip}: сбор логов завершён, {}", parts.join(", ")));
+                collect_progress(weak.clone(),  String::new(), 0.0);
+                let _ = std::process::Command::new("explorer").arg(folder.as_os_str()).spawn();
+            });
+        })
+        .expect("spawn logs thread");
+}
+
 fn spawn_detached(cmd: &mut std::process::Command) -> bool {
     #[cfg(windows)]
     {
@@ -880,23 +1153,39 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
             a.cfg.connection.ssh_login.clone(),
         )
     });
-    let exe = cfg_path
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            let p = paths::soft_dir().join("WinSCP.exe");
-            p.is_file().then_some(p)
-        });
+    let exe = cfg_path.map(std::path::PathBuf::from).filter(|p| p.is_file());
     let Some(exe) = exe else {
-        notify(ui, "!", "WinSCP не найден: soft/WinSCP.exe или Настройки → Программы");
+        // Только явно настроенный путь: soft/ больше не подставляется молча —
+        // иначе удаление пути в настройках ничего не меняло. Не настроен —
+        // открываем встроенный файловый менеджер.
+        notify(
+            ui,
+            "i",
+            "WinSCP не настроен (Настройки → Программы) — открыт встроенный менеджер файлов",
+        );
+        open_file_manager(ui, ip);
         return;
     };
     let Some(password) = auth_password_for(ip) else {
         notify(ui, "!", &format!("{ip}: нет пароля — сначала подключитесь к кассе"));
         return;
     };
-    // TODO: os_type из инвентаризации (ubuntu → sftp); сейчас scp (tinycore).
-    let uri = format!("scp://{ip}:{ssh_port}/");
+    // Схема по типу ОС кассы (инвентаризация): ubuntu — sftp, иначе scp.
+    let os_type = APP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .unwrap()
+            .cards
+            .get(ip)
+            .and_then(|c| c.os_type.clone())
+            .unwrap_or_default()
+    });
+    let scheme = if os_type.to_lowercase().contains("ubuntu") {
+        "sftp"
+    } else {
+        "scp"
+    };
+    let uri = format!("{scheme}://{ip}:{ssh_port}/");
 
     // Временный файл пароля (write_pwfile: utf-8-sig).
     let name = std::env::temp_dir().join(format!(
@@ -1040,10 +1329,13 @@ fn open_settings(ui: &CashControlWindow) {
     );
 
     let weak_main = ui.as_weak();
-    win.on_open_logs(move || {
-        let _ = std::process::Command::new("explorer")
-            .arg(paths::data_dir().as_os_str())
-            .spawn();
+    win.on_open_logs({
+        let weak_main = weak_main.clone();
+        move || {
+            if let Some(main_ui) = weak_main.upgrade() {
+                open_logs_viewer(&main_ui);
+            }
+        }
     });
     let weak = win.as_weak();
     win.on_save_requested(move || {
@@ -1067,6 +1359,792 @@ fn open_settings(ui: &CashControlWindow) {
 fn show_main(ui: &CashControlWindow) {
     ui.show().ok();
     ui.invoke_focus_input();
+}
+
+// ── Команды касс: меню на тулбаре, выполнение по SSH (паритет
+// actions_registry/command_loader v3, только SSH-шаги), конструктор ──
+
+thread_local! {
+    static CMD_EDITOR: RefCell<Option<slint::Weak<CommandEditorWindow>>> = const { RefCell::new(None) };
+    static CMD_RESULT: RefCell<Option<slint::Weak<CommandResultWindow>>> = const { RefCell::new(None) };
+}
+
+/// Состояние конструктора: список файлов, выбор, режим редактирования.
+struct EditorState {
+    items: Vec<(std::path::PathBuf, String)>,
+    index: i32,
+    editing: bool,
+    original: Option<std::path::PathBuf>,
+}
+
+fn open_commands_menu(ui: &CashControlWindow) {
+    let cmds = commands::load_all();
+    let entries: Vec<CommandEntry> = cmds
+        .iter()
+        .map(|c| CommandEntry {
+            name: c.name.clone().into(),
+            description: c.label().into(),
+            confirm: c.requires_confirmation,
+        })
+        .collect();
+    ui.set_command_list(ModelRc::from(Rc::new(VecModel::from(entries))));
+    ui.set_commands_open(true);
+}
+
+fn run_command(ui: &CashControlWindow, idx: i32) {
+    let ip = active_ip(ui);
+    if ip.is_empty() {
+        notify(ui, "!", "Команды: нет активной вкладки с IP");
+        return;
+    }
+    let Some(cmd) = commands::load_all().into_iter().nth(idx.max(0) as usize) else {
+        return;
+    };
+    logging::info("commands", &format!("выполнение: {} на {ip}", cmd.name));
+    notify(ui, "…", &format!("{ip}: {} — выполнение…", cmd.label()));
+
+    let (cfg, passwords) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.connection.clone(), a.passwords.clone())
+    });
+    let weak = ui.as_weak();
+    let ip2 = ip.clone();
+    std::thread::Builder::new()
+        .name(format!("cc-cmd:{ip}"))
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let (events, _rx) = cc_ssh::EventBus::new(1);
+                let ssh = cc_ssh::SshSession::new(
+                    ip2.clone(),
+                    cfg.ssh_port,
+                    cfg.ssh_login.clone(),
+                    passwords,
+                    paths::known_hosts_file(),
+                    std::sync::Arc::new(cc_ssh::session::AutoTrustGate),
+                    events,
+                    std::time::Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+                    std::time::Duration::from_secs(cmd.timeout.max(1)),
+                    2,
+                    Some(std::time::Duration::from_secs(15)),
+                    3,
+                    std::time::Duration::from_millis(300),
+                );
+                let mut out = String::new();
+                let mut errors = String::new();
+                let ok = if let Err(e) = ssh.connect().await {
+                    errors = format!("SSH: {e}");
+                    false
+                } else {
+                    let mut ok = true;
+                    for step in &cmd.steps {
+                        out.push_str(&format!("$ {}\n", step.command));
+                        match ssh
+                            .exec(&step.command, Some(std::time::Duration::from_secs(cmd.timeout.max(1))))
+                            .await
+                        {
+                            Ok(r) => {
+                                let so = String::from_utf8_lossy(&r.stdout);
+                                let se = String::from_utf8_lossy(&r.stderr);
+                                if !so.trim().is_empty() {
+                                    out.push_str(so.trim_end());
+                                    out.push('\n');
+                                }
+                                if !se.trim().is_empty() {
+                                    out.push_str(se.trim_end());
+                                    out.push('\n');
+                                }
+                                if r.exit_code != 0 && !step.allow_failure {
+                                    ok = false;
+                                    out.push_str(&format!("[шаг завершился с кодом {}]\n", r.exit_code));
+                                    errors = format!(
+                                        "шаг «{}» завершился с кодом {}",
+                                        step.label, r.exit_code
+                                    );
+                                    break;
+                                }
+                            }
+                            Err(_e) if step.ignore_disconnect => {
+                                // Обрыв после команды — ожидаемо (reboot).
+                                out.push_str("соединение оборвано после шага — продолжаем\n");
+                            }
+                            Err(e) => {
+                                ok = false;
+                                errors = format!("шаг «{}»: {e}", step.label);
+                                break;
+                            }
+                        }
+                    }
+                    ok
+                };
+                logging::audit(
+                    "action",
+                    &cmd.name,
+                    &ip2,
+                    if ok { "success" } else { "failure" },
+                    &errors,
+                );
+                let title = cmd.label();
+                let show = cmd.show_output;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        if show {
+                            show_command_result(&title, ok, &out, &errors);
+                        } else if ok {
+                            notify(&ui, "+", &format!("{ip2}: {title} — выполнено"));
+                        } else {
+                            notify(&ui, "!", &format!("{ip2}: {title}: {errors}"));
+                        }
+                    }
+                });
+            });
+        })
+        .expect("spawn cmd thread");
+}
+
+fn show_command_result(title: &str, ok: bool, out: &str, errors: &str) {
+    let mut content = out.to_string();
+    if !ok && !errors.is_empty() {
+        content.push_str(&format!("\n— ОШИБКА —\n{errors}\n"));
+    }
+    if content.is_empty() {
+        content = "(вывод пуст)\n".into();
+    }
+    if let Some(w) = CMD_RESULT.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
+        w.set_result_title(title.into());
+        w.set_ok(ok);
+        w.set_content(content.into());
+        w.show().ok();
+        return;
+    }
+    let Ok(win) = CommandResultWindow::new() else { return };
+    win.set_result_title(title.into());
+    win.set_ok(ok);
+    win.set_content(content.into());
+    let weak = win.as_weak();
+    win.on_closed(move || {
+        if let Some(w) = weak.upgrade() {
+            w.hide().ok();
+        }
+    });
+    win.show().ok();
+    CMD_RESULT.with(|c| *c.borrow_mut() = Some(win.as_weak()));
+}
+
+fn editor_form(cmd: Option<&commands::JsonCommand>) -> CommandFormItem {
+    match cmd {
+        Some(c) => CommandFormItem {
+            name: c.name.clone().into(),
+            description: c.description.clone().into(),
+            timeout: c.timeout.to_string().into(),
+            confirm: c.requires_confirmation,
+            show_output: c.show_output,
+            commands: c.commands.join("\n").into(),
+        },
+        None => CommandFormItem {
+            name: "".into(),
+            description: "".into(),
+            timeout: "30".into(),
+            confirm: false,
+            show_output: true,
+            commands: "".into(),
+        },
+    }
+}
+
+/// Перечитать список JSON-команд и форму выбранной.
+fn editor_refresh(win: &CommandEditorWindow, state: &Rc<RefCell<EditorState>>) {
+    let mut st = state.borrow_mut();
+    st.items = commands::list_json_files();
+    let names: Vec<SharedString> = st.items.iter().map(|(_, n)| n.clone().into()).collect();
+    win.set_items(ModelRc::from(Rc::new(VecModel::from(names))));
+    if st.index >= st.items.len() as i32 {
+        st.index = st.items.len() as i32 - 1;
+    }
+    win.set_item_index(st.index);
+    let form = st
+        .items
+        .get(st.index.max(0) as usize)
+        .and_then(|(p, _)| commands::load_json_file(p));
+    win.set_form(editor_form(form.as_ref()));
+}
+
+fn open_command_editor(_ui: &CashControlWindow) {
+    if let Some(w) = CMD_EDITOR.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
+        w.show().ok();
+        return;
+    }
+    let Ok(win) = CommandEditorWindow::new() else { return };
+    let state: Rc<RefCell<EditorState>> = Rc::new(RefCell::new(EditorState {
+        items: vec![],
+        index: -1,
+        editing: false,
+        original: None,
+    }));
+    win.set_form(editor_form(None));
+
+    win.on_selected({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move |i| {
+            let Some(win) = weak.upgrade() else { return };
+            state.borrow_mut().index = i;
+            win.set_item_index(i);
+            win.set_delete_armed(false);
+            let f = state
+                .borrow()
+                .items
+                .get(i.max(0) as usize)
+                .and_then(|(p, _)| commands::load_json_file(p));
+            win.set_form(editor_form(f.as_ref()));
+        }
+    });
+    win.on_new_command({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.editing = true;
+            st.original = None;
+            st.index = -1;
+            win.set_item_index(-1);
+            win.set_editing(true);
+            win.set_form(editor_form(None));
+            win.set_form_error("".into());
+            win.set_delete_armed(false);
+        }
+    });
+    win.on_edit_command({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let idx = win.get_item_index().max(0) as usize;
+            let mut st = state.borrow_mut();
+            st.editing = true;
+            st.original = st.items.get(idx).map(|(p, _)| p.clone());
+            win.set_editing(true);
+            win.set_form_error("".into());
+        }
+    });
+    win.on_cancel_edit({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            {
+                let mut st = state.borrow_mut();
+                st.editing = false;
+                st.original = None;
+            }
+            win.set_editing(false);
+            editor_refresh(&win, &state);
+            win.set_form_error("".into());
+        }
+    });
+    win.on_save_requested({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            let form = win.get_form();
+            let name = form.name.trim().to_string();
+            if name.is_empty() {
+                win.set_form_error("Поле «Имя (ID)» обязательно".into());
+                return;
+            }
+            let lines: Vec<String> = form
+                .commands
+                .lines()
+                .map(|l| l.trim_end().to_string())
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            if lines.is_empty() {
+                win.set_form_error("Нужна хотя бы одна команда".into());
+                return;
+            }
+            let timeout = form.timeout.trim().parse::<u64>().unwrap_or(30).clamp(5, 600);
+            let cmd = commands::JsonCommand {
+                name,
+                description: form.description.trim().to_string(),
+                timeout,
+                requires_confirmation: form.confirm,
+                show_output: form.show_output,
+                command_type: "ssh".into(),
+                commands: lines,
+            };
+            let original = state.borrow().original.clone();
+            match commands::save_json(&cmd, original.as_deref()) {
+                Ok(path) => {
+                    logging::audit("ui", "command_save", "", "success", &cmd.name);
+                    {
+                        let mut st = state.borrow_mut();
+                        st.editing = false;
+                        st.original = None;
+                    }
+                    win.set_editing(false);
+                    win.set_form_error("".into());
+                    editor_refresh(&win, &state);
+                    let mut st = state.borrow_mut();
+                    if let Some(i) = st.items.iter().position(|(p, _)| p == &path) {
+                        st.index = i as i32;
+                        win.set_item_index(i as i32);
+                    }
+                }
+                Err(e) => win.set_form_error(format!("Сохранение не удалось: {e}").into()),
+            }
+        }
+    });
+    win.on_delete_command({
+        let state = state.clone();
+        let weak = win.as_weak();
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            // Двухступенчатое удаление вместо диалога: первый клик
+            // взводит «Точно?», второй — удаляет.
+            if !win.get_delete_armed() {
+                win.set_delete_armed(true);
+                return;
+            }
+            win.set_delete_armed(false);
+            let idx = win.get_item_index().max(0) as usize;
+            let path = state.borrow().items.get(idx).map(|(p, _)| p.clone());
+            if let Some(p) = path {
+                if let Err(e) = commands::delete_json(&p) {
+                    win.set_form_error(format!("Удаление не удалось: {e}").into());
+                    return;
+                }
+                logging::audit(
+                    "ui",
+                    "command_delete",
+                    "",
+                    "success",
+                    &p.display().to_string(),
+                );
+                state.borrow_mut().index = -1;
+                editor_refresh(&win, &state);
+            }
+        }
+    });
+    win.on_closed({
+        let weak = win.as_weak();
+        move || {
+            if let Some(w) = weak.upgrade() {
+                w.hide().ok();
+            }
+        }
+    });
+    editor_refresh(&win, &state);
+    win.show().ok();
+    CMD_EDITOR.with(|c| *c.borrow_mut() = Some(win.as_weak()));
+}
+
+// ── Виртуальная клавиатура кассы (паритет virtual_keyboard.py v3) ──
+
+thread_local! {
+    static KB_WIN: RefCell<Option<slint::Weak<KeyboardWindow>>> = const { RefCell::new(None) };
+    static KB_LAYOUT: RefCell<String> = const { RefCell::new(String::new()) };
+    static HELP_WIN: RefCell<Option<slint::Weak<HelpWindow>>> = const { RefCell::new(None) };
+}
+
+/// Справка: единственное окно, переиспользуется; page — с какой
+/// страницы открыть (None — с первой).
+fn open_help(page: Option<usize>) {
+    let page = page.unwrap_or(0).min(help::PAGES.len() - 1);
+    if let Some(w) = HELP_WIN.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
+        help_show_page(&w, page);
+        w.show().ok();
+        return;
+    }
+    let Ok(win) = HelpWindow::new() else { return };
+    let sections: Vec<SharedString> = help::PAGES.iter().map(|p| p.title.into()).collect();
+    win.set_sections(ModelRc::from(Rc::new(VecModel::<SharedString>::from(sections))));
+    win.on_page_changed({
+        let weak = win.as_weak();
+        move |idx| {
+            if let Some(w) = weak.upgrade() {
+                help_show_page(&w, idx.max(0) as usize);
+            }
+        }
+    });
+    HELP_WIN.with(|c| *c.borrow_mut() = Some(win.as_weak()));
+    help_show_page(&win, page);
+    win.show().ok();
+}
+
+fn help_show_page(win: &HelpWindow, page: usize) {
+    let Some(p) = help::PAGES.get(page) else { return };
+    win.set_page_index(page as i32);
+    let lines: Vec<HelpLine> = p
+        .lines
+        .iter()
+        .map(|l| HelpLine { style: l.style.into(), text: l.text.into() })
+        .collect();
+    win.set_lines(ModelRc::from(Rc::new(VecModel::<HelpLine>::from(lines))));
+}
+
+/// Модель клавиатуры активной кассы (строка «Клавиатура» из карточки
+/// оборудования). Нет данных — пустая строка, раскладка вручную.
+fn keyboard_model_of(ui: &CashControlWindow) -> String {
+    let ip = active_ip(ui);
+    APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        let Some(cards) = a.cards.get(&ip) else { return String::new() };
+        cards
+            .hardware
+            .iter()
+            .find(|r| r.label == "Клавиатура")
+            .map(|r| r.value.clone())
+            .unwrap_or_default()
+    })
+}
+
+fn kb_buttons_model(buttons: &[keyboard::KeyBtn], cols: usize) -> Vec<KbBtn> {
+    buttons
+        .iter()
+        .enumerate()
+        .map(|(i, b)| KbBtn {
+            text: b.text.clone().into(),
+            action: b.action.clone().into(),
+            row: (i / cols.max(1)) as i32,
+            col: (i % cols.max(1)) as i32,
+        })
+        .collect()
+}
+
+fn kb_set_layout(win: &KeyboardWindow, stem: &str) {
+    let (_, rows, cols, name) = keyboard::LAYOUTS
+        .iter()
+        .find(|(s, _, _, _)| *s == stem)
+        .copied()
+        .unwrap_or((stem, 6, 13, stem));
+    let buttons = keyboard::load_layout(stem);
+    win.set_buttons(ModelRc::from(Rc::new(VecModel::from(kb_buttons_model(
+        &buttons, cols,
+    )))));
+    win.set_rows(rows as i32);
+    win.set_cols(cols as i32);
+    win.set_layout_name(name.into());
+    KB_LAYOUT.with(|c| *c.borrow_mut() = stem.to_string());
+}
+
+/// SSH-команда по живой сессии-подключению: одно соединение на клик —
+/// медленно, но надёжно; v3 держала сессию вкладки. Паритет по эффекту.
+fn kb_ssh_exec(ip: String, cmd: String, then: impl FnOnce(Result<String, String>) + Send + 'static) {
+    let (cfg, passwords) = APP.with(|c| {
+        let a = c.borrow();
+        let a = a.as_ref().unwrap();
+        (a.cfg.connection.clone(), a.passwords.clone())
+    });
+    std::thread::Builder::new()
+        .name(format!("cc-kb:{ip}"))
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            let res = rt.block_on(async {
+                let (events, _rx) = cc_ssh::EventBus::new(1);
+                let ssh = cc_ssh::SshSession::new(
+                    ip.clone(),
+                    cfg.ssh_port,
+                    cfg.ssh_login.clone(),
+                    passwords,
+                    paths::known_hosts_file(),
+                    std::sync::Arc::new(cc_ssh::session::AutoTrustGate),
+                    events,
+                    std::time::Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+                    std::time::Duration::from_secs(10),
+                    2,
+                    Some(std::time::Duration::from_secs(10)),
+                    3,
+                    std::time::Duration::from_millis(300),
+                );
+                ssh.connect().await.map_err(|e| e.to_string())?;
+                let r = ssh
+                    .exec(&cmd, Some(std::time::Duration::from_secs(8)))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if r.exit_code == 0 {
+                    Ok(String::from_utf8_lossy(&r.stdout).into_owned())
+                } else {
+                    Err(String::from_utf8_lossy(&r.stderr).trim().to_string())
+                }
+            });
+            then(res);
+        })
+        .expect("spawn kb thread");
+}
+
+fn open_keyboard_window(ui: &CashControlWindow) {
+    let ip = active_ip(ui);
+    if ip.is_empty() {
+        notify(ui, "!", "Клавиатура: нет активной вкладки с IP");
+        return;
+    }
+    let model = keyboard_model_of(ui);
+    let stem = keyboard::find_layout_for_keyboard(&model)
+        .unwrap_or(keyboard::LAYOUTS[0].0)
+        .to_string();
+
+    let (win, fresh) = match KB_WIN.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
+        Some(w) => (w, false),
+        None => {
+            let Ok(w) = KeyboardWindow::new() else { return };
+            let names: Vec<SharedString> = keyboard::LAYOUTS
+                .iter()
+                .map(|(_, _, _, n)| n.to_string().into())
+                .collect();
+            w.set_layout_names(ModelRc::from(Rc::new(VecModel::from(names))));
+            w.set_ip(ip.clone().into());
+            w.on_layout_switch({
+                let weak = w.as_weak();
+                move |i| {
+                    if let Some(win) = weak.upgrade() {
+                        if let Some((stem, ..)) = keyboard::LAYOUTS.get(i.max(0) as usize) {
+                            kb_set_layout(&win, stem);
+                        }
+                    }
+                }
+            });
+            w.on_edit_mode({
+                let weak = w.as_weak();
+                move |on| {
+                    if let Some(win) = weak.upgrade() {
+                        if !on {
+                            // выход из режима правки: снять выделение
+                            win.set_selected(-1);
+                        }
+                    }
+                }
+            });
+            w.on_key_click({
+                let weak = w.as_weak();
+                move |idx| {
+                    let Some(win) = weak.upgrade() else { return };
+                    let Some(btn) = win.get_buttons().row_data(idx.max(0) as usize) else {
+                        return;
+                    };
+                    let action = btn.action.to_string();
+                    if action.trim().is_empty() {
+                        return;
+                    }
+                    let Some(cmd) = keyboard::build_xdotool_cmd(&action) else {
+                        return;
+                    };
+                    let ip = win.get_ip().to_string();
+                    win.set_status("отправляю…".into());
+                    let weak2 = win.as_weak();
+                    kb_ssh_exec(ip, cmd, move |res| {
+                        if let Some(win) = weak2.upgrade() {
+                            match &res {
+                                Ok(_) => win.set_status("готово".into()),
+                                Err(e) => win.set_status(
+                                    format!("ошибка: {}", e.chars().take(40).collect::<String>())
+                                        .into(),
+                                ),
+                            }
+                        }
+                    });
+                }
+            });
+            w.on_edit_apply({
+                let weak = w.as_weak();
+                move || {
+                    let Some(win) = weak.upgrade() else { return };
+                    let idx = win.get_selected();
+                    if idx < 0 {
+                        return;
+                    }
+                    let stem = KB_LAYOUT.with(|c| c.borrow().clone());
+                    let mut buttons = keyboard::load_layout(&stem);
+                    let i = idx as usize;
+                    if i < buttons.len() {
+                        buttons[i].text = win.get_edit_label().to_string();
+                        buttons[i].action = win.get_edit_action().to_string();
+                        if let Err(e) = keyboard::save_layout(&stem, &buttons) {
+                            win.set_status(format!("сохранение: {e}").into());
+                            return;
+                        }
+                        let (_, _, cols, _) = keyboard::LAYOUTS
+                            .iter()
+                            .find(|(s, ..)| *s == stem)
+                            .copied()
+                            .unwrap_or((stem.as_str(), 6, 13, ""));
+                        win.set_buttons(ModelRc::from(Rc::new(VecModel::from(
+                            kb_buttons_model(&buttons, cols),
+                        ))));
+                        win.set_status("сохранено".into());
+                    }
+                }
+            });
+            w.on_closed({
+                let weak = w.as_weak();
+                move || {
+                    if let Some(win) = weak.upgrade() {
+                        win.hide().ok();
+                    }
+                }
+            });
+            (w, true)
+        }
+    };
+    if fresh || win.get_layout_name().is_empty() {
+        kb_set_layout(&win, &stem);
+    }
+    // Проверка xdotool на кассе (паритет _ensure_xdotool): проверка +
+    // установка через tce-load на TinyCore.
+    win.set_status("проверяю xdotool…".into());
+    let weak = win.as_weak();
+    kb_ssh_exec(
+        ip,
+        "which xdotool > /dev/null 2>&1 && echo OK || tce-load -i xdotool.tcz 2>/dev/null && echo OK || echo FAIL".into(),
+        move |res| {
+            if let Some(win) = weak.upgrade() {
+                match res {
+                    Ok(out) if out.contains("OK") => win.set_status("готово".into()),
+                    Ok(_) => win.set_status("xdotool недоступен".into()),
+                    Err(e) => win.set_status(format!("ошибка: {}", e.chars().take(40).collect::<String>()).into()),
+                }
+            }
+        },
+    );
+    win.show().ok();
+    KB_WIN.with(|c| *c.borrow_mut() = Some(win.as_weak()));
+}
+
+// ── Просмотр логов (паритет logs_viewer.py) ──
+thread_local! {
+    static LOGS_WIN: RefCell<Option<slint::Weak<LogsWindow>>> = const { RefCell::new(None) };
+}
+
+const LOG_TAIL_BYTES: u64 = 1024 * 1024;
+
+fn logs_reload(win: &LogsWindow) {
+    let files = logging::list_files();
+    let names: Vec<SharedString> = files
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into()
+        })
+        .collect();
+    win.set_files(ModelRc::from(Rc::new(VecModel::from(names))));
+    let idx = (win.get_file_index().max(0) as usize).min(files.len().saturating_sub(1));
+    win.set_file_index(idx as i32);
+    logs_load_content(win, files.get(idx));
+}
+
+fn logs_load_content(win: &LogsWindow, path: Option<&std::path::PathBuf>) {
+    let raw = path.map(|p| logging::read_tail(p, LOG_TAIL_BYTES)).unwrap_or_default();
+    // Фильтр по уровню: «Все»=0, ERROR=1, WARNING=2, INFO=3, DEBUG=4.
+    let min = match win.get_level_index() {
+        1 => logging::Level::Error,
+        2 => logging::Level::Warning,
+        3 => logging::Level::Info,
+        4 => logging::Level::Debug,
+        _ => {
+            // «Все» или нераспознано: только текстовый поиск.
+            apply_search(&raw, &win.get_search());
+            return;
+        }
+    };
+    let search = win.get_search().to_lowercase();
+    let mut out = String::new();
+    for line in raw.lines() {
+        // Формат: ts | LEVEL | module | message
+        let level = line
+            .split('|')
+            .nth(1)
+            .and_then(logging::Level::parse);
+        if level.is_none_or(|l| l < min) {
+            continue;
+        }
+        if !search.is_empty() && !line.to_lowercase().contains(&search) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    win.set_content(out.into());
+}
+
+fn apply_search(raw: &str, search: &str) -> String {
+    if search.is_empty() {
+        return raw.to_string();
+    }
+    let s = search.to_lowercase();
+    raw.lines()
+        .filter(|l| l.to_lowercase().contains(&s))
+        .fold(String::new(), |mut acc, l| {
+            acc.push_str(l);
+            acc.push('\n');
+            acc
+        })
+}
+
+fn open_logs_viewer(ui: &CashControlWindow) {
+    let _ = ui; // окно самостоятельное, главное держим для контекста
+    if let Some(w) = LOGS_WIN.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
+        logs_reload(&w);
+        w.show().ok();
+        return;
+    }
+    let Ok(win) = LogsWindow::new() else { return };
+    win.set_files(ModelRc::from(Rc::new(VecModel::<SharedString>::from(vec![]))));
+    win.on_refresh({
+        let weak = win.as_weak();
+        move || {
+            if let Some(w) = weak.upgrade() {
+                logs_reload(&w);
+            }
+        }
+    });
+    win.on_file_changed({
+        let weak = win.as_weak();
+        move |i| {
+            if let Some(w) = weak.upgrade() {
+                w.set_file_index(i);
+                let files = logging::list_files();
+                logs_load_content(&w, files.get(i.max(0) as usize));
+            }
+        }
+    });
+    win.on_level_changed({
+        let weak = win.as_weak();
+        move |i| {
+            if let Some(w) = weak.upgrade() {
+                w.set_level_index(i);
+                let files = logging::list_files();
+                let idx = w.get_file_index().max(0) as usize;
+                logs_load_content(&w, files.get(idx));
+            }
+        }
+    });
+    win.on_open_folder(|| {
+        let _ = std::process::Command::new("explorer").arg(logging::logs_dir().as_os_str()).spawn();
+    });
+    win.on_search_changed({
+        let weak = win.as_weak();
+        move |_| {
+            if let Some(w) = weak.upgrade() {
+                let files = logging::list_files();
+                let idx = w.get_file_index().max(0) as usize;
+                logs_load_content(&w, files.get(idx));
+            }
+        }
+    });
+    logs_reload(&win);
+    win.show().ok();
+    LOGS_WIN.with(|c| *c.borrow_mut() = Some(win.as_weak()));
 }
 
 /// Мастер первого запуска: паритет is_first_launch (setup_completed=false).
@@ -1225,25 +2303,19 @@ fn open_wizard(ui: &CashControlWindow) {
             }
         }
     });
-    // Системный крестик: показать главное, скрыть мастера.
-    let weak_main3 = ui.as_weak();
-    win.window()
-        .on_close_requested(move || {
-            if let Some(ui) = weak_main3.upgrade() {
-                show_main(&ui);
-            }
-            slint::CloseRequestResponse::HideWindow
-        });
+    // Системный крестик: паритет v3 — мастер отменён, приложение
+    // завершается (sys.exit(0)), главное окно не показывается.
+    win.window().on_close_requested(|| {
+        slint::quit_event_loop().ok();
+        slint::CloseRequestResponse::HideWindow
+    });
     // «Выход» — то же, без сохранения.
     let weak_exit = win.as_weak();
-    let weak_main_exit = ui.as_weak();
     win.on_exit_requested(move || {
-        if let Some(ui) = weak_main_exit.upgrade() {
-            show_main(&ui);
-        }
         if let Some(win) = weak_exit.upgrade() {
             win.hide().ok();
         }
+        slint::quit_event_loop().ok();
     });
     win.show().ok();
 }
@@ -1295,7 +2367,6 @@ fn save_wizard(win: &WizardWindow, main_ui: &CashControlWindow) -> bool {
         "db_passwords_encrypted".into(),
         serde_json::Value::Array(enc(&win.get_db_pwds()).into_iter().map(serde_json::Value::String).collect()),
     );
-    drop(conn);
     let prog = v
         .as_object_mut()
         .unwrap()
@@ -1414,20 +2485,19 @@ fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
                     .collect(),
             )
         };
-        let old_ssh = win
-            .get_ssh_pwds()
-            .is_empty()
-            .then(|| APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_passwords_encrypted.clone()))
-            .unwrap_or_default();
-        let old_db = win
-            .get_db_pwds()
-            .is_empty()
-            .then(|| APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.db_passwords_encrypted.clone()))
-            .unwrap_or_default();
+        let old_ssh = if win.get_ssh_pwds().is_empty() {
+            APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_passwords_encrypted.clone())
+        } else {
+            vec![]
+        };
+        let old_db = if win.get_db_pwds().is_empty() {
+            APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.db_passwords_encrypted.clone())
+        } else {
+            vec![]
+        };
         conn.insert("ssh_passwords_encrypted".into(), enc(&win.get_ssh_pwds(), &old_ssh));
         conn.insert("db_passwords_encrypted".into(), enc(&win.get_db_pwds(), &old_db));
     }
-    drop(conn);
 
     let prog = v
         .as_object_mut()
@@ -1603,6 +2673,7 @@ fn vnc_connect_inner(
     // (перезапуск x11vnc оборвёт его картинку), внешний клиент подключится
     // к тому же серверу (x11vnc -shared). Паритет _ensure_x11vnc.
     let embedded_alive = APP.with(|c| c.borrow().as_ref().unwrap().vncs.contains_key(ip));
+    let confirm_first_key = cfg.connection.ssh_confirm_first_key;
     let (cmds, rx, stop) = match &external {
         Some(exe) => vnc::spawn_vnc_external(
             exe.clone(),
@@ -1611,6 +2682,7 @@ fn vnc_connect_inner(
             cfg.connection.clone(),
             passwords,
             !embedded_alive,
+            confirm_first_key,
         ),
         None => vnc::spawn_vnc(
             ip.to_string(),
@@ -1619,6 +2691,7 @@ fn vnc_connect_inner(
             passwords,
             depth,
             start_server && !embedded_alive,
+            confirm_first_key,
         ),
     };
     let gen = APP.with(|c| {
@@ -1638,7 +2711,7 @@ fn vnc_connect_inner(
         // собственный насос — встроенный просмотр живёт по своему каналу и
         // с сессией тулбара не пересекается.
         if external.is_none() {
-            open_vnc_window(ui, ip, depth);
+            open_vnc_window(ip, depth);
         }
         let is_external = external.is_some();
         let weak_ev = ui.as_weak();
@@ -1766,6 +2839,21 @@ fn handle_vnc_event(
                 a.vnc_ui.remove(ip);
             });
         }
+        vnc::VncUiEvent::HostKey { decision, fingerprint, reply } => {
+            // Вопрос TOFU VNC-туннеля — тот же диалог главного окна, что
+            // и для SSH-вкладок; канал ответа кладём в общий слот.
+            store_hostkey_channel(reply);
+            ui.set_hostkey_fingerprint(fingerprint.into());
+            ui.set_hostkey_decision(
+                if matches!(decision, cc_ssh::HostKeyDecision::Mismatch) {
+                    "mismatch"
+                } else {
+                    "first-use"
+                }
+                .into(),
+            );
+            ui.set_hostkey_visible(true);
+        }
     }
     // Рисуем только активную вкладку; остальное ждёт переключения.
     if is_active {
@@ -1809,7 +2897,7 @@ thread_local! {
 }
 
 /// Отдельное окно VNC: слот коалесинга + обработчики событий.
-fn open_vnc_window(ui: &CashControlWindow, ip: &str, depth: i32) {
+fn open_vnc_window(ip: &str, depth: i32) {
     let win = match VNC_WIN.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) {
         Some(w) => w,
         None => {
@@ -1878,6 +2966,23 @@ fn handle_vnc_event_window(
             win.set_state("closed".into());
             win.set_has_frame(false);
             APP.with(|c| c.borrow_mut().as_mut().unwrap().vncw.remove(ip));
+        }
+        vnc::VncUiEvent::HostKey { decision, fingerprint, reply } => {
+            // Вопрос TOFU отдельного окна VNC: показываем в главном окне
+            // (свой hostkey-UI в окне VNC не заводили).
+            store_hostkey_channel(reply);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_hostkey_fingerprint(fingerprint.into());
+                ui.set_hostkey_decision(
+                    if matches!(decision, cc_ssh::HostKeyDecision::Mismatch) {
+                        "mismatch"
+                    } else {
+                        "first-use"
+                    }
+                    .into(),
+                );
+                ui.set_hostkey_visible(true);
+            }
         }
     }
 }
@@ -1957,6 +3062,60 @@ fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
     }
 }
 
+// Встроенный файловый менеджер (cc-files): двухзонный, свои профили
+// подключений в data/files. Пароли не уходят на диск; known_hosts —
+// OpenSSH-формат, общий файл с ядром. Повторный вызов — фокус. Вызывается
+// из тулбара WinSCP как фолбэк: внешний WinSCP не настроен — менеджер.
+thread_local! {
+    // Сильная ссылка на окно: без неё Slint закрывает окно при drop.
+    static FILE_MANAGER: RefCell<Option<ccfiles::FileManager>> = const { RefCell::new(None) };
+}
+
+fn open_file_manager(ui: &CashControlWindow, ip: &str) {
+    let existing = FILE_MANAGER.with(|m| m.borrow().is_some());
+    if existing {
+        FILE_MANAGER.with_borrow_mut(|f| {
+            if let Some(f) = f {
+                let _ = f.show();
+            }
+        });
+        return;
+    }
+    let mut params = ccfiles::AppParams::new(crate::paths::data_dir().join("files"));
+    // Демо-кассы в боевом приложении не нужны: только реальные профили.
+    params.demo_profiles = false;
+    // Активная касса: её содержимое — сразу справа. Пароль берём из
+    // активной сессии; без подключения менеджер открывается локальным.
+    if !ip.is_empty() {
+        if let Some(password) = auth_password_for(ip) {
+            let conn = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.clone());
+            params.bootstrap = Some(ccfiles::Bootstrap {
+                host: ip.to_string(),
+                port: conn.ssh_port,
+                user: conn.ssh_login.clone(),
+                password,
+                zone: 1,
+                // Сразу каталог кассового ПО, а не домашняя папка tc;
+                // нет такого пути — менеджер сам откатится на home.
+                start_dir: "/home/tc/storage/crystal-cash".into(),
+            });
+        } else {
+            notify(ui, "i", &format!("{ip}: нет пароля сессии — открываю только этот ПК"));
+        }
+    }
+    match ccfiles::FileManager::new(params) {
+        Ok(fm) => {
+            if let Err(e) = fm.show() {
+                notify(ui, "!", &format!("Файлы: {e}"));
+                return;
+            }
+            FILE_MANAGER.with(|m| *m.borrow_mut() = Some(fm));
+            notify(ui, "+", "Файлы: менеджер открыт");
+        }
+        Err(e) => notify(ui, "!", &format!("Файлы: {e}")),
+    }
+}
+
 // Окна терминала (cc-termui): по окну на IP; повторный вызов — фокус.
 // Окно держит само себя (сильная ссылка утекает в open_terminal_window),
 // поэтому в реестре достаточно слабых ссылок.
@@ -1977,12 +3136,14 @@ fn open_terminal(ui: &CashControlWindow, ip: &str) {
         let a = a.as_ref().unwrap();
         (a.cfg.connection.clone(), a.passwords.clone())
     });
+    let confirm_first_key = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_confirm_first_key);
     let params = cc_termui::TermParams {
         host: ip.to_string(),
         ssh_port: conn.ssh_port,
         login: conn.ssh_login.clone(),
         passwords,
         known_hosts: paths::known_hosts_file(),
+        confirm_first_key,
     };
     match cc_termui::open_terminal_window(params) {
         Ok(weak) => {

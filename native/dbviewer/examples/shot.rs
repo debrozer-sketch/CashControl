@@ -10,7 +10,9 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use dbviewer::{DbViewer, ViewerParams};
-use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
+use slint::platform::software_renderer::{
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
 use slint::{ComponentHandle, Model, PhysicalSize};
 
@@ -32,7 +34,7 @@ impl EventLoopProxy for Proxy {
         Ok(())
     }
 }
-thread_local! { static SHOT: RefCell<Option<String>> = RefCell::new(None); }
+thread_local! { static SHOT: RefCell<Option<String>> = const { RefCell::new(None) }; }
 struct P {
     win: Rc<MinimalSoftwareWindow>,
     q: Arc<Q>,
@@ -73,7 +75,11 @@ impl Platform for P {
                 }
             });
             let g = self.q.q.lock().unwrap();
-            let _ = self.q.cv.wait_timeout(g, Duration::from_millis(15)).unwrap();
+            let _ = self
+                .q
+                .cv
+                .wait_timeout(g, Duration::from_millis(15))
+                .unwrap();
         }
     }
 }
@@ -100,7 +106,12 @@ impl Future for Sleep {
     }
 }
 async fn sleep() {
-    Sleep(Rc::new(Cell::new(false)), false, Rc::new(RefCell::new(None))).await
+    Sleep(
+        Rc::new(Cell::new(false)),
+        false,
+        Rc::new(RefCell::new(None)),
+    )
+    .await
 }
 async fn wait(cond: impl Fn() -> bool) {
     for _ in 0..200 {
@@ -123,8 +134,15 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     win.set_size(PhysicalSize::new(1120, 700));
-    let q = Arc::new(Q { q: Mutex::new((VecDeque::new(), false)), cv: Condvar::new() });
-    slint::platform::set_platform(Box::new(P { win: win.clone(), q })).unwrap();
+    let q = Arc::new(Q {
+        q: Mutex::new((VecDeque::new(), false)),
+        cv: Condvar::new(),
+    });
+    slint::platform::set_platform(Box::new(P {
+        win: win.clone(),
+        q,
+    }))
+    .unwrap();
     let dir = std::env::temp_dir().join("dbv_shot");
     std::fs::create_dir_all(&dir).unwrap();
     let viewer = DbViewer::new(ViewerParams {

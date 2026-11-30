@@ -6,19 +6,31 @@ use dbviewer::value::CellValue;
 use std::sync::mpsc;
 
 fn factory() -> ConnFactory {
-    let port: u16 = std::env::var("PG_TEST_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(54329);
+    let port: u16 = std::env::var("PG_TEST_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(54329);
     // Первый кандидат заведомо неверный (перебор паролей), второй —
     // реальный пароль сервера: на trust-сервере это пустая строка.
     let good = std::env::var("PG_TEST_PASSWORD").unwrap_or_default();
-    ConnFactory::new("127.0.0.1", port, "postgres", vec!["wrong".into(), good], Some("postgres"))
+    ConnFactory::new(
+        "127.0.0.1",
+        port,
+        "postgres",
+        vec!["wrong".into(), good],
+        Some("postgres"),
+    )
 }
 
-fn run<T: Send + 'static>(work: impl FnOnce(&Conn) -> DbResult<T> + Send + 'static) -> Result<T, String> {
+fn run<T: Send + 'static>(
+    work: impl FnOnce(&Conn) -> DbResult<T> + Send + 'static,
+) -> Result<T, String> {
     let (tx, rx) = mpsc::channel();
     spawn_job(factory(), None, work, move |r| {
         tx.send(r).unwrap();
     });
-    rx.recv_timeout(std::time::Duration::from_secs(60)).expect("job timeout")
+    rx.recv_timeout(std::time::Duration::from_secs(60))
+        .expect("job timeout")
 }
 
 #[test]
@@ -68,7 +80,10 @@ fn wrong_password_then_empty_works_and_error_text() {
     let (tx, rx) = mpsc::channel();
     spawn_job(f, None, |_c| Ok(()), move |r| tx.send(r).unwrap());
     let e = rx.recv().unwrap().unwrap_err();
-    assert!(e.starts_with("Нет соединения с postgres@127.0.0.1:1/postgres:"), "{e}");
+    assert!(
+        e.starts_with("Нет соединения с postgres@127.0.0.1:1/postgres:"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -93,36 +108,67 @@ fn page_filters_edits_import_export() {
     let nopk = run(|c| load_meta(c, "vt", "nopk")).unwrap();
     assert!(nopk.pk.is_empty());
 
-    let req = |limit: Option<i64>, offset: i64, order: PageOrder, f: &str, s: &str, q: Option<Quick>| PageRequest {
-        schema: "vt".into(),
-        table: "items".into(),
-        limit,
-        offset,
-        order,
-        filter_text: f.into(),
-        search_text: s.into(),
-        search_col: None,
-        quick: q,
-    };
+    let req =
+        |limit: Option<i64>, offset: i64, order: PageOrder, f: &str, s: &str, q: Option<Quick>| {
+            PageRequest {
+                schema: "vt".into(),
+                table: "items".into(),
+                limit,
+                offset,
+                order,
+                filter_text: f.into(),
+                search_text: s.into(),
+                search_col: None,
+                quick: q,
+            }
+        };
     let p = run(move |c| load_page(c, &req(Some(50), 50, PageOrder::None, "", "", None))).unwrap();
     assert_eq!(p.rows.len(), 50);
-    let p = run(move |c| load_page(c, &req(Some(20), 0, PageOrder::LastByPk, "", "", None))).unwrap();
+    let p =
+        run(move |c| load_page(c, &req(Some(20), 0, PageOrder::LastByPk, "", "", None))).unwrap();
     assert_eq!(p.rows.len(), 20);
     assert_eq!(fmt(&p.rows[0][0]), "501");
     // фильтр: IN-список, LIKE, IS NULL
-    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "a IN (1, 2, 3), b LIKE 'n%'", "", None))).unwrap();
+    let p = run(move |c| {
+        load_page(
+            c,
+            &req(
+                Some(100),
+                0,
+                PageOrder::None,
+                "a IN (1, 2, 3), b LIKE 'n%'",
+                "",
+                None,
+            ),
+        )
+    })
+    .unwrap();
     assert_eq!(p.count, 3);
-    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "d IS NULL", "", None))).unwrap();
+    let p = run(move |c| {
+        load_page(
+            c,
+            &req(Some(100), 0, PageOrder::None, "d IS NULL", "", None),
+        )
+    })
+    .unwrap();
     assert_eq!(p.count, 2);
     // поиск по подстроке (в т.ч. jsonb::text) и спецсимволам
-    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "o'k", None))).unwrap();
+    let p =
+        run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "o'k", None))).unwrap();
     assert_eq!(p.count, 1);
     let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "%", None))).unwrap();
     assert_eq!(p.count, 0, "процент — не шаблон");
-    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "\"k\": 7", None))).unwrap();
+    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "\"k\": 7", None)))
+        .unwrap();
     assert!(p.count >= 1);
     // быстрый фильтр «Пустые»
-    let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "", Some(Quick::Empty)))).unwrap();
+    let p = run(move |c| {
+        load_page(
+            c,
+            &req(Some(100), 0, PageOrder::None, "", "", Some(Quick::Empty)),
+        )
+    })
+    .unwrap();
     assert_eq!(p.count, 2);
     // «Все»: без лимита, не усечено
     let p = run(move |c| load_page(c, &req(None, 0, PageOrder::None, "", "", None))).unwrap();
@@ -132,66 +178,150 @@ fn page_filters_edits_import_export() {
     // UPDATE по составному PK, одной транзакцией, mismatch = 0
     let m2 = meta.clone();
     let n = run(move |c| {
-        run_updates(c, "vt", "items", &m2.columns, &m2.pk, &[
-            RowUpdate { key: vec![Some("1".into()), Some("n1".into())], cells: vec![(2, Some("99.50".into())), (4, Some("{\"z\": 1}".into()))] },
-            RowUpdate { key: vec![Some("999".into()), Some("zz".into())], cells: vec![(2, None)] },
-        ])
+        run_updates(
+            c,
+            "vt",
+            "items",
+            &m2.columns,
+            &m2.pk,
+            &[
+                RowUpdate {
+                    key: vec![Some("1".into()), Some("n1".into())],
+                    cells: vec![(2, Some("99.50".into())), (4, Some("{\"z\": 1}".into()))],
+                },
+                RowUpdate {
+                    key: vec![Some("999".into()), Some("zz".into())],
+                    cells: vec![(2, None)],
+                },
+            ],
+        )
     })
     .unwrap();
     assert_eq!(n, 1);
-    let v = run(|c| Ok(c.query("SELECT c::text, j::text FROM vt.items WHERE a=1")?.rows.remove(0))).unwrap();
-    assert_eq!((fmt(&v[0]), fmt(&v[1])), ("99.50".into(), "{\"z\": 1}".into()));
+    let v = run(|c| {
+        Ok(c.query("SELECT c::text, j::text FROM vt.items WHERE a=1")?
+            .rows
+            .remove(0))
+    })
+    .unwrap();
+    assert_eq!(
+        (fmt(&v[0]), fmt(&v[1])),
+        ("99.50".into(), "{\"z\": 1}".into())
+    );
     // откат при ошибке типа: ничего не применилось
     let m2 = meta.clone();
     let e = run(move |c| {
-        run_updates(c, "vt", "items", &m2.columns, &m2.pk, &[
-            RowUpdate { key: vec![Some("2".into()), Some("n2".into())], cells: vec![(2, Some("5.00".into()))] },
-            RowUpdate { key: vec![Some("3".into()), Some("n3".into())], cells: vec![(2, Some("абв".into()))] },
-        ])
+        run_updates(
+            c,
+            "vt",
+            "items",
+            &m2.columns,
+            &m2.pk,
+            &[
+                RowUpdate {
+                    key: vec![Some("2".into()), Some("n2".into())],
+                    cells: vec![(2, Some("5.00".into()))],
+                },
+                RowUpdate {
+                    key: vec![Some("3".into()), Some("n3".into())],
+                    cells: vec![(2, Some("абв".into()))],
+                },
+            ],
+        )
     });
     assert!(e.is_err());
-    let v = run(|c| Ok(c.query("SELECT c::text FROM vt.items WHERE a=2")?.rows.remove(0))).unwrap();
-    assert_eq!(fmt(&v[0]), "2.50", "первая правка откатилась вместе со второй");
+    let v = run(|c| {
+        Ok(c.query("SELECT c::text FROM vt.items WHERE a=2")?
+            .rows
+            .remove(0))
+    })
+    .unwrap();
+    assert_eq!(
+        fmt(&v[0]),
+        "2.50",
+        "первая правка откатилась вместе со второй"
+    );
 
     // DELETE
     let m2 = meta.clone();
-    let n = run(move |c| run_deletes(c, "vt", "items", &m2.columns, &m2.pk, &[vec![Some("500".into()), Some("o'k".into())]])).unwrap();
+    let n = run(move |c| {
+        run_deletes(
+            c,
+            "vt",
+            "items",
+            &m2.columns,
+            &m2.pk,
+            &[vec![Some("500".into()), Some("o'k".into())]],
+        )
+    })
+    .unwrap();
     assert_eq!(n, 1);
 
     // INSERT параметризованно + атомарность: плохая строка в конце -> ничего
     let ok = run(|c| {
         c.batch_execute("BEGIN")?;
-        let r = insert_batch(c, "\"vt\".\"items\"", "\"a\", \"b\", \"c\"", &[
-            vec![Some("1000".into()), Some("back\\slash 'q'".into()), Some("1.10".into())],
-            vec![Some("1001".into()), Some("".into()), None],
-        ], &["integer".into(), "text".into(), "numeric(8,2)".into()]);
+        let r = insert_batch(
+            c,
+            "\"vt\".\"items\"",
+            "\"a\", \"b\", \"c\"",
+            &[
+                vec![
+                    Some("1000".into()),
+                    Some("back\\slash 'q'".into()),
+                    Some("1.10".into()),
+                ],
+                vec![Some("1001".into()), Some("".into()), None],
+            ],
+            &["integer".into(), "text".into(), "numeric(8,2)".into()],
+        );
         c.batch_execute("COMMIT")?;
         r
     })
     .unwrap();
     assert_eq!(ok, 2);
-    let v = run(|c| Ok(c.query("SELECT b FROM vt.items WHERE a=1000")?.rows.remove(0))).unwrap();
-    assert_eq!(fmt(&v[0]), "back\\slash 'q'", "бэкслеш и кавычки не искажаются (D-LIT)");
+    let v = run(|c| {
+        Ok(c.query("SELECT b FROM vt.items WHERE a=1000")?
+            .rows
+            .remove(0))
+    })
+    .unwrap();
+    assert_eq!(
+        fmt(&v[0]),
+        "back\\slash 'q'",
+        "бэкслеш и кавычки не искажаются (D-LIT)"
+    );
     let bad = run(|c| {
         c.batch_execute("BEGIN")?;
-        let r = insert_batch(c, "\"vt\".\"items\"", "\"a\", \"b\"", &[
-            vec![Some("2000".into()), Some("ok".into())],
-            vec![Some("не число".into()), Some("x".into())],
-        ], &["integer".into(), "text".into()]);
+        let r = insert_batch(
+            c,
+            "\"vt\".\"items\"",
+            "\"a\", \"b\"",
+            &[
+                vec![Some("2000".into()), Some("ok".into())],
+                vec![Some("не число".into()), Some("x".into())],
+            ],
+            &["integer".into(), "text".into()],
+        );
         if r.is_err() {
             let _ = c.batch_execute("ROLLBACK");
         }
         r
     });
     assert!(bad.is_err());
-    let v = run(|c| Ok(c.query("SELECT count(*) FROM vt.items WHERE a=2000")?.rows.remove(0))).unwrap();
+    let v = run(|c| {
+        Ok(c.query("SELECT count(*) FROM vt.items WHERE a=2000")?
+            .rows
+            .remove(0))
+    })
+    .unwrap();
     assert_eq!(fmt(&v[0]), "0");
 
     // консольные сценарии: запись / multi / ошибка
     let r = run(|c| c.query("UPDATE vt.items SET c = 1 WHERE a = 3")).unwrap();
     assert!(r.columns.is_empty());
     assert_eq!(r.affected, 1);
-    run(|c| c.batch_execute("INSERT INTO vt.nopk VALUES (1); INSERT INTO vt.nopk VALUES (2)")).unwrap();
+    run(|c| c.batch_execute("INSERT INTO vt.nopk VALUES (1); INSERT INTO vt.nopk VALUES (2)"))
+        .unwrap();
     let e = run(|c| c.query("SELECT * FROM vt.no_such")).unwrap_err();
     assert!(e.contains("no_such"), "{e}");
 }
@@ -199,9 +329,14 @@ fn page_filters_edits_import_export() {
 #[test]
 fn cancel_kills_long_query_quickly() {
     let (tx, rx) = mpsc::channel();
-    let h = spawn_job(factory(), None, |c| c.query("SELECT pg_sleep(30)").map(|_| ()), move |r| {
-        let _ = tx.send(r);
-    });
+    let h = spawn_job(
+        factory(),
+        None,
+        |c| c.query("SELECT pg_sleep(30)").map(|_| ()),
+        move |r| {
+            let _ = tx.send(r);
+        },
+    );
     std::thread::sleep(std::time::Duration::from_millis(800));
     let t0 = std::time::Instant::now();
     h.cancel();

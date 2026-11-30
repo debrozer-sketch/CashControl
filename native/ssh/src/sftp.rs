@@ -126,6 +126,16 @@ pub trait SftpOps: Send + Sync {
     async fn opendir(&self, path: String) -> Result<String, SftpError>;
     async fn readdir(&self, handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError>;
     async fn close_dir(&self, handle: String) -> Result<(), SftpError>;
+    /// stat с проходом по симлинку (для «ссылка на каталог»).
+    async fn stat_follow(&self, path: String) -> Result<FileAttributes, SftpError> {
+        let _ = path;
+        Err(SftpError::Protocol("stat_follow не поддерживается".into()))
+    }
+    /// Канонический путь (realpath) — домашний каталог SFTP-сессии.
+    async fn canonicalize(&self, path: String) -> Result<String, SftpError> {
+        let _ = path;
+        Err(SftpError::Protocol("canonicalize не поддерживается".into()))
+    }
 }
 
 /// Живой impl над RawSftpSession. Живой тест — sftp_live.rs;
@@ -137,7 +147,11 @@ pub struct RawOps {
 #[async_trait::async_trait]
 impl SftpOps for RawOps {
     async fn lstat(&self, path: String) -> Result<FileAttributes, SftpError> {
-        self.raw.lstat(path).await.map(|a| a.attrs).map_err(SftpError::from_raw)
+        self.raw
+            .lstat(path)
+            .await
+            .map(|a| a.attrs)
+            .map_err(SftpError::from_raw)
     }
 
     async fn setstat(&self, path: String, attrs: FileAttributes) -> Result<(), SftpError> {
@@ -150,22 +164,40 @@ impl SftpOps for RawOps {
 
     async fn mkdir(&self, path: String, mode: Option<u32>) -> Result<(), SftpError> {
         self.raw
-            .mkdir(path, FileAttributes { permissions: mode, ..Default::default() })
+            .mkdir(
+                path,
+                FileAttributes {
+                    permissions: mode,
+                    ..Default::default()
+                },
+            )
             .await
             .map(|_| ())
             .map_err(SftpError::from_raw)
     }
 
     async fn rmdir(&self, path: String) -> Result<(), SftpError> {
-        self.raw.rmdir(path).await.map(|_| ()).map_err(SftpError::from_raw)
+        self.raw
+            .rmdir(path)
+            .await
+            .map(|_| ())
+            .map_err(SftpError::from_raw)
     }
 
     async fn remove(&self, path: String) -> Result<(), SftpError> {
-        self.raw.remove(path).await.map(|_| ()).map_err(SftpError::from_raw)
+        self.raw
+            .remove(path)
+            .await
+            .map(|_| ())
+            .map_err(SftpError::from_raw)
     }
 
     async fn rename(&self, old: String, new: String) -> Result<(), SftpError> {
-        self.raw.rename(old, new).await.map(|_| ()).map_err(SftpError::from_raw)
+        self.raw
+            .rename(old, new)
+            .await
+            .map(|_| ())
+            .map_err(SftpError::from_raw)
     }
 
     async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError> {
@@ -184,7 +216,11 @@ impl SftpOps for RawOps {
                     // расширение не поддержано сервером → фолбэк remove+rename
                     SftpError::Protocol(_) => {
                         self.raw.remove(&new).await.map_err(SftpError::from_raw)?;
-                        self.raw.rename(old, new).await.map(|_| ()).map_err(SftpError::from_raw)
+                        self.raw
+                            .rename(old, new)
+                            .await
+                            .map(|_| ())
+                            .map_err(SftpError::from_raw)
                     }
                     other => Err(other),
                 }
@@ -206,7 +242,11 @@ impl SftpOps for RawOps {
     }
 
     async fn close_handle(&self, handle: String) -> Result<(), SftpError> {
-        self.raw.close(handle).await.map(|_| ()).map_err(SftpError::from_raw)
+        self.raw
+            .close(handle)
+            .await
+            .map(|_| ())
+            .map_err(SftpError::from_raw)
     }
 
     async fn read(&self, handle: String, offset: u64, len: u32) -> Result<Vec<u8>, SftpError> {
@@ -229,7 +269,11 @@ impl SftpOps for RawOps {
     }
 
     async fn opendir(&self, path: String) -> Result<String, SftpError> {
-        self.raw.opendir(path).await.map(|h| h.handle).map_err(SftpError::from_raw)
+        self.raw
+            .opendir(path)
+            .await
+            .map(|h| h.handle)
+            .map_err(SftpError::from_raw)
     }
 
     async fn readdir(&self, handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError> {
@@ -246,7 +290,33 @@ impl SftpOps for RawOps {
     }
 
     async fn close_dir(&self, handle: String) -> Result<(), SftpError> {
-        self.raw.close(handle).await.map(|_| ()).map_err(SftpError::from_raw)
+        self.raw
+            .close(handle)
+            .await
+            .map(|_| ())
+            .map_err(SftpError::from_raw)
+    }
+
+    async fn stat_follow(&self, path: String) -> Result<FileAttributes, SftpError> {
+        self.raw
+            .stat(path)
+            .await
+            .map(|a| a.attrs)
+            .map_err(SftpError::from_raw)
+    }
+
+    async fn canonicalize(&self, path: String) -> Result<String, SftpError> {
+        self.raw
+            .realpath(path)
+            .await
+            .map(|name| {
+                name.files
+                    .into_iter()
+                    .next()
+                    .map(|f| f.filename)
+                    .unwrap_or_else(|| "/".into())
+            })
+            .map_err(SftpError::from_raw)
     }
 }
 
@@ -369,6 +439,12 @@ impl KernelSftp {
         self.ops.lstat(path.to_string()).await
     }
 
+    /// stat с проходом по симлинку (атрибуты цели).
+    pub async fn stat_follow(&self, path: &str) -> Result<FileAttributes, SftpError> {
+        let _guard = self.rpc.lock().await;
+        self.ops.stat_follow(path.to_string()).await
+    }
+
     pub async fn list_dir(&self, path: &str) -> Result<Vec<SftpEntry>, SftpError> {
         let _guard = self.rpc.lock().await;
         let handle = self.ops.opendir(path.to_string()).await?;
@@ -411,18 +487,105 @@ impl KernelSftp {
     pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), SftpError> {
         let _guard = self.rpc.lock().await;
         self.ops
-            .setstat(path.to_string(), FileAttributes { permissions: Some(mode), ..Default::default() })
+            .setstat(
+                path.to_string(),
+                FileAttributes {
+                    permissions: Some(mode),
+                    ..Default::default()
+                },
+            )
             .await
     }
 
-    pub async fn chown(&self, path: &str, uid: Option<u32>, gid: Option<u32>) -> Result<(), SftpError> {
+    pub async fn chown(
+        &self,
+        path: &str,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> Result<(), SftpError> {
         let _guard = self.rpc.lock().await;
         self.ops
             .setstat(
                 path.to_string(),
-                FileAttributes { uid, gid, ..Default::default() },
+                FileAttributes {
+                    uid,
+                    gid,
+                    ..Default::default()
+                },
             )
             .await
+    }
+
+    /// Выставить время модификации (unix-секунды). Файловому менеджеру —
+    /// сохранение mtime при копировании.
+    pub async fn set_mtime(&self, path: &str, unix: i64) -> Result<(), SftpError> {
+        let _guard = self.rpc.lock().await;
+        let t = unix.clamp(0, u32::MAX as i64) as u32;
+        self.ops
+            .setstat(
+                path.to_string(),
+                FileAttributes {
+                    atime: Some(t),
+                    mtime: Some(t),
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+
+    /// Канонический путь (realpath): домашний каталог SFTP-сессии.
+    pub async fn canonicalize(&self, path: &str) -> Result<String, SftpError> {
+        let _guard = self.rpc.lock().await;
+        self.ops.canonicalize(path.to_string()).await
+    }
+
+    // ---- потоковые handle-операции (файловый менеджер) ----
+    //
+    // rpc-Mutex НЕ берётся: передача живёт долго, метаданные-RPC
+    // блокировать нельзя (паритет upload/download).
+
+    /// Открыть файл на чтение, вернуть handle. Куски — read_chunk.
+    pub async fn open_read_handle(&self, path: &str) -> Result<String, SftpError> {
+        self.ops
+            .open(path.to_string(), OpenFlags::READ, FileAttributes::default())
+            .await
+    }
+
+    /// Открыть файл на запись. `truncate` — обнулить; иначе запись с
+    /// произвольного offset (докачка).
+    pub async fn open_write_handle(&self, path: &str, truncate: bool) -> Result<String, SftpError> {
+        let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
+        if truncate {
+            flags |= OpenFlags::TRUNCATE;
+        }
+        self.ops
+            .open(path.to_string(), flags, FileAttributes::default())
+            .await
+    }
+
+    /// Прочитать кусок файла: до `len` байт с offset; пустой Vec — EOF.
+    pub async fn read_chunk(
+        &self,
+        handle: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, SftpError> {
+        self.ops.read(handle.to_string(), offset, len).await
+    }
+
+    /// Записать кусок файла по offset.
+    pub async fn write_chunk(
+        &self,
+        handle: &str,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<(), SftpError> {
+        self.ops.write(handle.to_string(), offset, data).await
+    }
+
+    /// Закрыть handle потоковой передачи.
+    pub async fn close_handle(&self, handle: &str) -> Result<(), SftpError> {
+        self.ops.close_handle(handle.to_string()).await
     }
 
     // ---- передачи (задача 2) ----
@@ -438,9 +601,7 @@ impl KernelSftp {
         token: CancellationToken,
     ) -> Result<(), SftpError> {
         self.register_token(&token);
-        let result = self
-            .upload_inner(local, remote, &opts, &token)
-            .await;
+        let result = self.upload_inner(local, remote, &opts, &token).await;
         self.unregister_token();
         result
     }
@@ -452,9 +613,7 @@ impl KernelSftp {
         opts: &TransferOptions,
         token: &CancellationToken,
     ) -> Result<(), SftpError> {
-        let mut file = tokio::fs::File::open(local)
-            .await
-            .map_err(SftpError::Io)?;
+        let mut file = tokio::fs::File::open(local).await.map_err(SftpError::Io)?;
         let total = file.metadata().await.map(|m| m.len()).ok();
         let temp = if opts.direct {
             remote.to_string()
@@ -614,16 +773,21 @@ impl KernelSftp {
             .map_err(SftpError::Io)?;
         let handle = self
             .ops
-            .open(remote.to_string(), OpenFlags::READ, FileAttributes::default())
+            .open(
+                remote.to_string(),
+                OpenFlags::READ,
+                FileAttributes::default(),
+            )
             .await?;
 
+        let read_handle = handle.clone();
         let copy_result: Result<u64, SftpError> = async {
             let mut offset: u64 = 0;
             let mut last_emit = std::time::Instant::now();
             loop {
                 let data = tokio::select! {
                     _ = token.cancelled() => return Err(SftpError::Cancelled),
-                    r = self.ops.read(handle.clone(), offset, CHUNK as u32) => r?,
+                    r = self.ops.read(read_handle.clone(), offset, CHUNK as u32) => r?,
                 };
                 if data.is_empty() {
                     break;
@@ -640,10 +804,14 @@ impl KernelSftp {
                     last_emit = std::time::Instant::now();
                 }
             }
-            self.ops.close_handle(handle).await?;
             Ok(offset)
         }
         .await;
+        let close_result = self.ops.close_handle(handle).await;
+        let copy_result = match copy_result {
+            Ok(written) => close_result.map(|()| written),
+            Err(err) => Err(err),
+        };
 
         let written = match copy_result {
             Ok(w) => w,
@@ -675,7 +843,11 @@ impl KernelSftp {
         let _guard = self.rpc.lock().await;
         let handle = self
             .ops
-            .open(remote.to_string(), OpenFlags::READ, FileAttributes::default())
+            .open(
+                remote.to_string(),
+                OpenFlags::READ,
+                FileAttributes::default(),
+            )
             .await?;
         let mut out = Vec::new();
         let mut offset: u64 = 0;
@@ -688,9 +860,7 @@ impl KernelSftp {
             out.extend_from_slice(&data);
             if out.len() as u64 > max_bytes {
                 let _ = self.ops.close_handle(handle).await;
-                return Err(SftpError::Protocol(format!(
-                    "файл больше {max_bytes} байт"
-                )));
+                return Err(SftpError::Protocol(format!("файл больше {max_bytes} байт")));
             }
             offset += data.len() as u64;
         }
@@ -727,11 +897,18 @@ impl KernelSftp {
                 .ops
                 .setstat(
                     temp.clone(),
-                    FileAttributes { permissions: Some(mode), ..Default::default() },
+                    FileAttributes {
+                        permissions: Some(mode),
+                        ..Default::default()
+                    },
                 )
                 .await;
         }
-        match self.ops.posix_rename(temp.clone(), remote.to_string()).await {
+        match self
+            .ops
+            .posix_rename(temp.clone(), remote.to_string())
+            .await
+        {
             Ok(()) => Ok(()),
             Err(SftpError::Protocol(_)) => {
                 self.ops.remove(remote.to_string()).await?;

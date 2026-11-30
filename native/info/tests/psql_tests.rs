@@ -2,9 +2,8 @@
 //! Эталоны строк — из tests/test_psql_collectors.py (байт-паритет).
 
 use cc_info::psql::{
-    build_read_command, clean_error, interpret, read_only_violation,
-    BOTH_TRANSPORTS_NOTE, PSQL_NOT_FOUND_ERROR, PSQL_NOT_FOUND_MARKER,
-    PSQL_SOCKET_MISS_MARKER, TCP_HOST,
+    build_read_command, clean_error, interpret, read_only_violation, BOTH_TRANSPORTS_NOTE,
+    PSQL_NOT_FOUND_ERROR, PSQL_NOT_FOUND_MARKER, PSQL_SOCKET_MISS_MARKER, TCP_HOST,
 };
 
 const DRAWER_SQL: &str = "/home/tc/storage/drawer.sql";
@@ -40,8 +39,7 @@ fn guard_catches_file_meta_and_write() {
     let violation = read_only_violation(&meta).expect("\\i должен ловиться");
     assert!(violation.contains("\\i"));
 
-    let write = base
-        + " -c \"update sales_management_properties set property_value='false'\"";
+    let write = base + " -c \"update sales_management_properties set property_value='false'\"";
     let violation = read_only_violation(&write).expect("write должен ловиться");
     assert!(violation.contains("записи в БД"));
 }
@@ -51,8 +49,8 @@ fn guard_catches_include_suffix_variants() {
     // Фикс дефекта исходника: \include ловится (было «nnclude»).
     for snippet in [r"\i x", r"\ir x", r"\include x", r"\INCLUDE x"] {
         let broken = format!("{} -c \"{}\"", shipped_command(), snippet);
-        let violation = read_only_violation(&broken)
-            .unwrap_or_else(|| panic!("{snippet} прошёл guard"));
+        let violation =
+            read_only_violation(&broken).unwrap_or_else(|| panic!("{snippet} прошёл guard"));
         assert!(violation.contains("\\i"));
     }
 }
@@ -62,7 +60,11 @@ fn guard_negative_cases_pass() {
     // -U, -t, -A — не флаги файла; \iron — не \i (следом буква).
     for ok in ["-U postgres", "-t -A", "x-file=y", r"\iron", "providers"] {
         let broken = format!("{} {}", shipped_command(), ok);
-        assert_eq!(read_only_violation(&broken), None, "{ok} — ложное срабатывание");
+        assert_eq!(
+            read_only_violation(&broken),
+            None,
+            "{ok} — ложное срабатывание"
+        );
     }
 }
 
@@ -114,8 +116,12 @@ fn value_returned() {
 
 #[test]
 fn missing_psql_distinct_from_missing_key() {
-    let (raw, error) =
-        interpret(127, "", &format!("sh: {PSQL_NOT_FOUND_MARKER}"), "retailOnlyDrawerClose");
+    let (raw, error) = interpret(
+        127,
+        "",
+        &format!("sh: {PSQL_NOT_FOUND_MARKER}"),
+        "retailOnlyDrawerClose",
+    );
     assert_eq!(raw, None);
     assert_eq!(error.as_deref(), Some(PSQL_NOT_FOUND_ERROR));
     assert_ne!(error.as_deref(), Some("retailOnlyDrawerClose не найдена"));
@@ -176,5 +182,8 @@ fn markers_match_python_side() {
         PSQL_NOT_FOUND_ERROR,
         "psql не найден на кассе: нет в PATH и в /usr/local/bin, /usr/bin, /usr/local/pgsql/bin, /opt/postgresql/*/bin. Проверка не выполнялась"
     );
-    assert_eq!(BOTH_TRANSPORTS_NOTE, "проверены оба подключения: unix-сокет и 127.0.0.1");
+    assert_eq!(
+        BOTH_TRANSPORTS_NOTE,
+        "проверены оба подключения: unix-сокет и 127.0.0.1"
+    );
 }

@@ -22,12 +22,14 @@ impl MonoFont {
         // Клетка: ширина по advance 'M', высота — полный межстрочный
         // интервал без line_gap (экономия вертикали).
         let m = font.rasterize('M', px).0;
-        let line = font.horizontal_line_metrics(px).unwrap_or(fontdue::LineMetrics {
-            ascent: px,
-            descent: -px * 0.25,
-            line_gap: 0.0,
-            new_line_size: px * 1.25,
-        });
+        let line = font
+            .horizontal_line_metrics(px)
+            .unwrap_or(fontdue::LineMetrics {
+                ascent: px,
+                descent: -px * 0.25,
+                line_gap: 0.0,
+                new_line_size: px * 1.25,
+            });
         Ok(Self {
             font,
             cell_w: m.advance_width.ceil() as usize,

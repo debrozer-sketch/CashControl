@@ -74,19 +74,22 @@ pub fn build_write_batch_command(values: &[(&str, &str)]) -> Result<String, Stri
 }
 
 fn validate_key(key: &str) -> Result<(), String> {
-    let ok = !key.is_empty()
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let ok = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if ok {
         Ok(())
     } else {
-        Err(format!("имя свойства {key:?} некорректно: допускаются латинские буквы, цифры и подчёркивания"))
+        Err(format!(
+            "имя свойства {key:?} некорректно: допускаются латинские буквы, цифры и подчёркивания"
+        ))
     }
 }
 
 fn validate_value(value: &str) -> Result<(), String> {
     let ok = !value.is_empty()
         && value.len() <= 200
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c));
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c));
     if ok {
         Ok(())
     } else {
@@ -104,8 +107,13 @@ fn assert_read_only(command: &str) -> Result<(), String> {
             break;
         }
     }
-    for verb in ["update", "insert", "delete", "drop", "alter", "truncate", "create", "grant"] {
-        if lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == verb) {
+    for verb in [
+        "update", "insert", "delete", "drop", "alter", "truncate", "create", "grant",
+    ] {
+        if lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == verb)
+        {
             found.push("команда записи в БД");
             break;
         }
@@ -134,10 +142,9 @@ pub fn clean_error(stderr: &str, exit_code: i32) -> String {
     if text.is_empty() {
         return format!("psql завершился с кодом {exit_code}");
     }
-    if text.len() > ERROR_MAX_LEN {
-        let mut cut = text[..ERROR_MAX_LEN].to_string();
-        cut.push(':');
-        return cut;
+    if text.chars().count() > ERROR_MAX_LEN {
+        let cut: String = text.chars().take(ERROR_MAX_LEN).collect();
+        return format!("{cut}:");
     }
     text
 }
@@ -187,7 +194,8 @@ mod tests {
 
     #[test]
     fn write_batch_is_transactional() {
-        let cmd = build_write_batch_command(&[("DNS1", "77.88.8.8"), ("DNS2", "192.168.0.254")]).unwrap();
+        let cmd =
+            build_write_batch_command(&[("DNS1", "77.88.8.8"), ("DNS2", "192.168.0.254")]).unwrap();
         assert!(cmd.contains("BEGIN; "));
         assert!(cmd.contains(" COMMIT;"));
         assert!(cmd.contains("IS DISTINCT FROM"));
@@ -196,10 +204,18 @@ mod tests {
 
     #[test]
     fn interpret_cases() {
-        let val = ExecOut { exit_code: 0, stdout: "77.88.8.8\n".into(), stderr: String::new() };
+        let val = ExecOut {
+            exit_code: 0,
+            stdout: "77.88.8.8\n".into(),
+            stderr: String::new(),
+        };
         assert_eq!(interpret(&val, "DNS1").unwrap(), "77.88.8.8");
         // пустой вывод при нулевом коде: ключа нет
-        let none = ExecOut { exit_code: 0, stdout: String::new(), stderr: String::new() };
+        let none = ExecOut {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        };
         assert_eq!(interpret(&none, "DNS1").unwrap_err(), "DNS1 не найден");
         // psql нет (127 после маркера)
         let missing = ExecOut {
@@ -207,7 +223,10 @@ mod tests {
             stdout: String::new(),
             stderr: "CASHCONTROL_PSQL_NOT_FOUND\n".into(),
         };
-        assert_eq!(interpret(&missing, "DNS1").unwrap_err(), PSQL_NOT_FOUND_ERROR);
+        assert_eq!(
+            interpret(&missing, "DNS1").unwrap_err(),
+            PSQL_NOT_FOUND_ERROR
+        );
         // ошибка psql + фолбэк сокета
         let err = ExecOut {
             exit_code: 2,

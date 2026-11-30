@@ -1,4 +1,4 @@
-﻿//! Модель экрана — построчный порт pyte.screens.Screen 0.8.2.
+//! Модель экрана — построчный порт pyte.screens.Screen 0.8.2.
 //!
 //! Отличия от pyte только в представлении данных: буфер плотный
 //! (`Vec<Vec<Cell>>` вместо разреженных dict) — семантика та же,
@@ -45,26 +45,26 @@ impl Default for Cell {
 
 impl Cell {
     fn with_data(&self, data: &str) -> Cell {
-        Cell { data: data.to_string(), ..self.clone() }
+        Cell {
+            data: data.to_string(),
+            ..self.clone()
+        }
     }
 
     fn empty_data(&self) -> Cell {
-        Cell { data: String::new(), ..self.clone() }
+        Cell {
+            data: String::new(),
+            ..self.clone()
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Cursor {
     pub x: usize,
     pub y: usize,
     pub attrs: Cell,
     pub hidden: bool,
-}
-
-impl Default for Cursor {
-    fn default() -> Self {
-        Cursor { x: 0, y: 0, attrs: Cell::default(), hidden: false }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +139,10 @@ impl Screen {
     }
 
     pub fn default_char(&self) -> Cell {
-        Cell { reverse: self.mode.contains(&mo::DECSCNM), ..Cell::default() }
+        Cell {
+            reverse: self.mode.contains(&mo::DECSCNM),
+            ..Cell::default()
+        }
     }
 
     pub fn reset(&mut self) {
@@ -178,7 +181,7 @@ impl Screen {
             let extra = columns - self.columns;
             let def = self.default_char();
             for line in &mut self.buffer {
-                line.extend(std::iter::repeat(def.clone()).take(extra));
+                line.extend(std::iter::repeat_n(def.clone(), extra));
             }
         } else if columns < self.columns {
             for line in &mut self.buffer {
@@ -222,7 +225,7 @@ impl Screen {
         };
         // VT102/VT220 требуют регион >= 2 строк, но aptitude и другие
         // полагаются на меньшие — как pyte, практичность выше чистоты.
-        if bottom >= top + 1 {
+        if bottom > top {
             self.margins = Some(Margins { top, bottom });
             self.cursor_position(None, None);
         }
@@ -366,13 +369,17 @@ impl Screen {
             } else if char_width == 0 && is_combining(ch) {
                 if x > 0 {
                     let last = self.buffer[y][x - 1].clone();
-                    let normalized: String =
-                        (last.data.chars().chain(std::iter::once(ch))).collect::<String>().nfc().collect();
+                    let normalized: String = (last.data.chars().chain(std::iter::once(ch)))
+                        .collect::<String>()
+                        .nfc()
+                        .collect();
                     self.buffer[y][x - 1] = last.with_data(&normalized);
                 } else if y > 0 {
                     let last = self.buffer[y - 1][cols - 1].clone();
-                    let normalized: String =
-                        (last.data.chars().chain(std::iter::once(ch))).collect::<String>().nfc().collect();
+                    let normalized: String = (last.data.chars().chain(std::iter::once(ch)))
+                        .collect::<String>()
+                        .nfc()
+                        .collect();
                     self.buffer[y - 1][cols - 1] = last.with_data(&normalized);
                 }
             } else {
@@ -522,8 +529,9 @@ impl Screen {
             dest -= 1;
             line[dest] = line[dest - count].clone();
         }
-        for x in cx..(cx + count).min(cols) {
-            line[x] = def.clone();
+        let end = (cx + count).min(cols);
+        for cell in line.iter_mut().skip(cx).take(end.saturating_sub(cx)) {
+            *cell = def.clone();
         }
     }
 
@@ -536,7 +544,10 @@ impl Screen {
         let mut line = self.buffer[cy].clone();
         for x in cx..cols {
             if x + count <= cols {
-                line[x] = line.get(x + count).cloned().unwrap_or_else(|| self.default_char());
+                line[x] = line
+                    .get(x + count)
+                    .cloned()
+                    .unwrap_or_else(|| self.default_char());
             } else {
                 line[x] = self.default_char();
             }
@@ -562,7 +573,7 @@ impl Screen {
         let cols = self.columns;
         let range: Vec<usize> = match how {
             0 => (cx..cols).collect(),
-            1 => (0..=cx).collect(),
+            1 => (0..(cx + 1).min(cols)).collect(),
             2 => (0..cols).collect(),
             _ => vec![],
         };
@@ -608,13 +619,12 @@ impl Screen {
     }
 
     pub fn ensure_vbounds(&mut self, use_margins: bool) {
-        let (top, bottom) = if (use_margins || self.mode.contains(&mo::DECOM))
-            && self.margins.is_some()
-        {
-            self.margins_or_bounds()
-        } else {
-            (0, self.lines - 1)
-        };
+        let (top, bottom) =
+            if (use_margins || self.mode.contains(&mo::DECOM)) && self.margins.is_some() {
+                self.margins_or_bounds()
+            } else {
+                (0, self.lines - 1)
+            };
         self.cursor.y = self.cursor.y.clamp(top, bottom);
     }
 
@@ -654,11 +664,12 @@ impl Screen {
     pub fn cursor_position(&mut self, line: Option<usize>, column: Option<usize>) {
         let column = column.unwrap_or(1).saturating_sub(1);
         let mut line = line.unwrap_or(1).saturating_sub(1);
-        if self.margins.is_some() && self.mode.contains(&mo::DECOM) {
-            line += self.margins.unwrap().top;
-            let m = self.margins.unwrap();
-            if !(m.top <= line && line <= m.bottom) {
-                return;
+        if self.mode.contains(&mo::DECOM) {
+            if let Some(m) = self.margins {
+                line += m.top;
+                if !(m.top <= line && line <= m.bottom) {
+                    return;
+                }
             }
         }
         self.cursor.x = column;
@@ -721,9 +732,7 @@ impl Screen {
                 replace_fg = Some(color.to_string());
             } else if let Some(color) = g::lookup(g::BG_ANSI, attr) {
                 replace_bg = Some(color.to_string());
-            } else if let Some((_, name, value)) =
-                g::TEXT.iter().find(|&&(k, _, _)| k == attr)
-            {
+            } else if let Some((_, name, value)) = g::TEXT.iter().find(|&&(k, _, _)| k == attr) {
                 replace.push((name, *value));
             } else if let Some(color) = g::lookup(g::FG_AIXTERM, attr) {
                 replace_fg = Some(color.to_string());
@@ -745,11 +754,7 @@ impl Screen {
                             }
                         }
                     } else if n == 2 {
-                        let (r, gr, b) = (
-                            stack.pop(),
-                            stack.pop(),
-                            stack.pop(),
-                        );
+                        let (r, gr, b) = (stack.pop(), stack.pop(), stack.pop());
                         if let (Some(b), Some(gr), Some(r)) = (b, gr, r) {
                             let color = format!("{r:02x}{gr:02x}{b:02x}");
                             if key_fg {
@@ -784,13 +789,15 @@ impl Screen {
 
     pub fn report_device_attributes(&mut self, mode: u32, private: bool) {
         if mode == 0 && !private {
-            self.events.push(Event::WriteProcessInput("\x1b[?6c".to_string()));
+            self.events
+                .push(Event::WriteProcessInput("\x1b[?6c".to_string()));
         }
     }
 
     pub fn report_device_status(&mut self, mode: u32) {
         if mode == 5 {
-            self.events.push(Event::WriteProcessInput("\x1b[0n".to_string()));
+            self.events
+                .push(Event::WriteProcessInput("\x1b[0n".to_string()));
         } else if mode == 6 {
             let x = self.cursor.x + 1;
             let mut y = self.cursor.y + 1;
@@ -811,4 +818,17 @@ fn is_combining(ch: char) -> bool {
     // pyte тоже объединяет не всегда — расхождение возможно только на
     // экзотике, в терминале не встречается.
     char_width(ch) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Screen;
+
+    #[test]
+    fn erase_to_start_at_pending_wrap_cursor() {
+        let mut screen = Screen::new(4, 2);
+        screen.cursor.x = 4;
+        screen.erase_in_line(1);
+        assert_eq!(screen.buffer[0].len(), 4);
+    }
 }

@@ -71,19 +71,13 @@ Name: "startmenuicon"; Description: "Создать ярлык в меню Пу�
 
 [Files]
 ; All files from dist\CashControl\. User data is never part of the payload:
-;   - root data/ and logs/ are purged by build_dist.py before this script runs,
-;     so Inno (which skips empty dirs) won't ship them — settings, keystore and
+;   - root data/ and logs/ are excluded explicitly below (v4 has no python
+;     runtime dirs named data/logs, so a top-level purge + Excludes is safe);
+;     the app recreates data/ on first launch - settings, keystore and
 ;     sessions stay untouched across updates;
-;   - commands/collectors/cash_types/detection are shipped under defaults/ and
-;     the app seeds them only when missing, so custom user commands/settings are
-;     never overwritten by an update (infrastructure/seed_defaults).
-; NOTE: do not add "data"/"logs" masks here: Inno matches them at ANY depth
-; and would also drop the builtin/terminal/data Python package
-; (runtime\app\cashcontrol\builtin\terminal\data\*.py).
-; cc-updater* — мёртвый артефакт прежней системы обновлений: код его не
-; вызывает. Исключён и здесь, и в build_dist.py, чтобы файл не уехал в
-; payload даже если снова появится в soft\.
-Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\Proxies,soft\reinstall,soft\cc-updater*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; NOTE: do NOT run the portable exe from dist\CashControl before compiling -
+; it creates data\ with wizard_completed=true inside the payload.
+Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\Proxies,soft\reinstall,soft\cc-updater*,data\*,logs\*,data,logs"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 ; Start menu shortcut

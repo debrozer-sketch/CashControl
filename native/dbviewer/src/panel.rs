@@ -57,7 +57,11 @@ impl App {
         ui.set_filter_text(t.filter_edit.clone().into());
         ui.set_search_text(t.search_edit.clone().into());
         ui.set_search_cols(ModelRc::new(VecModel::from(
-            t.search_cols.iter().cloned().map(SharedString::from).collect::<Vec<_>>(),
+            t.search_cols
+                .iter()
+                .cloned()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
         )));
         ui.set_search_col_index(t.search_col_idx as i32);
         ui.set_lbl_search(t.lbl_search.clone().into());
@@ -89,7 +93,10 @@ impl App {
         let (dirty, has_pk) = {
             let s = self.st.borrow();
             let t = s.tabs.iter().find(|t| t.id == id).unwrap();
-            (t.grid.dirty(), t.meta.as_ref().is_some_and(|m| !m.pk.is_empty()))
+            (
+                t.grid.dirty(),
+                t.meta.as_ref().is_some_and(|m| !m.pk.is_empty()),
+            )
         };
         let ui = self.ui();
         ui.set_save_enabled(dirty && has_pk);
@@ -121,7 +128,9 @@ impl App {
     pub fn open_load(self: &Rc<Self>, id: u64) {
         let (req, db, seq) = {
             let mut s = self.st.borrow_mut();
-            let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) else { return };
+            let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) else {
+                return;
+            };
             let last20 = Self::is_last20(t.size_idx);
             let (limit, offset, order) = if last20 {
                 (Some(20), 0, PageOrder::LastByPk)
@@ -130,7 +139,10 @@ impl App {
                 (
                     ps,
                     ps.map(|p| (t.page - 1) * p).unwrap_or(0),
-                    t.order.clone().map(PageOrder::By).unwrap_or(PageOrder::None),
+                    t.order
+                        .clone()
+                        .map(PageOrder::By)
+                        .unwrap_or(PageOrder::None),
                 )
             };
             t.seq += 1;
@@ -178,7 +190,10 @@ impl App {
                 });
                 self.update_pagination(id);
                 self.finish_render(id);
-                self.notify(&format!("Не удалось загрузить {}: {m}", table.unwrap_or_default()), ERROR);
+                self.notify(
+                    &format!("Не удалось загрузить {}: {m}", table.unwrap_or_default()),
+                    ERROR,
+                );
             }
             Ok(mut page) => {
                 self.with_tab(id, |t| {
@@ -186,11 +201,17 @@ impl App {
                     if Self::is_last20(t.size_idx) {
                         page.rows.reverse();
                     }
-                    t.grid.set_model(page.meta.columns.clone(), page.meta.pk.clone(), page.rows, readonly);
+                    t.grid.set_model(
+                        page.meta.columns.clone(),
+                        page.meta.pk.clone(),
+                        page.rows,
+                        readonly,
+                    );
                     t.total = page.count;
                     t.truncated = page.truncated;
                     // колонки поиска: «Все колонки» + имена, выбор сохраняется по имени
-                    let names: Vec<String> = page.meta.columns.iter().map(|c| c.name.clone()).collect();
+                    let names: Vec<String> =
+                        page.meta.columns.iter().map(|c| c.name.clone()).collect();
                     let current = t.search_cols.get(t.search_col_idx).cloned();
                     let mut cols = vec!["Все колонки".to_string()];
                     cols.extend(names.iter().cloned());
@@ -262,7 +283,11 @@ impl App {
             }
             match Self::page_size(t.size_idx) {
                 Some(ps) => {
-                    let pages = if t.total > 0 { ((t.total + ps - 1) / ps).max(1) } else { 1 };
+                    let pages = if t.total > 0 {
+                        ((t.total + ps - 1) / ps).max(1)
+                    } else {
+                        1
+                    };
                     t.lbl_page = format!("Стр. {} / {}", t.page, pages);
                     t.prev_en = t.page > 1;
                     t.next_en = t.page < pages;
@@ -278,7 +303,10 @@ impl App {
                 }
             }
             t.lbl_total = if t.truncated {
-                format!("Показаны первые {} из ~{}: остальное — через экспорт CSV/JSON", MAX_TABLE_ROWS, t.total)
+                format!(
+                    "Показаны первые {} из ~{}: остальное — через экспорт CSV/JSON",
+                    MAX_TABLE_ROWS, t.total
+                )
             } else if !t.filter_text.is_empty() || t.quick.is_some() {
                 format!("Найдено строк: {}", t.total)
             } else if t.meta.is_some() {
@@ -334,7 +362,11 @@ impl App {
         let (text, same, cols) = self
             .with_tab(id, |t| {
                 let text = t.filter_edit.trim().to_string();
-                (text.clone(), text == t.filter_text, t.meta.as_ref().map(|m| m.columns.clone()))
+                (
+                    text.clone(),
+                    text == t.filter_text,
+                    t.meta.as_ref().map(|m| m.columns.clone()),
+                )
             })
             .unwrap();
         if same {
@@ -361,7 +393,9 @@ impl App {
     pub fn reset_filter(self: &Rc<Self>) {
         let Some(id) = self.active_id() else { return };
         let dirty_state = self
-            .with_tab(id, |t| !t.filter_text.is_empty() || !t.filter_edit.is_empty() || t.quick.is_some())
+            .with_tab(id, |t| {
+                !t.filter_text.is_empty() || !t.filter_edit.is_empty() || t.quick.is_some()
+            })
             .unwrap();
         let go = move |app: &Rc<App>| {
             app.with_tab(id, |t| {
@@ -466,9 +500,15 @@ impl App {
 
     pub fn header_clicked(self: &Rc<Self>, section: i32) {
         let Some(id) = self.active_id() else { return };
-        let Some(name) = self.with_tab(id, |t| {
-            t.meta.as_ref().and_then(|m| m.columns.get(section as usize)).map(|c| c.name.clone())
-        }).flatten() else {
+        let Some(name) = self
+            .with_tab(id, |t| {
+                t.meta
+                    .as_ref()
+                    .and_then(|m| m.columns.get(section as usize))
+                    .map(|c| c.name.clone())
+            })
+            .flatten()
+        else {
             return;
         };
         self.confirm_discard(id, move |app| {
@@ -477,9 +517,19 @@ impl App {
                     // цикл: нет -> ASC -> DESC -> нет
                     let new = match &t.order {
                         Some(o) if o.column == name => {
-                            if o.desc { None } else { Some(Order { column: name.clone(), desc: true }) }
+                            if o.desc {
+                                None
+                            } else {
+                                Some(Order {
+                                    column: name.clone(),
+                                    desc: true,
+                                })
+                            }
                         }
-                        _ => Some(Order { column: name.clone(), desc: false }),
+                        _ => Some(Order {
+                            column: name.clone(),
+                            desc: false,
+                        }),
                     };
                     t.order = new.clone();
                     new.map(|o| (section as usize, o.desc))
@@ -495,14 +545,12 @@ impl App {
     pub fn go_page(self: &Rc<Self>, delta: i64) {
         let Some(id) = self.active_id() else { return };
         self.confirm_discard(id, move |app| {
-            app.with_tab(id, |t| {
-                match Self::page_size(t.size_idx) {
-                    Some(ps) => {
-                        let pages = ((t.total + ps - 1) / ps).max(1);
-                        t.page = (t.page + delta).clamp(1, pages);
-                    }
-                    None => t.page = 1,
+            app.with_tab(id, |t| match Self::page_size(t.size_idx) {
+                Some(ps) => {
+                    let pages = ((t.total + ps - 1) / ps).max(1);
+                    t.page = (t.page + delta).clamp(1, pages);
                 }
+                None => t.page = 1,
             });
             app.reload(id);
         });
@@ -564,7 +612,9 @@ impl App {
 
     /// Протяжка с зажатой ЛКМ: расширить выделение от якорной строки.
     pub fn cell_dragged(&self, which_console: bool, r: i32, c: i32) {
-        let Some(grid) = self.grid_for(which_console) else { return };
+        let Some(grid) = self.grid_for(which_console) else {
+            return;
+        };
         let (r, c) = (r.max(0) as usize, c.max(0) as usize);
         {
             let mut st = grid.state.borrow_mut();
@@ -579,7 +629,9 @@ impl App {
     /// Открыть ячейку: редактируемая — редактор (длинное значение — в
     /// диалоге-окне, короткое — инлайн), иначе диалог просмотра.
     fn open_cell(&self, which_console: bool, r: usize, c: usize) {
-        let Some(grid) = self.grid_for(which_console) else { return };
+        let Some(grid) = self.grid_for(which_console) else {
+            return;
+        };
         if grid.state.borrow().editable(c) {
             self.open_editor(which_console, r, c);
         } else {
@@ -628,7 +680,11 @@ impl App {
 
     pub fn edit_text_for(&self, which_console: bool, r: i32, c: i32) -> String {
         self.grid_for(which_console)
-            .map(|g| g.state.borrow().cell_text(r.max(0) as usize, c.max(0) as usize))
+            .map(|g| {
+                g.state
+                    .borrow()
+                    .cell_text(r.max(0) as usize, c.max(0) as usize)
+            })
             .unwrap_or_default()
     }
 
@@ -659,7 +715,9 @@ impl App {
     }
 
     pub fn show_cell_dialog(&self, console: bool, r: usize, c: usize) {
-        let Some(g) = self.grid_for(console) else { return };
+        let Some(g) = self.grid_for(console) else {
+            return;
+        };
         let st = g.state.borrow();
         if r >= st.rows.len() || c >= st.columns.len() {
             return;
@@ -687,7 +745,9 @@ impl App {
     /// по объёму текста, многострочный ввод с переносом слов. Сохранение —
     /// Ctrl+Enter, клик мимо окна или потеря фокуса; Esc — отмена.
     pub fn show_edit_popup(&self, console: bool, r: usize, c: usize) {
-        let Some(g) = self.grid_for(console) else { return };
+        let Some(g) = self.grid_for(console) else {
+            return;
+        };
         let st = g.state.borrow();
         if r >= st.rows.len() || c >= st.columns.len() || c >= st.widths.len() {
             return;
@@ -735,7 +795,9 @@ impl App {
     }
 
     pub fn grid_context(self: &Rc<Self>, console: bool, r: i32, c: i32, x: f32, y: f32) {
-        let Some(g) = self.grid_for(console) else { return };
+        let Some(g) = self.grid_for(console) else {
+            return;
+        };
         let (r, c) = (r.max(0) as usize, c.max(0) as usize);
         {
             let mut st = g.state.borrow_mut();
@@ -763,7 +825,9 @@ impl App {
     }
 
     pub fn grid_menu_picked(self: &Rc<Self>, console: bool, r: usize, c: usize, i: usize) {
-        let Some(g) = self.grid_for(console) else { return };
+        let Some(g) = self.grid_for(console) else {
+            return;
+        };
         match i {
             0 => self.show_cell_dialog(console, r, c),
             1 => {
@@ -773,7 +837,10 @@ impl App {
             2 => {
                 let t = {
                     let st = g.state.borrow();
-                    (0..st.columns.len()).map(|cc| st.cell_text(r, cc)).collect::<Vec<_>>().join("\t")
+                    (0..st.columns.len())
+                        .map(|cc| st.cell_text(r, cc))
+                        .collect::<Vec<_>>()
+                        .join("\t")
                 };
                 self.clipboard(&t);
             }
@@ -822,17 +889,23 @@ impl App {
             self.render_dirty(id);
             return;
         }
-        let Some(meta) = self.with_tab(id, |t| t.meta.clone()).flatten() else { return };
+        let Some(meta) = self.with_tab(id, |t| t.meta.clone()).flatten() else {
+            return;
+        };
         let pk_idx: Vec<usize> = meta.pk.iter().filter_map(|p| meta.col_index(p)).collect();
         // группировка по кортежу PK строки (составные ключи поддержаны)
         let mut groups: Vec<RowUpdate> = vec![];
         {
             let st = g.state.borrow();
             for (r, c, v) in edits {
-                let key: Vec<Option<String>> = pk_idx.iter().map(|i| st.rows[r][*i].to_param()).collect();
+                let key: Vec<Option<String>> =
+                    pk_idx.iter().map(|i| st.rows[r][*i].to_param()).collect();
                 match groups.iter_mut().find(|u| u.key == key) {
                     Some(u) => u.cells.push((c, v)),
-                    None => groups.push(RowUpdate { key, cells: vec![(c, v)] }),
+                    None => groups.push(RowUpdate {
+                        key,
+                        cells: vec![(c, v)],
+                    }),
                 }
             }
         }
@@ -842,7 +915,9 @@ impl App {
     pub fn delete_selected(self: &Rc<Self>) {
         let Some(id) = self.active_id() else { return };
         let Some(g) = self.tab_grid(id) else { return };
-        let Some(meta) = self.with_tab(id, |t| t.meta.clone()).flatten() else { return };
+        let Some(meta) = self.with_tab(id, |t| t.meta.clone()).flatten() else {
+            return;
+        };
         if meta.pk.is_empty() {
             return;
         }
@@ -851,17 +926,28 @@ impl App {
             self.notify("Выберите строки для удаления", WARNING);
             return;
         }
-        let (schema, table) = self.with_tab(id, |t| (t.schema.clone(), t.table.clone())).unwrap();
+        let (schema, table) = self
+            .with_tab(id, |t| (t.schema.clone(), t.table.clone()))
+            .unwrap();
         let keys: Vec<Vec<Option<String>>> = {
             let st = g.state.borrow();
             rows.iter()
-                .map(|r| meta.pk.iter().map(|p| st.rows[*r][meta.col_index(p).unwrap()].to_param()).collect())
+                .map(|r| {
+                    meta.pk
+                        .iter()
+                        .map(|p| st.rows[*r][meta.col_index(p).unwrap()].to_param())
+                        .collect()
+                })
                 .collect()
         };
         let n = rows.len();
         self.ask_confirm(
             "Удаление",
-            &format!("Удалить {} строк(и) из {}? Действие необратимо.", n, qtable(&schema, &table)),
+            &format!(
+                "Удалить {} строк(и) из {}? Действие необратимо.",
+                n,
+                qtable(&schema, &table)
+            ),
             "Удалить",
             true,
             move |app| app.run_write(id, WriteKind::Delete(keys)),
@@ -876,7 +962,12 @@ impl App {
                     j.cancel();
                 }
             }
-            (t.schema.clone(), t.table.clone(), t.database.clone(), t.meta.clone())
+            (
+                t.schema.clone(),
+                t.table.clone(),
+                t.database.clone(),
+                t.meta.clone(),
+            )
         }) else {
             return;
         };
@@ -932,12 +1023,24 @@ impl App {
 
     pub fn export(self: &Rc<Self>, fmt_: &'static str) {
         let Some(id) = self.active_id() else { return };
-        let Some((meta, schema, table, db, filter, search, scol, quick, order)) = self.with_tab(id, |t| {
-            t.meta.clone().map(|m| {
-                (m, t.schema.clone(), t.table.clone(), t.database.clone(), t.filter_text.clone(),
-                 t.search_text.clone(), t.search_column.clone(), t.quick, t.order.clone())
+        let Some((meta, schema, table, db, filter, search, scol, quick, order)) = self
+            .with_tab(id, |t| {
+                t.meta.clone().map(|m| {
+                    (
+                        m,
+                        t.schema.clone(),
+                        t.table.clone(),
+                        t.database.clone(),
+                        t.filter_text.clone(),
+                        t.search_text.clone(),
+                        t.search_column.clone(),
+                        t.quick,
+                        t.order.clone(),
+                    )
+                })
             })
-        }).flatten() else {
+            .flatten()
+        else {
             return;
         };
         let Some(path) = rfd::FileDialog::new()
@@ -959,10 +1062,19 @@ impl App {
         };
         self.set_tab_busy(id, true);
         let cols = meta.columns.clone();
+        const EXPORT_LIMIT: i64 = 100_000;
         let h = self.spawn(
             Some(db),
             move |c: &Conn| {
-                let sql = sel_query(&schema, &table, &cols, where_.as_deref(), order.as_ref(), None, None);
+                let sql = sel_query(
+                    &schema,
+                    &table,
+                    &cols,
+                    where_.as_deref(),
+                    order.as_ref(),
+                    Some(EXPORT_LIMIT),
+                    None,
+                );
                 let rows = c.query(&sql)?.rows;
                 let names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
                 csv_io::write_export(&path, fmt_, &names, &rows, true).map_err(crate::db::DbError)
@@ -970,7 +1082,14 @@ impl App {
             move |app, res| {
                 app.set_tab_busy(id, false);
                 match res {
-                    Ok(n) => app.notify(&format!("Экспортировано строк: {n}"), SUCCESS),
+                    Ok(n) => {
+                        let note = if n == EXPORT_LIMIT as usize {
+                            " (достигнут лимит 100000 строк)"
+                        } else {
+                            ""
+                        };
+                        app.notify(&format!("Экспортировано строк: {n}{note}"), SUCCESS)
+                    }
                     Err(m) => app.notify(&format!("Экспорт не удался: {m}"), ERROR),
                 }
             },

@@ -60,47 +60,39 @@ impl Emulator {
         }
     }
 
-    fn active_mut(&mut self) -> &mut Screen {
-        if self.in_alternate {
-            &mut self.alternate
-        } else {
-            &mut self.primary
-        }
-    }
-
     pub fn feed(&mut self, text: &str) {
-        let stream_events = if self.in_alternate {
-            self.stream.feed(text, &mut self.alternate)
-        } else {
-            self.stream.feed(text, &mut self.primary)
-        };
-        for ev in stream_events {
-            match ev {
-                Event::Title(s) => self.pending.push(EmuEvent::Title(s)),
-                Event::Bell => self.pending.push(EmuEvent::Bell),
-                Event::WriteProcessInput(s) => {
-                    self.pending.push(EmuEvent::WriteProcessInput(s))
-                }
-                Event::Keypad(b) => self.pending.push(EmuEvent::Keypad(b)),
-                Event::PrivateMode(m, on) => {
-                    self.handle_private_mode(m, on);
-                    self.pending.push(EmuEvent::PrivateMode(m, on));
+        let mut buf = [0u8; 4];
+        for ch in text.chars() {
+            let piece = ch.encode_utf8(&mut buf);
+            let stream_events = if self.in_alternate {
+                self.stream.feed(piece, &mut self.alternate)
+            } else {
+                self.stream.feed(piece, &mut self.primary)
+            };
+            for ev in stream_events {
+                match ev {
+                    Event::Title(s) => self.pending.push(EmuEvent::Title(s)),
+                    Event::Bell => self.pending.push(EmuEvent::Bell),
+                    Event::WriteProcessInput(s) => {
+                        self.pending.push(EmuEvent::WriteProcessInput(s))
+                    }
+                    Event::Keypad(b) => self.pending.push(EmuEvent::Keypad(b)),
+                    Event::PrivateMode(m, on) => {
+                        self.handle_private_mode(m, on);
+                        self.pending.push(EmuEvent::PrivateMode(m, on));
+                    }
                 }
             }
         }
         // DA/DSR-ответы экранов (python патчил write_process_input).
-        let screen_events: Vec<ScreenEvent> = if self.in_alternate {
-            self.alternate.events.drain(..).collect()
-        } else {
-            self.primary.events.drain(..).collect()
-        };
+        let mut screen_events: Vec<ScreenEvent> = std::mem::take(&mut self.primary.events);
+        screen_events.extend(std::mem::take(&mut self.alternate.events));
         for ev in screen_events {
-            if let ScreenEvent::WriteProcessInput(s) = ev {
-                self.pending.push(EmuEvent::WriteProcessInput(s));
-            }
+            let ScreenEvent::WriteProcessInput(s) = ev;
+            self.pending.push(EmuEvent::WriteProcessInput(s));
         }
         // Уход строк primary за экран -> scrollback.
-        let scrolled: Vec<Vec<Cell>> = self.primary.scrolled_lines.drain(..).collect();
+        let scrolled: Vec<Vec<Cell>> = std::mem::take(&mut self.primary.scrolled_lines);
         for line in scrolled {
             if self.scrollback_max == 0 {
                 continue;

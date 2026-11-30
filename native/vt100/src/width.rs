@@ -112,9 +112,9 @@ static WIDE: &[(u32, u32)] = &[
 ];
 
 fn is_zero_width(c: u32) -> bool {
-    in_ranges(c, &ZERO_WIDTH)
+    in_ranges(c, ZERO_WIDTH)
 }
 
 fn is_wide(c: u32) -> bool {
-    in_ranges(c, &WIDE)
+    in_ranges(c, WIDE)
 }

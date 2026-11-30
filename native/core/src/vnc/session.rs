@@ -62,7 +62,6 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
     let width = client.width;
     let height = client.height;
 
-
     // Стартовый порядок 3.x: формат пикселей, кодирования, полный запрос.
     // Формат анонсируется всегда: серверный дефолт может не совпасть с
     // запрошенной глубиной (bpp8 против 32-битного дефолта x11vnc) —
@@ -170,4 +169,3 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
         cmds: cmd_tx,
     })
 }
-

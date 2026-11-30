@@ -110,7 +110,9 @@ pub fn csv_cell(v: &CellValue, safe: bool) -> String {
         CellValue::Null => String::new(),
         CellValue::Bool(b) => (if *b { "true" } else { "false" }).into(),
         CellValue::Json(j) => py_dumps(j),
-        CellValue::Date(_) | CellValue::Time(_) | CellValue::Timestamp(_) | CellValue::Bytes(_) => fmt(v),
+        CellValue::Date(_) | CellValue::Time(_) | CellValue::Timestamp(_) | CellValue::Bytes(_) => {
+            fmt(v)
+        }
         other => {
             let s = other.as_str();
             if safe && matches!(s.chars().next(), Some('=' | '+' | '-' | '@')) {
@@ -159,7 +161,11 @@ pub fn csv_bytes(names: &[String], rows: &[Vec<CellValue>]) -> Vec<u8> {
     let mut out = vec![0xEF, 0xBB, 0xBF];
     let line = |cells: Vec<String>, out: &mut Vec<u8>| {
         let single = cells.len() == 1;
-        let l = cells.iter().map(|c| csv_field(c, single)).collect::<Vec<_>>().join(";");
+        let l = cells
+            .iter()
+            .map(|c| csv_field(c, single))
+            .collect::<Vec<_>>()
+            .join(";");
         out.extend(l.as_bytes());
         out.extend(b"\r\n");
     };
@@ -184,12 +190,20 @@ pub fn json_text(names: &[String], rows: &[Vec<CellValue>], per_line: bool) -> S
 }
 
 /// Запись файла экспорта. Возвращает число строк.
-pub fn write_export(path: &Path, fmt_: &str, names: &[String], rows: &[Vec<CellValue>], per_line: bool) -> Result<usize, String> {
+pub fn write_export(
+    path: &Path,
+    fmt_: &str,
+    names: &[String],
+    rows: &[Vec<CellValue>],
+    per_line: bool,
+) -> Result<usize, String> {
     let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     if fmt_ == "csv" {
-        f.write_all(&csv_bytes(names, rows)).map_err(|e| e.to_string())?;
+        f.write_all(&csv_bytes(names, rows))
+            .map_err(|e| e.to_string())?;
     } else {
-        f.write_all(json_text(names, rows, per_line).as_bytes()).map_err(|e| e.to_string())?;
+        f.write_all(json_text(names, rows, per_line).as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     Ok(rows.len())
 }
@@ -197,7 +211,12 @@ pub fn write_export(path: &Path, fmt_: &str, names: &[String], rows: &[Vec<CellV
 /// TSV для буфера обмена (`_copy_result`).
 pub fn tsv(rows: &[Vec<CellValue>]) -> String {
     rows.iter()
-        .map(|r| r.iter().map(|v| csv_cell(v, false)).collect::<Vec<_>>().join("\t"))
+        .map(|r| {
+            r.iter()
+                .map(|v| csv_cell(v, false))
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -208,7 +227,10 @@ mod tests {
 
     #[test]
     fn formula_guard() {
-        assert_eq!(csv_cell(&CellValue::Text("=HYPERLINK(1)".into()), true), "'=HYPERLINK(1)");
+        assert_eq!(
+            csv_cell(&CellValue::Text("=HYPERLINK(1)".into()), true),
+            "'=HYPERLINK(1)"
+        );
         assert_eq!(csv_cell(&CellValue::Text("=x".into()), false), "=x");
         assert_eq!(csv_cell(&CellValue::Text("-5".into()), true), "'-5");
         assert_eq!(csv_cell(&CellValue::Null, true), "");
@@ -219,17 +241,29 @@ mod tests {
     fn csv_like_python() {
         let b = csv_bytes(
             &["a".into(), "b".into()],
-            &[vec![CellValue::Text("x;y".into()), CellValue::Text("q\"z".into())], vec![CellValue::Int(1), CellValue::Null]],
+            &[
+                vec![
+                    CellValue::Text("x;y".into()),
+                    CellValue::Text("q\"z".into()),
+                ],
+                vec![CellValue::Int(1), CellValue::Null],
+            ],
         );
         assert_eq!(&b[..3], &[0xEF, 0xBB, 0xBF]);
-        assert_eq!(String::from_utf8(b[3..].to_vec()).unwrap(), "a;b\r\n\"x;y\";\"q\"\"z\"\r\n1;\r\n");
+        assert_eq!(
+            String::from_utf8(b[3..].to_vec()).unwrap(),
+            "a;b\r\n\"x;y\";\"q\"\"z\"\r\n1;\r\n"
+        );
     }
 
     #[test]
     fn json_like_python() {
         let t = json_text(
             &["n".into(), "v".into()],
-            &[vec![CellValue::Text("é".into()), CellValue::Int(1)], vec![CellValue::Null, CellValue::Decimal("1.50".into())]],
+            &[
+                vec![CellValue::Text("é".into()), CellValue::Int(1)],
+                vec![CellValue::Null, CellValue::Decimal("1.50".into())],
+            ],
             true,
         );
         assert_eq!(t, "[{\"n\": \"é\", \"v\": 1},\n{\"n\": null, \"v\": 1.50}]");
@@ -256,7 +290,11 @@ mod tests {
         let r = read_preview(&p, "cp1251", ";").unwrap();
         assert_eq!(r[0][1], "имя");
         let mut n = 0;
-        for_each_row(&p, "cp1251", ";", |_, _| { n += 1; Ok(()) }).unwrap();
+        for_each_row(&p, "cp1251", ";", |_, _| {
+            n += 1;
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(n, 2);
     }
 }

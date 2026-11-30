@@ -7,7 +7,7 @@ use std::time::Duration;
 use russh::client;
 use russh::ChannelMsg;
 
-use crate::session::{SshError, Shared};
+use crate::session::{Shared, SshError};
 
 /// Заголовок файла из source-режима: `C<mode-octal> <size> <name>`.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +27,14 @@ impl ScpHeader {
         let mode = u32::from_str_radix(parts.next()?, 8).ok()?;
         let size = parts.next()?.parse::<u64>().ok()?;
         let name = parts.next()?.to_string();
-        if mode == 0 || mode > 0o7777 {
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+            || mode == 0
+            || mode > 0o7777
+        {
             return None;
         }
         Some(ScpHeader { mode, size, name })
@@ -118,10 +125,7 @@ impl<'a> ScpTransfer<'a> {
         Self { shared }
     }
 
-    async fn open_channel(
-        &self,
-        command: &str,
-    ) -> Result<Channel, SshError> {
+    async fn open_channel(&self, command: &str) -> Result<Channel, SshError> {
         let handle = self
             .shared
             .handle
@@ -141,28 +145,20 @@ impl<'a> ScpTransfer<'a> {
         self.read_ack_from(channel, &[]).await
     }
 
-    async fn read_ack_from(
-        &self,
-        channel: &mut Channel,
-        pre: &[u8],
-    ) -> Result<(), SshError> {
+    async fn read_ack_from(&self, channel: &mut Channel, pre: &[u8]) -> Result<(), SshError> {
         if !pre.is_empty() {
             let code = pre[0];
             let msg = String::from_utf8_lossy(&pre[1..]);
             let msg = msg.trim_end_matches(['\r', '\n']);
             return match ScpWire::ack_meaning(code) {
                 None => Ok(()),
-                Some(level) => Err(SshError::Transport(format!(
-                    "scp: {level}: {msg}"
-                ))),
+                Some(level) => Err(SshError::Transport(format!("scp: {level}: {msg}"))),
             };
         }
         loop {
             let msg = tokio::time::timeout(STEP_TIMEOUT, channel.wait())
                 .await
-                .map_err(|_| {
-                    SshError::Transport("scp: сервер не подтвердил шаг".into())
-                })?;
+                .map_err(|_| SshError::Transport("scp: сервер не подтвердил шаг".into()))?;
             match msg {
                 Some(ChannelMsg::Data { ref data }) if !data.is_empty() => {
                     let code = data[0];
@@ -170,9 +166,7 @@ impl<'a> ScpTransfer<'a> {
                     let msg = msg.trim_end_matches(['\r', '\n']);
                     return match ScpWire::ack_meaning(code) {
                         None => Ok(()),
-                        Some(level) => Err(SshError::Transport(format!(
-                            "scp: {level}: {msg}"
-                        ))),
+                        Some(level) => Err(SshError::Transport(format!("scp: {level}: {msg}"))),
                     };
                 }
                 Some(ChannelMsg::ExtendedData { ref data, .. }) => {
@@ -182,9 +176,7 @@ impl<'a> ScpTransfer<'a> {
                 }
                 Some(ChannelMsg::Eof) => continue,
                 Some(ChannelMsg::Close) | None => {
-                    return Err(SshError::Disconnected(
-                        "scp-канал закрыт сервером".into(),
-                    ))
+                    return Err(SshError::Disconnected("scp-канал закрыт сервером".into()))
                 }
                 Some(_) => continue,
             }
@@ -193,12 +185,7 @@ impl<'a> ScpTransfer<'a> {
 
     /// Загрузка файла на кассу. preserve — время/права (T-команда,
     /// режим из локального файла).
-    pub async fn upload(
-        &self,
-        local: &Path,
-        remote: &str,
-        preserve: bool,
-    ) -> Result<(), SshError> {
+    pub async fn upload(&self, local: &Path, remote: &str, preserve: bool) -> Result<(), SshError> {
         let meta = tokio::fs::metadata(local)
             .await
             .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
@@ -252,9 +239,10 @@ impl<'a> ScpTransfer<'a> {
             .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
         let mut buf = vec![0u8; CHUNK];
         loop {
-            let n = file.read(&mut buf).await.map_err(|e| {
-                SshError::Transport(format!("локальный файл: {e}"))
-            })?;
+            let n = file
+                .read(&mut buf)
+                .await
+                .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
             if n == 0 {
                 break;
             }
@@ -291,9 +279,7 @@ impl<'a> ScpTransfer<'a> {
         while header.is_none() {
             let msg = tokio::time::timeout(STEP_TIMEOUT, channel.wait())
                 .await
-                .map_err(|_| {
-                    SshError::Transport("scp: сервер не прислал заголовок".into())
-                })?;
+                .map_err(|_| SshError::Transport("scp: сервер не прислал заголовок".into()))?;
             match msg {
                 Some(ChannelMsg::Data { ref data }) => {
                     let line = String::from_utf8_lossy(data);
@@ -304,17 +290,13 @@ impl<'a> ScpTransfer<'a> {
                     } else if let Some(h) = ScpHeader::parse(line) {
                         header = Some(h);
                         channel.data(std::io::Cursor::new([0u8])).await?;
-                    } else if line.starts_with("scp:")
-                        || line.starts_with('\\')
-                    {
+                    } else if line.starts_with("scp:") || line.starts_with('\\') {
                         return Err(SshError::Transport(format!("scp: {line}")));
                     }
                 }
                 Some(ChannelMsg::Eof) => continue,
                 Some(ChannelMsg::Close) | None => {
-                    return Err(SshError::Disconnected(
-                        "scp-канал закрыт сервером".into(),
-                    ))
+                    return Err(SshError::Disconnected("scp-канал закрыт сервером".into()))
                 }
                 Some(_) => continue,
             }
@@ -342,9 +324,7 @@ impl<'a> ScpTransfer<'a> {
         while remaining > 0 {
             let msg = tokio::time::timeout(STEP_TIMEOUT, channel.wait())
                 .await
-                .map_err(|_| {
-                    SshError::Transport("scp: тело файла не пришло".into())
-                })?;
+                .map_err(|_| SshError::Transport("scp: тело файла не пришло".into()))?;
             match msg {
                 Some(ChannelMsg::Data { ref data }) => {
                     let take = (data.len() as u64).min(remaining) as usize;
@@ -411,5 +391,19 @@ async fn file_times(path: &Path) -> (i64, i64) {
             (mtime, atime)
         }
         Err(_) => (0, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScpHeader;
+
+    #[test]
+    fn rejects_traversal_names() {
+        assert!(ScpHeader::parse("C0644 1 ../evil").is_none());
+        assert!(ScpHeader::parse("C0644 1 /etc/passwd").is_none());
+        assert!(ScpHeader::parse("C0644 1 sub\\evil").is_none());
+        let ok = ScpHeader::parse("C0644 1 file.txt").unwrap();
+        assert_eq!(ok.name, "file.txt");
     }
 }

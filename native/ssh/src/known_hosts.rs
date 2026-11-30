@@ -76,6 +76,11 @@ impl KnownHosts {
             .collect()
     }
 
+    pub fn has_entry(&self, host: &str, port: u16) -> bool {
+        let expr = host_expr(host, port);
+        self.lines().iter().any(|(e, _)| e == &expr)
+    }
+
     /// Захват межпроцессной блокировки (deadline 2с) на sidecar-файле
     /// `known_hosts.lock` — на Windows rename поверх открытого файла
     /// даёт sharing violation, поэтому lock не держит сам known_hosts.
@@ -133,15 +138,15 @@ impl KnownHosts {
         let mut foreign: Vec<String> = Vec::new();
         let mut replaced = false;
         for (recorded_expr, recorded_key) in self.lines() {
-            if recorded_key == key_openssh {
-                return Ok(()); // дедуп: ключ уже известен под любым хостом
-            }
             if recorded_expr == expr {
+                if recorded_key == key_openssh {
+                    return Ok(());
+                }
                 if !replaced {
                     records.push((expr.clone(), key_openssh.to_string()));
                     replaced = true;
                 }
-                continue; // ротация: старая строка на этот host_expr уходит
+                continue;
             }
             records.push((recorded_expr, recorded_key));
         }
@@ -152,9 +157,7 @@ impl KnownHosts {
         if let Ok(text) = fs::read_to_string(&self.path) {
             for line in text.lines() {
                 let line = line.trim();
-                if !line.is_empty()
-                    && (line.starts_with('|') || line.starts_with('#'))
-                {
+                if !line.is_empty() && (line.starts_with('|') || line.starts_with('#')) {
                     foreign.push(line.to_string());
                 }
             }
@@ -366,5 +369,26 @@ mod tests {
 
         kh.record("10.0.0.9", 22, KEY_B).unwrap();
         assert_eq!(kh.decide("10.0.0.9", 22, KEY_B), HostKeyDecision::Trusted);
+    }
+
+    #[test]
+    fn has_entry_tracks_host_expression() {
+        let dir = temp_dir("has-entry");
+        let path = dir.join("known_hosts");
+        let kh = KnownHosts::new(&path);
+        assert!(!kh.has_entry("10.0.0.5", 22));
+        kh.record("10.0.0.5", 22, KEY_A).unwrap();
+        assert!(kh.has_entry("10.0.0.5", 22));
+        assert!(!kh.has_entry("10.0.0.5", 2222));
+    }
+
+    #[test]
+    fn same_key_on_different_host_is_recorded() {
+        let dir = temp_dir("cloned-images");
+        let path = dir.join("known_hosts");
+        let kh = KnownHosts::new(&path);
+        kh.record("10.0.0.5", 22, KEY_A).unwrap();
+        kh.record("10.0.0.6", 22, KEY_A).unwrap();
+        assert_eq!(kh.decide("10.0.0.6", 22, KEY_A), HostKeyDecision::Trusted);
     }
 }
