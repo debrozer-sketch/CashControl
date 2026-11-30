@@ -1,5 +1,8 @@
 /* ── Единая дизайн-система CashControl 4 ───────────────── */
 :root {
+  --radius-panel: 12px;
+  --radius-control: 8px;
+  --radius-sm: 6px;
   --bg-primary: #ffffff;
   --app-bg: #f6f7fb;
   --bg-rail: #f3f4f8;
@@ -134,13 +137,18 @@ html, body {
 .window-frame {
   display: flex;
   height: 100vh;
+  padding: 8px;
+  gap: 8px;
+  background: var(--app-bg);
 }
 
 /* ── Левый сайдбар ─────────────────────────────────────── */
 .sidebar-rail {
   width: 54px;
   background: var(--bg-rail);
-  border-right: 1px solid var(--border-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -157,7 +165,7 @@ html, body {
 .rail-btn {
   width: 38px;
   height: 38px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-primary);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -181,17 +189,30 @@ html, body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--app-bg);
+  gap: 8px;
+  background: transparent;
 }
 
 /* ── Вкладки ───────────────────────────────────────────── */
 .tab-strip {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   background: var(--bg-topbar);
-  border-bottom: 1px solid var(--border-primary);
+  border: 1px solid var(--border-primary);
+  border-bottom: none;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+.tab-strip::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
 }
 
 .tabs-scroll {
@@ -206,7 +227,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--bg-surface);
   border: 1px solid var(--border-primary);
   color: var(--text-primary);
@@ -258,8 +279,13 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px 6px;
+  padding: 8px 12px 7px;
+  margin-top: -8px;
   background: var(--bg-topbar);
+  border-left: 1px solid var(--border-primary);
+  border-right: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   overflow-x: auto;
 }
 
@@ -280,7 +306,7 @@ html, body {
   width: 34px;
   height: 34px;
   padding: 7px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--bg-surface);
   border: 1px solid var(--border-primary);
   transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease;
@@ -301,9 +327,13 @@ html, body {
 .neon-strip {
   display: var(--neon-display);
   height: 3px;
+  margin: -10px 14px 0;
+  border-radius: 999px;
   background: var(--sunset-gradient);
   background-size: 300% 100%;
   animation: viceRainbow 9s linear infinite;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
   box-shadow: 0 0 10px var(--accent-glow);
 }
 
@@ -323,7 +353,7 @@ html, body {
   50% { box-shadow: 0 0 16px var(--accent-glow), 0 0 6px color-mix(in srgb, var(--accent-secondary) 45%, transparent); }
 }
 
-html[data-theme^="vice"] .main-column {
+html[data-theme^="vice"] .window-frame {
   animation: viceBreathBg 14s ease-in-out infinite;
 }
 html[data-theme^="vice"] .tab-pill.active {
@@ -336,7 +366,7 @@ html[data-theme^="vice"] .tile-btn svg {
   backdrop-filter: blur(6px);
 }
 body.no-animations *,
-body.no-animations .main-column,
+body.no-animations .window-frame,
 body.no-animations .neon-strip,
 body.no-animations .tab-pill.active {
   animation: none !important;
@@ -347,7 +377,7 @@ body.no-animations .tab-pill.active {
 .session-workspace {
   flex: 1;
   min-height: 0;
-  padding: 12px;
+  padding: 2px 0;
   display: flex;
 }
 
@@ -379,7 +409,7 @@ body.no-animations .tab-pill.active {
   overflow: hidden;
   background: var(--vnc-bg);
   border: 1px solid var(--border-primary);
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   box-shadow: var(--shadow-card);
   display: grid;
   place-items: center;
@@ -398,12 +428,12 @@ html[data-theme^="vice"] .vnc-screen {
   gap: 4px;
   border: 1px solid var(--border-primary);
   border-top: 0;
-  border-radius: 0 0 8px 8px;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
 
 .depth-btn {
   border: none;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   font-size: 11px;
   background: transparent;
@@ -425,7 +455,7 @@ html[data-theme^="vice"] .vnc-screen {
 
 .ui-btn {
   padding: 6px 14px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-primary);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -460,18 +490,28 @@ html[data-theme^="vice"] .vnc-screen {
 .info-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  padding: 11px 15px;
+  border-radius: var(--radius-panel);
+  padding: 12px 16px;
   box-shadow: var(--shadow-card);
 }
 
 .info-card h3 {
-  margin: 0 0 8px 0;
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--border-primary);
+  position: relative;
+  margin: 0 0 9px 0;
+  padding-bottom: 6px;
+  border-bottom: none;
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
+}
+.info-card h3::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent-glow) 0%, var(--border-primary) 45%, transparent 100%);
 }
 
 html[data-theme^="vice"] .info-card h3 {
@@ -494,7 +534,7 @@ html[data-theme^="vice"] .info-card h3 {
 
 .fix-btn {
   padding: 3px 11px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-primary);
   background: var(--bg-nested);
   color: var(--text-primary);
@@ -531,7 +571,11 @@ html[data-theme^="vice"] .info-card h3 {
 
 /* ── Статус-бар снизу ──────────────────────────────────── */
 .status-drawer {
-  background: var(--bg-primary);
+  background: var(--bg-topbar);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .status-bar-line {
@@ -590,7 +634,7 @@ html[data-theme^="vice"] .info-card h3 {
   width: 340px;
   background: var(--bg-surface);
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -600,7 +644,7 @@ html[data-theme^="vice"] .info-card h3 {
 .modal-box input, .modal-box select {
   width: 100%;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-primary);
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -630,7 +674,7 @@ html[data-theme^="vice"] .info-card h3 {
 .modal-box textarea {
   width: 100%;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-primary);
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -644,7 +688,7 @@ html[data-theme^="vice"] .info-card h3 {
   z-index: 100;
   min-width: 190px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
   background: var(--bg-surface);
   border: 1px solid var(--border-primary);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
@@ -659,7 +703,7 @@ html[data-theme^="vice"] .info-card h3 {
   color: var(--text-primary);
   text-align: left;
   padding: 6px 10px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   cursor: pointer;
 }
@@ -1053,7 +1097,8 @@ html[data-theme^="vice"] .info-card h3 {
   font-size: 11px;
   color: var(--text-secondary);
   background: var(--bg-secondary);
-  border-top: 1px solid var(--border-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-control);
 }
 .hotkey-hint-strip b {
   color: var(--accent);
