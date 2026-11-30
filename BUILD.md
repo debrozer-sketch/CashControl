@@ -1,88 +1,76 @@
-# CashControl — Build & Release
+# CashControl 4 — сборка и релиз
 
-## Сборка portable-версии
+## Что нужно
 
-Требуется только [uv](https://docs.astral.sh/uv/) и интернет при первой сборке
-(скачивается embedded Python ~11 МБ, кэшируется в `.build_cache/`).
+- Rust stable с тулчейном `x86_64-pc-windows-gnu`
+- [w64devkit](https://github.com/skeeto/w64devkit) — линкер и self-contained CRT (ожидается в `tools\w64devkit\w64devkit\bin`)
+- Inno Setup 6 — только для установщика
 
-```
-build.bat
-```
+Сборка идёт офлайн (`--offline`): зависимости должны лежать в кэше cargo.
 
-или вручную:
+## Переменные окружения (PowerShell)
 
-```
-uv run python scripts/build_dist.py
-```
-
-Результат — `dist\CashControl\`: одна переносимая папка.
-
-```
-CashControl.cmd          ← запуск (pythonw + app/main)
-version.txt, icon.ico
-docs/ data/ logs/ soft/ modules/ defaults/
-runtime/
-  python/                ← embedded CPython + stdlib
-  lib/site-packages.zip  ← чисто-Python зависимости
-  lib/<pkg>/             ← пакеты с расширениями (PySide6, numpy, ...)
-  app/cashcontrol/       ← код программы (.py)
+```powershell
+$env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;D:\<корень>\tools\w64devkit\w64devkit\bin;$env:PATH"
+$env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-gnu"
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained\x86_64-w64-mingw32-gcc.exe"
 ```
 
-`defaults/` — это примеры (commands/collectors/cash_types/detection). Живые
-`commands/`, `collectors/` и т.д. в дистрибутиве НЕ лежат: приложение при
-первом старте копирует из `defaults/` только файлы, которых ещё нет
-(`infrastructure/seed_defaults`). Поэтому обновление никогда не затирает
-пользовательские команды, коллекторы и типы касс.
+## Сборка
 
-Проверка сборки: перенести/переименовать папку → запустить `CashControl.exe`.
-Пользовательские данные (`data/`) создаются при первом запуске и уезжают
-вместе с папкой.
+### Встроенные приложения (native/)
 
-## Инсталлятор (опционально)
-
-Требуется [Inno Setup 6](https://jrsoftware.org/isinfo.php).
-
-```
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" CashControl.iss
+```powershell
+cd native
+cargo build --release --offline -p cc-termui -p cc-files
 ```
 
-Результат: `dist\installer\CashControl-setup-<версия>.exe` (~70 МБ).
+Результат: `native\target\release\cc-termui.exe`, `cc-files.exe`.
+
+### Оболочка (tauri-ui/)
+
+```powershell
+cd tauri-ui\src-tauri
+cargo build --release --offline
+```
+
+Результат: `tauri-ui\src-tauri\target\release\cashcontrol-tauri.exe`.
 
 Особенности:
-- установка per-user в `{localappdata}\Programs\CashControl` — без прав
-  администратора, `data/` остаётся доступной для записи;
-- ярлыки: «Пуск» + рабочий стол (галочка);
-- обновление поверх старой версии — тот же AppId, данные сохраняются;
-- деинсталляция удаляет программу, но оставляет `data/` (настройки);
-- `data/` и `logs/` никогда не попадают в payload инсталлятора
-  (Excludes + purge в build_dist.py) — пароли из тестовой среды не утекут;
-- Пользовательское содержимое `commands/`, `collectors/`, `cash_types/`,
-  `detection/` в payload не кладётся (едут только `defaults/`), поэтому
-  кастомные команды пользователя переживают установку новой версии поверх
-  старой. `soft/` несёт только бинарники (kitty/WinSCP/VNC), личные конфиги
-  (kitty.ini, PUTTY.RND, сессии, ключи) исключены.
 
-## Разработка
+- Фронтенд (`tauri-ui\frontend\*`) вшивается в exe. После правок `app.js` /
+  `styles.css` / `help_data.js` cargo может не заметить изменения — троньте
+  `src\lib.rs` (LastWriteTime) и пересоберите.
+- Иконки: `build.rs` содержит `cargo:rerun-if-changed=icons`, смена
+  `icons\icon.ico` перезапускает кодген ресурсов.
+- Заголовок окна ОС ставится в `lib.rs` (`set_title`), Tauri не синхронизирует
+  `document.title`.
 
+### Портативная сборка (dist\CashControl)
+
+Состав: `CashControl.exe` + `cc-termui.exe` + `cc-files.exe` +
+`WebView2Loader.dll` (обязателен) + `icon.ico` + `version.txt` +
+`docs\screenshots\` + `soft\` + `commands\` + `collectors\` + пустые `data\`.
+
+`data\` создаётся при первом запуске; там лежат настройки, keystore, known_hosts,
+алиасы и журнал. Папку `data\` тестовых запусков в payload не класть.
+
+### Установщик
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" CashControl.iss
 ```
-uv sync                                        # зависимости (CPython 3.12)
-uv run python -m cashcontrol.main              # запуск из исходников
-uv run pytest -q                               # тесты
-uv run ruff check src tests                    # линт (должен быть чистым)
-uv run python scripts/sync_version.py          # версия из version.txt → pyproject/__init__
-```
 
-## Версия и релиз
+Результат: `dist\installer\CashControl-setup-<версия>.exe`.
+Ставится в `%LOCALAPPDATA%\Programs\CashControl` без прав администратора.
 
-1. Правится `version.txt`, затем `uv run python scripts/sync_version.py`.
-2. Коммит + push в ветку.
-3. Публикуемых «апдейтеров» больше нет — распространение = копирование папки.
-   Старые Nuitka/Inno-сценарии удалены (история в git).
+## Версия
 
-## Горячие правки в установленной версии
+Версия живёт в `tauri-ui\src-tauri\Cargo.toml`, `tauri-ui\src-tauri\tauri.conf.json`
+и `version.txt` (формат `4.0.0_alpha_N`). Заголовок окна и справка берут её из пакета.
 
-Код лежит `.py` файлами в `runtime/app/cashcontrol/`. Точечный фикс можно
-внести прямо там; для GUI-модулей из hot-списка (toolbar, dialogs, widgets,
-builtin/vnc/vnc_preview, builtin/db_viewer, builtin/file_manager) — положить
-файл в `modules/<путь>` поверх, оригинал не трогая. Перечитывается при
-следующем запуске.
+## Примечания
+
+- `scripts\build_dist.ps1` устарел (рассчитан на промежуточную схему с cc-app) —
+  portable сейчас собирается вручную по списку выше.
+- Тесты нативных модулей: `cargo test --offline -p cc-ssh -p cc-files` (из `native\`).
