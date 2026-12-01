@@ -235,9 +235,20 @@ function updateKeyboardToolbarState(ip) {
     : `Виртуальная клавиатура только для POS-касс${meta.cashType ? ` (тип: ${meta.cashType})` : " — тип кассы не определён"}`;
 }
 
+function loadCollapsedCards() {
+  try {
+    return JSON.parse(localStorage.getItem("cc_collapsed_cards") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveCollapsedCards(map) {
+  localStorage.setItem("cc_collapsed_cards", JSON.stringify(map));
+}
+
 function renderCards(ip) {
-  const sections = state.tabSections[ip] || [
-    {
+  const sections = state.tabSections[ip] || [    {
       title: "Касса",
       rows: [
         { k: "IP", v: ip, cls: "" },
@@ -246,29 +257,57 @@ function renderCards(ip) {
     },
   ];
 
+  const collapsedMap = loadCollapsedCards();
+
   infoCards.innerHTML = sections
     .map(
-      (sec) => `
-      <div class="info-card">
-        <h3>${sec.title}</h3>
-        ${sec.rows
-          .map(
-            (r) => `
-          <div class="info-line">
-            <span class="info-line-text ${r.cls || ""}"><b>${r.k}:</b> ${r.v}</span>
-            ${r.alias_key ? `<button class="alias-btn" data-alias-key="${r.alias_key}" data-alias-val="${r.v}" title="Переименовать">✎</button>` : ""}
-            ${r.fix ? `<button class="fix-btn" data-fix="${r.fix}">Исправить</button>` : ""}
-          </div>`
-          )
-          .join("")}
-      </div>`
+      (sec) => {
+        const isCollapsed = Boolean(collapsedMap[sec.title]);
+        return `
+      <div class="info-card ${isCollapsed ? "collapsed" : ""}" data-card-title="${String(sec.title).replace(/"/g, "&quot;")}">
+        <div class="info-card-head" title="Свернуть/развернуть раздел">
+          <h3>${sec.title}</h3>
+          <svg class="info-card-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </div>
+        <div class="info-card-body">
+          <div class="info-card-body-inner">
+            ${sec.rows
+              .map(
+                (r) => `
+              <div class="info-line">
+                <span class="info-line-text ${r.cls || ""}"><b>${r.k}:</b> ${r.v}</span>
+                <span style="display:flex;gap:4px;">
+                  ${r.alias_key ? `<button class="fix-btn alias-btn" data-akey="${r.alias_key}" data-cur="${String(r.v).replace(/"/g, "&quot;")}" title="Переименовать устройство (алиас)">✎</button>` : ""}
+                  ${r.fix ? `<button class="fix-btn" data-fix="${r.fix}">Исправить</button>` : ""}
+                </span>
+              </div>`
+              )
+              .join("")}
+          </div>
+        </div>
+      </div>`;
+      }
     )
     .join("");
 
+  infoCards.querySelectorAll(".info-card-head").forEach((head) => {
+    head.onclick = () => {
+      if (window.getSelection?.().toString()) return;
+      const card = head.closest(".info-card");
+      if (!card) return;
+      const title = card.dataset.cardTitle;
+      const collapsed = card.classList.toggle("collapsed");
+      const map = loadCollapsedCards();
+      if (collapsed) map[title] = true;
+      else delete map[title];
+      saveCollapsedCards(map);
+    };
+  });
+
   infoCards.querySelectorAll(".alias-btn").forEach((btn) => {
     btn.onclick = async () => {
-      const key = btn.dataset.aliasKey;
-      const cur = btn.dataset.aliasVal;
+      const key = btn.dataset.akey || btn.dataset.aliasKey;
+      const cur = btn.dataset.cur || btn.dataset.aliasVal;
       if (!invoke || !key) return;
       const name = prompt(
         `Название для «${cur}»\n(пусто — сбросить на автоматическое, Отмена — без изменений):`,

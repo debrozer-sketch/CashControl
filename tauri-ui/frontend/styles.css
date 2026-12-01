@@ -1949,3 +1949,70 @@ html[data-theme^="vice"] .info-card h3 {
 .welcome-keys b {
   color: var(--accent);
 }
+/* ── Сворачиваемые карточки (grid-template-rows) ────────── */
+.info-card-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 9px 0;
+  padding-bottom: 6px;
+  cursor: pointer;
+  transition: margin 0.22s ease, padding 0.22s ease;
+}
+.info-card-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent-glow) 0%, var(--border-primary) 45%, transparent 100%);
+  transition: opacity 0.2s ease;
+}
+.info-card-head h3 {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.info-card-head h3::after {
+  display: none;
+}
+
+.info-card-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease;
+}
+.info-card-head:hover .info-card-chevron {
+  color: var(--accent);
+}
+
+.info-card-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  opacity: 1;
+}
+.info-card-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.info-card.collapsed .info-card-head {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.info-card.collapsed .info-card-head::after {
+  opacity: 0;
+}
+.info-card.collapsed .info-card-chevron {
+  transform: rotate(-90deg);
+}
+.info-card.collapsed .info-card-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
