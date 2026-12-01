@@ -11,7 +11,7 @@ component TabBar inherits Rectangle {
     callback close(int);
     callback add();
     callback menu(int, length, length);
-    height: 34px;
+    height: 38px;
     background: Pal.bg2;
     Rectangle {
         y: parent.height - 1px;
@@ -19,53 +19,63 @@ component TabBar inherits Rectangle {
         background: Pal.sep;
     }
     Flickable {
-        x: 0;
-        width: parent.width - 34px;
-        content-width: root.tabs.length * 168px;
+        x: 6px;
+        y: 5px;
+        width: parent.width - 42px;
+        height: 28px;
+        content-width: root.tabs.length * 174px;
         HorizontalLayout {
             alignment: start;
+            spacing: 6px;
             for t[i] in root.tabs: Rectangle {
                 width: 168px;
-                background: i == root.current ? Pal.bg : ta.has-hover ? Pal.bg3 : transparent;
-                Rectangle {
-                    y: 0px;
-                    height: 2px;
-                    background: i == root.current ? (root.active-zone ? Pal.accent : Pal.sub) : transparent;
-                }
+                height: 28px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: i == root.current
+                    ? (root.active-zone ? Pal.accent : Pal.sub)
+                    : (ta.has-hover ? Pal.sub : Pal.sep);
+                background: i == root.current
+                    ? Pal.bg3
+                    : (ta.has-hover ? Pal.bg3.with-alpha(0.7) : transparent);
+
                 HorizontalLayout {
                     padding-left: 10px;
-                    padding-right: 4px;
+                    padding-right: 6px;
                     spacing: 6px;
-                    Image {
-                        source: t.kind == 1 ? @image-url("icons/server.svg") : t.kind == 2 ? @image-url("icons/server.svg") : @image-url("icons/pc.svg");
-                        colorize: t.kind == 2 ? Pal.warn : Pal.sub;
-                        width: 14px;
-                        height: 14px;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
                         y: (parent.height - self.height) / 2;
+                        border-radius: 3.5px;
+                        background: t.kind == 1 ? Pal.success : t.kind == 2 ? Pal.warn : Pal.sub;
                     }
                     Text {
                         text: t.title;
+                        color: i == root.current ? Pal.fg : Pal.sub;
                         overflow: elide;
                         vertical-alignment: center;
+                        font-size: 12px;
                         font-weight: i == root.current ? 600 : 400;
+                        horizontal-stretch: 1;
                     }
                     Rectangle {
-                        width: 20px;
-                        height: 20px;
+                        width: 18px;
+                        height: 18px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 3px;
+                        border-radius: 9px;
                         background: cta.has-hover ? Pal.sel : transparent;
                         Image {
                             source: @image-url("icons/close.svg");
-                            colorize: Pal.sub;
-                            width: 9px;
-                            height: 9px;
+                            colorize: cta.has-hover ? Pal.accent : Pal.sub;
+                            width: 8px;
+                            height: 8px;
                         }
                         cta := TouchArea { clicked => { root.close(i); } }
                     }
                 }
                 ta := TouchArea {
-                    width: parent.width - 28px;
+                    width: parent.width - 26px;
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
                             if (e.button == PointerEventButton.left) {
@@ -82,10 +92,10 @@ component TabBar inherits Rectangle {
         }
     }
     IconBtn {
-        x: parent.width - 32px;
-        y: 1px;
-        width: 30px;
-        height: 30px;
+        x: parent.width - 33px;
+        y: 5px;
+        width: 28px;
+        height: 28px;
         icon: @image-url("icons/add.svg");
         tip: "Новая вкладка (Ctrl+T)";
         clicked => { root.add(); }

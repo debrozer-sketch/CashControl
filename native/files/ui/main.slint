@@ -12,8 +12,8 @@ component FKey inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked();
-    min-width: 70px;
-    horizontal-stretch: 1;
+    min-width: 84px;
+    horizontal-stretch: 0;
     height: 28px;
     border-radius: 8px;
     border-width: 1px;
@@ -21,6 +21,8 @@ component FKey inherits Rectangle {
     background: !root.enabled ? transparent : ta.pressed ? Pal.bg2 : ta.has-hover ? Pal.bg3 : Pal.bg3.with-alpha(0.6);
     HorizontalLayout {
         alignment: center;
+        padding-left: 10px;
+        padding-right: 10px;
         spacing: 6px;
         Text { text: root.key; color: Pal.accent; font-weight: 700; font-size: 12px; vertical-alignment: center; }
         Text { text: root.label; color: Pal.fg; font-size: 12px; vertical-alignment: center; opacity: root.enabled ? 1.0 : 0.45; }
@@ -254,30 +256,80 @@ export component MainWindow inherits Window {
                     ? @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)
                     : @linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%);
             }
-            // панель инструментов
+            // компактная верхняя панель
             Rectangle {
-                height: 46px;
+                height: 36px;
                 background: Pal.bg2;
                 Rectangle { y: parent.height - 1px; height: 1px; background: Pal.sep; }
                 HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 12px;
-                    padding-top: 7px;
-                    padding-bottom: 7px;
-                    spacing: 8px;
-                    Text { text: "Файлы"; color: Pal.fg; font-size: 18px; font-weight: 600; vertical-alignment: center; }
-                    Rectangle { width: 8px; }
-                    Button { text: "Подключения"; icon: @image-url("icons/plug.svg"); colorize-icon: true; clicked => { root.open-connections(); } }
-                    IconBtn { icon: @image-url("icons/compare.svg"); tip: "Сравнить панели: выделить различия (Ctrl+=)"; clicked => { root.compare-panes(); } }
-                    IconBtn { icon: @image-url("icons/copy.svg"); tip: "Открыть этот путь во второй зоне (Ctrl+Shift+O)"; clicked => { root.mirror-path(); } }
-                    IconBtn { icon: @image-url("icons/sync.svg"); tip: "Поменять зоны местами (Ctrl+U)"; clicked => { root.swap-panes(); } }
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 6px;
+
+                    // Пилюля "Подключения"
+                    Rectangle {
+                        height: 28px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: conn-btn-ta.has-hover ? Pal.accent : Pal.sep;
+                        background: conn-btn-ta.has-hover ? Pal.bg3 : Pal.bg3.with-alpha(0.65);
+                        conn-btn-ta := TouchArea { clicked => { root.open-connections(); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Image {
+                                source: @image-url("icons/plug.svg");
+                                colorize: Pal.accent;
+                                width: 14px;
+                                height: 14px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: "Подключения";
+                                color: Pal.fg;
+                                font-size: 12px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    IconBtn { width: 28px; height: 28px; icon: @image-url("icons/compare.svg"); tip: "Сравнить панели: выделить различия (Ctrl+=)"; clicked => { root.compare-panes(); } }
+                    IconBtn { width: 28px; height: 28px; icon: @image-url("icons/copy.svg"); tip: "Открыть этот путь во второй зоне (Ctrl+Shift+O)"; clicked => { root.mirror-path(); } }
+                    IconBtn { width: 28px; height: 28px; icon: @image-url("icons/sync.svg"); tip: "Поменять зоны местами (Ctrl+U)"; clicked => { root.swap-panes(); } }
+
                     Rectangle { horizontal-stretch: 1; }
-                    Button {
-                        text: root.queue-text;
-                        icon: @image-url("icons/queue.svg");
-                        colorize-icon: true;
-                        primary: root.has-active-jobs;
-                        clicked => { root.toggle-queue(); }
+
+                    // Пилюля "Очередь"
+                    Rectangle {
+                        height: 28px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: root.has-active-jobs ? Pal.accent : (q-btn-ta.has-hover ? Pal.accent : Pal.sep);
+                        background: root.has-active-jobs ? Pal.accent.with-alpha(0.18) : (q-btn-ta.has-hover ? Pal.bg3 : Pal.bg3.with-alpha(0.65));
+                        q-btn-ta := TouchArea { clicked => { root.toggle-queue(); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Image {
+                                source: @image-url("icons/queue.svg");
+                                colorize: root.has-active-jobs ? Pal.accent : Pal.sub;
+                                width: 14px;
+                                height: 14px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: root.queue-text;
+                                color: root.has-active-jobs ? Pal.accent : Pal.fg;
+                                font-size: 12px;
+                                font-weight: root.has-active-jobs ? 600 : 500;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
                 }
             }
@@ -473,7 +525,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding: 5px;
                     spacing: 6px;
-                    alignment: start;
+                    alignment: center;
 
                     if root.ctx-mode == 3 : Rectangle {
                         height: 28px;
