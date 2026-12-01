@@ -164,11 +164,17 @@ function renderTabs() {
 }
 
 function renderWorkspace() {
+  const toolbar = document.querySelector(".action-toolbar");
+  const neon = document.querySelector(".neon-strip");
   if (!state.activeIp) {
     emptyState.classList.remove("hidden");
     sessionSplit.classList.add("hidden");
+    toolbar?.classList.add("hidden");
+    neon?.classList.add("hidden");
     return;
   }
+  toolbar?.classList.remove("hidden");
+  neon?.classList.remove("hidden");
   emptyState.classList.add("hidden");
   sessionSplit.classList.remove("hidden");
   const isVnc = Boolean(state.vncConnected[state.activeIp]);
