@@ -223,6 +223,7 @@ export component Zone inherits Rectangle {
     callback favorites-menu(length, length);
     callback toggle-hidden();
     callback filter-edited(string);
+    callback copy-dir-path();
     callback retry();
     callback focus-main();
     callback list-width-changed(length);
@@ -271,82 +272,125 @@ export component Zone inherits Rectangle {
             add => { root.activate-zone(); root.tab-new(); }
             menu(i, x, y) => { root.activate-zone(); root.tab-menu(i, x, y); }
         }
-        // навигация
+        // единая капсула навигации (Omnibar)
         Rectangle {
-            height: 42px;
+            height: 40px;
             HorizontalLayout {
-                padding: 6px;
-                spacing: 4px;
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/left.svg"); tip: "Назад (Alt+←)"; enabled: root.v.can-back; clicked => { root.activate-zone(); root.go-back(); } }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/right.svg"); tip: "Вперёд (Alt+→)"; enabled: root.v.can-fwd; clicked => { root.activate-zone(); root.go-forward(); } }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/up.svg"); tip: "Вверх (Backspace)"; enabled: root.v.can-up; clicked => { root.activate-zone(); root.go-up(); } }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/home.svg"); tip: "Домашняя папка"; clicked => { root.activate-zone(); root.go-home(); } }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/refresh.svg"); tip: "Обновить (Ctrl+R)"; clicked => { root.activate-zone(); root.refresh(); } }
-                // источник: ПК / сервер
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+
                 Rectangle {
-                    min-width: 120px;
-                    max-width: 200px;
-                    preferred-width: src-t.preferred-width + 46px;
-                    height: 28px;
-                    border-radius: 4px;
-                    border-width: 1px;
-                    border-color: Pal.sep;
-                    background: src-ta.has-hover ? Pal.bg2 : Pal.bg3;
-                    Image {
-                        x: 8px;
-                        y: (parent.height - self.height) / 2;
-                        source: root.v.source-kind == 0 ? @image-url("icons/pc.svg") : @image-url("icons/server.svg");
-                        colorize: root.v.source-kind == 2 ? Pal.warn : Pal.fg;
-                        width: 14px;
-                        height: 14px;
-                    }
-                    src-t := Text {
-                        x: 28px;
-                        width: parent.width - 46px;
-                        text: root.v.source-label;
-                        overflow: elide;
-                        vertical-alignment: center;
-                        font-weight: 600;
-                    }
-                    Text {
-                        x: parent.width - 16px;
-                        text: "▾";
-                        color: Pal.sub;
-                        vertical-alignment: center;
-                    }
-                    src-ta := TouchArea {
-                        clicked => {
-                            root.activate-zone();
-                            root.connection-menu(self.absolute-position.x, self.absolute-position.y + self.height);
-                        }
-                    }
-                }
-                addr := AddressBar {
                     horizontal-stretch: 1;
-                    crumbs: root.crumbs;
-                    path: root.v.path;
-                    activate => { root.activate-zone(); }
-                    submitted(p) => { root.path-submitted(p); root.focus-main(); }
-                    crumb(p) => { root.crumb-clicked(p); }
-                }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/star.svg"); tip: "Избранные папки (Ctrl+D — добавить)"; clicked => { root.activate-zone(); root.favorites-menu(self.absolute-position.x - 220px, self.absolute-position.y + self.height); } }
-                IconBtn { width: 28px; height: 28px; icon: @image-url("icons/eye.svg"); tip: "Скрытые файлы (Ctrl+H)"; checked: root.v.show-hidden; clicked => { root.activate-zone(); root.toggle-hidden(); } }
-                IconBtn {
-                    width: 28px;
-                    height: 28px;
-                    icon: @image-url("icons/filter.svg");
-                    tip: "Фильтр (Ctrl+F)";
-                    checked: root.filter-open || root.v.filter-active;
-                    clicked => {
-                        root.activate-zone();
-                        if (root.filter-open) {
-                            root.filter-text = "";
-                            root.filter-edited("");
-                            root.filter-open = false;
-                            root.focus-main();
-                        } else {
-                            root.filter-open = true;
-                            filter-edit.focus();
+                    height: 30px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: root.v.active ? Pal.accent.with-alpha(0.55) : Pal.sep;
+                    background: Pal.bg;
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 2px;
+
+                        IconBtn {
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            icon: @image-url("icons/left.svg");
+                            tip: "Назад (Alt+←)";
+                            enabled: root.v.can-back;
+                            clicked => { root.activate-zone(); root.go-back(); }
+                        }
+                        IconBtn {
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            icon: @image-url("icons/up.svg");
+                            tip: "Вверх (Backspace)";
+                            enabled: root.v.can-up;
+                            clicked => { root.activate-zone(); root.go-up(); }
+                        }
+
+                        // Компактный переключатель источника (только иконка)
+                        Rectangle {
+                            width: 26px;
+                            height: 24px;
+                            y: 3px;
+                            border-radius: 6px;
+                            background: src-ta.has-hover ? Pal.bg2 : transparent;
+                            Image {
+                                source: root.v.source-kind == 0 ? @image-url("icons/pc.svg") : @image-url("icons/server.svg");
+                                colorize: root.v.source-kind == 1 ? Pal.accent : root.v.source-kind == 2 ? Pal.warn : Pal.sub;
+                                width: 14px;
+                                height: 14px;
+                            }
+                            src-ta := TouchArea {
+                                clicked => {
+                                    root.activate-zone();
+                                    root.connection-menu(self.absolute-position.x, self.absolute-position.y + self.height);
+                                }
+                            }
+                        }
+
+                        // Разделитель
+                        Rectangle {
+                            width: 1px;
+                            height: 16px;
+                            y: 7px;
+                            background: Pal.sep;
+                        }
+
+                        // Хлебные крошки / ввод пути на всю оставшуюся ширину
+                        addr := AddressBar {
+                            y: 1px;
+                            horizontal-stretch: 1;
+                            crumbs: root.crumbs;
+                            path: root.v.path;
+                            activate => { root.activate-zone(); }
+                            submitted(p) => { root.path-submitted(p); root.focus-main(); }
+                            crumb(p) => { root.crumb-clicked(p); }
+                        }
+
+                        IconBtn {
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            icon: @image-url("icons/copy.svg");
+                            tip: "Скопировать путь папки";
+                            clicked => { root.activate-zone(); root.copy-dir-path(); }
+                        }
+                        IconBtn {
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            icon: @image-url("icons/star.svg");
+                            tip: "Избранные папки (Ctrl+D — добавить)";
+                            clicked => {
+                                root.activate-zone();
+                                root.favorites-menu(self.absolute-position.x - 220px, self.absolute-position.y + self.height);
+                            }
+                        }
+                        IconBtn {
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            icon: @image-url("icons/filter.svg");
+                            tip: "Фильтр (Ctrl+F)";
+                            checked: root.filter-open || root.v.filter-active;
+                            clicked => {
+                                root.activate-zone();
+                                if (root.filter-open) {
+                                    root.filter-text = "";
+                                    root.filter-edited("");
+                                    root.filter-open = false;
+                                    root.focus-main();
+                                } else {
+                                    root.filter-open = true;
+                                    filter-edit.focus();
+                                }
+                            }
                         }
                     }
                 }
@@ -583,9 +627,29 @@ export component Zone inherits Rectangle {
             Rectangle { y: 0px; height: 1px; background: Pal.sep; }
             HorizontalLayout {
                 padding-left: 8px;
-                padding-right: 8px;
+                padding-right: 6px;
+                spacing: 8px;
                 Text { text: root.v.summary; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 Text { text: root.v.selected-summary; color: Pal.danger; font-size: Pal.fs-hint; font-weight: 600; vertical-alignment: center; }
+                Rectangle {
+                    height: 18px;
+                    y: 3px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: root.v.show-hidden ? Pal.accent : Pal.sep;
+                    background: root.v.show-hidden ? Pal.accent.with-alpha(0.16) : (hid-ta.has-hover ? Pal.bg3 : transparent);
+                    hid-ta := TouchArea { clicked => { root.activate-zone(); root.toggle-hidden(); } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: root.v.show-hidden ? "Скрытые: вкл" : "Скрытые";
+                            color: root.v.show-hidden ? Pal.accent : Pal.sub;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
             }
         }
     }

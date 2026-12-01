@@ -437,6 +437,20 @@ impl App {
         }
     }
 
+    /// Скопировать путь текущей папки зоны в буфер обмена.
+    pub fn copy_dir_path(self: &Rc<Self>, zone: usize) {
+        let p = {
+            let s = self.st.borrow();
+            s.zones[zone].current().map(|t| t.path.clone())
+        };
+        if let Some(path) = p {
+            match arboard::Clipboard::new().and_then(|mut c| c.set_text(path.clone())) {
+                Ok(()) => self.notify(&format!("Скопирован путь: {path}"), INFO),
+                Err(e) => self.notify(&format!("Буфер обмена недоступен: {e}"), WARNING),
+            }
+        }
+    }
+
     // ---------- цели операций ----------
 
     pub fn targets(&self, zone: usize) -> Vec<(String, Entry)> {

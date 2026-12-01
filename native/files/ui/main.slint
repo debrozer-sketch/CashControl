@@ -76,6 +76,7 @@ export component MainWindow inherits Window {
     callback favorites-menu(int, length, length);
     callback toggle-hidden(int);
     callback filter-edited(int, string);
+    callback copy-dir-path(int);
     callback retry(int);
     // key(text, ctrl, shift, alt, plain)
     callback key(string, bool, bool, bool, bool) -> bool;
@@ -367,6 +368,7 @@ export component MainWindow inherits Window {
                     favorites-menu(x, y) => { root.favorites-menu(0, x, y); }
                     toggle-hidden => { root.toggle-hidden(0); }
                     filter-edited(t) => { root.filter-edited(0, t); }
+                    copy-dir-path => { root.copy-dir-path(0); }
                     retry => { root.retry(0); }
                     focus-main => { fs.focus(); }
                     list-width-changed(w) => { }
@@ -428,6 +430,7 @@ export component MainWindow inherits Window {
                     favorites-menu(x, y) => { root.favorites-menu(1, x, y); }
                     toggle-hidden => { root.toggle-hidden(1); }
                     filter-edited(t) => { root.filter-edited(1, t); }
+                    copy-dir-path => { root.copy-dir-path(1); }
                     retry => { root.retry(1); }
                     focus-main => { fs.focus(); }
                     list-width-changed(w) => { }
