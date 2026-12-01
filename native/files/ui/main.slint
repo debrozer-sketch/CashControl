@@ -154,7 +154,12 @@ export component MainWindow inherits Window {
     in property <bool> view-open;
     in property <string> view-title;
     in property <string> view-notice;
-    in property <string> view-text;
+    in-out property <string> view-text;
+    in-out property <bool> view-editable: false;
+    in-out property <bool> view-dirty: false;
+    in-out property <int> view-enc-idx: 0;
+    in-out property <bool> view-crlf: false;
+    in-out property <bool> view-word-wrap: false;
     in-out property <string> view-search;
     in property <string> view-search-info;
     callback view-copy();
@@ -162,6 +167,11 @@ export component MainWindow inherits Window {
     callback view-close();
     callback view-search-changed(string);
     callback view-refresh();
+    callback view-text-edited(string);
+    callback view-cycle-encoding();
+    callback view-toggle-eol();
+    callback view-save();
+    callback view-open-external();
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -642,7 +652,12 @@ export component MainWindow inherits Window {
         height: root.height;
         title: root.view-title;
         notice: root.view-notice;
-        text: root.view-text;
+        text <=> root.view-text;
+        editable <=> root.view-editable;
+        dirty <=> root.view-dirty;
+        enc-idx <=> root.view-enc-idx;
+        crlf <=> root.view-crlf;
+        word-wrap <=> root.view-word-wrap;
         search <=> root.view-search;
         search-info: root.view-search-info;
         copy => { root.view-copy(); }
@@ -650,6 +665,11 @@ export component MainWindow inherits Window {
         close => { root.view-close(); }
         search-changed(q) => { root.view-search-changed(q); }
         refresh => { root.view-refresh(); }
+        text-edited(t) => { root.view-text-edited(t); }
+        cycle-encoding => { root.view-cycle-encoding(); }
+        toggle-eol => { root.view-toggle-eol(); }
+        save => { root.view-save(); }
+        open-external => { root.view-open-external(); }
     }
     if root.copy-open: CopyDialog {
         width: root.width;

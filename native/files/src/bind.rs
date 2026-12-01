@@ -121,6 +121,12 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_search_changed, |a, q| a
         .view_search_changed(&q.to_string()));
     on!(on_view_refresh, |a| a.view_refresh());
+    on!(on_view_text_edited, |a, t| a
+        .view_text_edited(&t.to_string()));
+    on!(on_view_cycle_encoding, |a| a.view_cycle_encoding());
+    on!(on_view_toggle_eol, |a| a.view_toggle_eol());
+    on!(on_view_save, |a| a.view_save());
+    on!(on_view_open_external, |a| a.view_open_external());
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

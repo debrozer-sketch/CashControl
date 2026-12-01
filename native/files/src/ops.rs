@@ -13,6 +13,77 @@ use crate::pane::*;
 use crate::path;
 use crate::queue::*;
 use crate::transfer::*;
+
+/// Кодировки, доступные в редакторе/просмотрщике.
+pub fn enc_names() -> [&'static str; 5] {
+    ["UTF-8", "UTF-8 BOM", "Windows-1251", "CP866", "KOI8-R"]
+}
+
+pub fn detect_encoding(bytes: &[u8]) -> usize {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        1
+    } else if std::str::from_utf8(bytes).is_ok() {
+        0
+    } else {
+        2
+    }
+}
+
+pub fn decode_with_enc(bytes: &[u8], enc_idx: usize) -> (String, bool) {
+    let body = if enc_idx == 1 && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    };
+    let enc = match enc_idx {
+        0 | 1 => encoding_rs::UTF_8,
+        2 => encoding_rs::WINDOWS_1251,
+        3 => encoding_rs::IBM866,
+        4 => encoding_rs::KOI8_R,
+        _ => encoding_rs::UTF_8,
+    };
+    let (cow, _, _) = enc.decode(body);
+    let raw = cow.into_owned();
+    let is_crlf = raw.contains("\r\n");
+    (raw.replace("\r\n", "\n"), is_crlf)
+}
+
+pub fn encode_with_enc(text: &str, enc_idx: usize, crlf: bool) -> Vec<u8> {
+    let lf = text.replace("\r\n", "\n");
+    let norm = if crlf { lf.replace('\n', "\r\n") } else { lf };
+    let enc = match enc_idx {
+        0 | 1 => encoding_rs::UTF_8,
+        2 => encoding_rs::WINDOWS_1251,
+        3 => encoding_rs::IBM866,
+        4 => encoding_rs::KOI8_R,
+        _ => encoding_rs::UTF_8,
+    };
+    let (cow, _, _) = enc.encode(&norm);
+    if enc_idx == 1 {
+        let mut out = Vec::with_capacity(3 + cow.len());
+        out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+        out.extend_from_slice(&cow);
+        out
+    } else {
+        cow.into_owned()
+    }
+}
+
+async fn write_all_bytes(
+    src: &dyn crate::vfs::FsSource,
+    path: &str,
+    bytes: &[u8],
+) -> crate::vfs::FsResult<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut w = src.open_write(path, 0, true).await?;
+    w.write_all(bytes)
+        .await
+        .map_err(|e| crate::vfs::FsError::other(e.to_string()))?;
+    w.shutdown()
+        .await
+        .map_err(|e| crate::vfs::FsError::other(e.to_string()))?;
+    Ok(())
+}
 use crate::vfs::*;
 use crate::{JobRow, MenuEntry};
 
@@ -1090,18 +1161,22 @@ impl App {
         src: Source,
     ) {
         let binary = bytes.iter().take(8192).any(|b| *b == 0);
-        let (text, enc) = if binary {
+        let (text, enc_note, enc_idx, crlf) = if binary {
             (
                 hex_dump(&bytes[..bytes.len().min(4096)]),
                 "двоичный файл — показан hex первых 4 КБ",
+                0,
+                false,
             )
         } else {
-            decode_text(bytes)
+            let idx = detect_encoding(bytes);
+            let (t, c) = decode_with_enc(bytes, idx);
+            (t, enc_names()[idx], idx, c)
         };
         let notice = format!(
             "{} · {}{}",
             fmt::size(size),
-            enc,
+            enc_note,
             if truncated {
                 " · показан только первый 1 МБ"
             } else {
@@ -1110,13 +1185,18 @@ impl App {
         );
         {
             let mut s = self.st.borrow_mut();
-            s.view_ctx = Some((src, p.to_string(), name.to_string()));
+            s.view_target = Some((src, p.to_string(), name.to_string()));
             s.view_full_text = text;
             s.view_size = size;
+            s.view_raw_bytes = bytes.to_vec();
+            s.view_enc = enc_idx;
+            s.view_crlf = crlf;
         }
         let ui = self.ui();
         ui.set_view_title(format!("{name} — {p}").into());
         ui.set_view_notice(notice.into());
+        ui.set_view_enc_idx(enc_idx as i32);
+        ui.set_view_crlf(crlf);
         let q = ui.get_view_search().to_string();
         self.apply_view_filter(&q);
     }
@@ -1143,7 +1223,7 @@ impl App {
     }
 
     pub fn view_refresh(self: &Rc<Self>) {
-        let Some((src, p, name)) = self.st.borrow().view_ctx.clone() else {
+        let Some((src, p, name)) = self.st.borrow().view_target.clone() else {
             return;
         };
         self.set_status(&format!("Обновление «{name}»…"));
@@ -1174,7 +1254,83 @@ impl App {
     }
 
     pub fn view_edit(self: &Rc<Self>) {
-        let ctx = self.st.borrow().view_ctx.clone();
+        let ui = self.ui();
+        ui.set_view_editable(true);
+        ui.set_view_dirty(false);
+        ui.invoke_focus_main();
+    }
+
+    pub fn view_text_edited(self: &Rc<Self>, t: &str) {
+        self.st.borrow_mut().view_full_text = t.to_string();
+    }
+
+    pub fn view_cycle_encoding(self: &Rc<Self>) {
+        let (enc, raw) = {
+            let mut s = self.st.borrow_mut();
+            s.view_enc = (s.view_enc + 1) % 5;
+            (s.view_enc, s.view_raw_bytes.clone())
+        };
+        let dirty = self.ui().get_view_dirty();
+        if !dirty {
+            let (text, crlf2) = decode_with_enc(&raw, enc);
+            {
+                let mut s = self.st.borrow_mut();
+                s.view_full_text = text;
+                s.view_crlf = crlf2;
+            }
+            let ui = self.ui();
+            ui.set_view_enc_idx(enc as i32);
+            ui.set_view_crlf(crlf2);
+            let q = ui.get_view_search().to_string();
+            self.apply_view_filter(&q);
+        } else {
+            self.ui().set_view_enc_idx(enc as i32);
+        }
+    }
+
+    pub fn view_toggle_eol(self: &Rc<Self>) {
+        let crlf = {
+            let mut s = self.st.borrow_mut();
+            s.view_crlf = !s.view_crlf;
+            s.view_crlf
+        };
+        self.ui().set_view_crlf(crlf);
+    }
+
+    pub fn view_save(self: &Rc<Self>) {
+        let Some((src, p, name)) = self.st.borrow().view_target.clone() else {
+            return;
+        };
+        let text = self.ui().get_view_text().to_string();
+        let (enc, crlf) = {
+            let s = self.st.borrow();
+            (s.view_enc, s.view_crlf)
+        };
+        let bytes = encode_with_enc(&text, enc, crlf);
+        let (s2, p2, b2) = (src.clone(), p.clone(), bytes.clone());
+        self.set_status(&format!("Сохранение «{name}»…"));
+        self.spawn_ui(
+            async move { write_all_bytes(s2.as_ref(), &p2, &b2).await },
+            move |app, r| match r {
+                Err(e) => {
+                    app.notify(&e.msg, ERROR);
+                    app.set_status("");
+                }
+                Ok(()) => {
+                    {
+                        let mut s = app.st.borrow_mut();
+                        s.view_raw_bytes = bytes.clone();
+                    }
+                    app.ui().set_view_dirty(false);
+                    app.notify(&format!("Сохранено: {name}"), SUCCESS);
+                    app.view_refresh();
+                }
+            },
+        );
+    }
+
+    pub fn view_open_external(self: &Rc<Self>) {
+        let ctx = self.st.borrow().view_target.clone();
         self.ui().set_view_open(false);
         if let Some((src, p, name)) = ctx {
             self.edit_file(src, p, name);
@@ -1207,14 +1363,38 @@ impl App {
             self.notify("Выберите файл для правки", INFO);
             return;
         };
-        if size > 50 * 1024 * 1024 {
-            self.notify(
-                "Файл больше 50 МБ — для правки скачайте его копированием (F5)",
-                WARNING,
-            );
+        if size > 4 * 1024 * 1024 {
+            self.notify("Файл больше 4 МБ — открыт внешний редактор", WARNING);
+            self.edit_file(src, p, name);
             return;
         }
-        self.edit_file(src, p, name);
+        self.set_status(&format!("Чтение «{name}» для правки…"));
+        let s2 = src.clone();
+        let p2 = p.clone();
+        self.spawn_ui(
+            async move { read_head(s2.as_ref(), &p2, 4 * 1024 * 1024).await },
+            move |app, r| match r {
+                Err(e) => {
+                    app.notify(&e.msg, ERROR);
+                    app.set_status("");
+                }
+                Ok((bytes, truncated)) => {
+                    if truncated || bytes.iter().take(8192).any(|b| *b == 0) {
+                        app.notify("Файл бинарный или больше 4 МБ — открыт внешний редактор", WARNING);
+                        app.set_status("");
+                        app.edit_file(src, p, name);
+                        return;
+                    }
+                    let ui = app.ui();
+                    ui.set_view_search("".into());
+                    ui.set_view_editable(true);
+                    ui.set_view_dirty(false);
+                    app.apply_view_content(&bytes, truncated, size, &name, &p, src);
+                    ui.set_view_open(true);
+                    app.set_status("");
+                }
+            },
+        );
     }
 
     /// Локальный файл открывается напрямую, удалённый — скачивается во временную

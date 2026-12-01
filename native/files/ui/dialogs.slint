@@ -219,7 +219,12 @@ export component HostKeyDialog inherits Modal {
 export component ViewerDialog inherits Modal {
     in property <string> title;
     in property <string> notice;
-    in property <string> text;
+    in-out property <string> text;
+    in-out property <bool> editable: false;
+    in-out property <bool> dirty: false;
+    in-out property <int> enc-idx: 0;
+    in-out property <bool> crlf: false;
+    in-out property <bool> word-wrap: false;
     in-out property <string> search: "";
     in property <string> search-info: "";
     callback copy();
@@ -227,46 +232,124 @@ export component ViewerDialog inherits Modal {
     callback close();
     callback search-changed(string);
     callback refresh();
-    card-w: 860px;
-    card-h: 600px;
-    VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
-        Text { text: root.title; font-weight: 600; overflow: elide; }
-        Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
-        HorizontalLayout {
-            spacing: 6px;
-            LineEdit {
-                text <=> root.search;
-                placeholder-text: "Поиск / фильтр строк в файле…";
-                font-size: Pal.fs-hint;
-                horizontal-stretch: 1;
-                edited(q) => { root.search-changed(q); }
+    callback text-edited(string);
+    callback cycle-encoding();
+    callback toggle-eol();
+    callback save();
+    callback open-external();
+    card-w: 960px;
+    card-h: 660px;
+    FocusScope {
+        key-pressed(e) => {
+            if (root.editable && e.text == "s" && e.modifiers.control) {
+                root.save();
+                return accept;
             }
-            if root.search-info != "" : Text {
-                text: root.search-info;
-                color: Pal.accent;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-            Button {
-                text: "Обновить";
-                clicked => { root.refresh(); }
-            }
+            return reject;
         }
-        TextEdit {
-            read-only: true;
-            text: root.text;
-            wrap: no-wrap;
-            font-size: 12px;
-            vertical-stretch: 1;
-        }
-        HorizontalLayout {
+        VerticalLayout {
+            padding: 12px;
             spacing: 8px;
-            alignment: end;
-            Button { text: "Копировать"; clicked => { root.copy(); } }
-            Button { text: "Править (F4)"; clicked => { root.edit(); } }
-            Button { text: "Закрыть"; primary: true; clicked => { root.close(); } }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.title + (root.dirty ? " ●" : "");
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    height: 24px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Pal.accent;
+                    background: Pal.bg3.with-alpha(0.6);
+                    enc-ta := TouchArea { clicked => { root.cycle-encoding(); } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: root.enc-idx == 0 ? "UTF-8" : root.enc-idx == 1 ? "UTF-8 BOM"
+                                : root.enc-idx == 2 ? "Win-1251" : root.enc-idx == 3 ? "CP866" : "KOI8-R";
+                            color: Pal.accent;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 24px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Pal.sep;
+                    background: Pal.bg3.with-alpha(0.6);
+                    eol-ta := TouchArea { clicked => { root.toggle-eol(); } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: root.crlf ? "CRLF" : "LF"; color: Pal.fg; font-size: 11px; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 24px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Pal.sep;
+                    background: Pal.bg3.with-alpha(0.6);
+                    wrap-ta := TouchArea { clicked => { root.word-wrap = !root.word-wrap; } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: "Перенос"; color: root.word-wrap ? Pal.accent : Pal.fg; font-size: 11px; vertical-alignment: center; }
+                    }
+                }
+            }
+            Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    text <=> root.search;
+                    placeholder-text: "Поиск / фильтр строк в файле…";
+                    font-size: Pal.fs-hint;
+                    horizontal-stretch: 1;
+                    edited(q) => { root.search-changed(q); }
+                }
+                if root.search-info != "" : Text {
+                    text: root.search-info;
+                    color: Pal.accent;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "Обновить";
+                    clicked => { root.refresh(); }
+                }
+            }
+            TextEdit {
+                read-only: !root.editable;
+                text <=> root.text;
+                wrap: root.word-wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
+                font-size: 12px;
+                vertical-stretch: 1;
+                edited(t) => {
+                    root.dirty = true;
+                    root.text-edited(t);
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                if !root.editable: Button { text: "Копировать"; clicked => { root.copy(); } }
+                if !root.editable: Button { text: "Править (F4)"; clicked => { root.edit(); } }
+                if root.editable: Button { text: "Внешн."; clicked => { root.open-external(); } }
+                if root.editable: Button {
+                    text: "Сохранить (Ctrl+S)";
+                    primary: true;
+                    enabled: root.dirty;
+                    clicked => { root.save(); }
+                }
+                Button { text: "Закрыть"; primary: !root.editable; clicked => { root.close(); } }
+            }
         }
     }
 }
