@@ -557,6 +557,16 @@ async fn db_update_cell(
 
 
 #[tauri::command]
+async fn db_table_meta(
+    ip: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<db_ops::DbTableMetaDto, String> {
+    db_ops::table_meta(&ip, &database, &schema, &table, &data_dir()).await
+}
+
+#[tauri::command]
 async fn db_insert_row(
     ip: String,
     database: String,
@@ -670,6 +680,7 @@ pub fn run() {
             db_query,
             db_update_cell,
             db_insert_row,
+            db_table_meta,
             db_delete_rows,
             get_app_info
         ])

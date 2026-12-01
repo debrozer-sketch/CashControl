@@ -256,3 +256,52 @@ pub async fn insert_row(
         .map_err(|e| format!("Ошибка вставки: {e}"))?;
     Ok(res.affected)
 }
+#[derive(Serialize)]
+pub struct DbTableMetaDto {
+    pub row_estimate: String,
+    pub total_size: String,
+    pub comment: String,
+}
+
+pub async fn table_meta(
+    ip: &str,
+    database: &str,
+    schema: &str,
+    table: &str,
+    data_dir: &Path,
+) -> Result<DbTableMetaDto, String> {
+    if !is_safe_ident(schema) || !is_safe_ident(table) {
+        return Err("Недопустимое имя таблицы".into());
+    }
+    let session = open_db(ip, database, data_dir).await?;
+    let params = [Some(schema.to_string()), Some(table.to_string())];
+    let res = session
+        .query_full(
+            "SELECT \
+               GREATEST(COALESCE(s.n_live_tup, 0), COALESCE(c.reltuples::bigint, 0))::text AS row_est, \
+               pg_size_pretty(pg_total_relation_size(c.oid))::text AS total_size, \
+               COALESCE(obj_description(c.oid, 'pg_class'), '')::text AS comment \
+             FROM pg_class c \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid \
+             WHERE n.nspname = $1::text AND c.relname = $2::text \
+             LIMIT 1",
+            &params,
+        )
+        .await
+        .map_err(|e| format!("Метаданные таблицы: {e}"))?;
+
+    if let Some(r) = res.rows.first() {
+        Ok(DbTableMetaDto {
+            row_estimate: r.first().and_then(format_cell).unwrap_or_else(|| "0".into()),
+            total_size: r.get(1).and_then(format_cell).unwrap_or_else(|| "—".into()),
+            comment: r.get(2).and_then(format_cell).unwrap_or_default(),
+        })
+    } else {
+        Ok(DbTableMetaDto {
+            row_estimate: "0".into(),
+            total_size: "—".into(),
+            comment: String::new(),
+        })
+    }
+}

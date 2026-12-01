@@ -1153,6 +1153,7 @@ function mountStandaloneDb(ip, theme) {
                 <button class="ui-btn" id="dbPrevPage">&lt;</button>
                 <span id="dbPageInfo">Стр. 1</span>
                 <button class="ui-btn" id="dbNextPage">&gt;</button>
+                <button class="ui-btn" id="dbExportCsvBtn" title="Экспорт текущей выборки в CSV">CSV</button>
               </div>
             </div>
             <div class="db-where-bar">
@@ -1172,7 +1173,12 @@ function mountStandaloneDb(ip, theme) {
           <div class="db-sql-panel hidden" id="dbSqlPanel">
             <textarea id="dbSqlInput" placeholder="SELECT * FROM public.sales_management_properties LIMIT 50;"></textarea>
             <div class="db-sql-actions">
-              <span>Ctrl + Enter — выполнить запрос</span>
+              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
+                <span style="white-space:nowrap;">Ctrl + Enter — выполнить</span>
+                <select id="dbSqlHistory" style="max-width:340px;padding:4px 8px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
+                  <option value="">История SQL...</option>
+                </select>
+              </div>
               <button class="ui-btn primary" id="dbRunSqlBtn">Выполнить</button>
             </div>
           </div>
@@ -1356,6 +1362,7 @@ function mountStandaloneDb(ip, theme) {
     dbLimitSelect.value = tab.limitMode;
     renderDbTabs();
     renderTables();
+    loadTableMeta(tab);
     if (tab.lastResult) {
       renderGrid();
     } else {
@@ -1574,7 +1581,11 @@ function mountStandaloneDb(ip, theme) {
     const res = tab.lastResult;
     dbGridTitle.textContent = `${tab.db} · ${tab.schema ? `${tab.schema}.${tab.table}` : tab.title}`;
     dbPageInfo.textContent = `Стр. ${tab.page + 1}`;
-    dbTableInfo.innerHTML = `<b>${escapeHtml(tab.title)}</b><br/>База: ${escapeHtml(tab.db)}<br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}`;
+    const m = tab.tableMeta;
+    const metaHtml = m
+      ? `<br/>Строк (оценка): ${escapeHtml(m.row_estimate)}<br/>Размер: ${escapeHtml(m.total_size)}${m.comment ? `<br/><span style="color:var(--text-secondary);">${escapeHtml(m.comment)}</span>` : ""}`
+      : "";
+    dbTableInfo.innerHTML = `<b>${escapeHtml(tab.title)}</b><br/>База: ${escapeHtml(tab.db)}<br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}${metaHtml}`;
     const lastResult = tab.lastResult;
     const colWidths = tab.colWidths;
     let sortCol = tab.sortCol;
@@ -1957,6 +1968,89 @@ function mountStandaloneDb(ip, theme) {
     }
   };
 
+  const dbSqlHistory = document.getElementById("dbSqlHistory");
+  const SQL_HIST_KEY = "cc_db_sql_history";
+
+  function loadSqlHistory() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(SQL_HIST_KEY) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function renderSqlHistory() {
+    if (!dbSqlHistory) return;
+    const list = loadSqlHistory();
+    dbSqlHistory.innerHTML = `<option value="">История SQL (${list.length})...</option>`;
+    list.forEach((q, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      const shortQ = q.replace(/\s+/g, " ").trim();
+      opt.textContent = shortQ.length > 60 ? shortQ.slice(0, 57) + "..." : shortQ;
+      opt.title = q;
+      dbSqlHistory.appendChild(opt);
+    });
+  }
+
+  function pushSqlHistory(sql) {
+    const clean = String(sql || "").trim();
+    if (!clean) return;
+    const list = loadSqlHistory().filter((x) => x !== clean);
+    list.unshift(clean);
+    localStorage.setItem(SQL_HIST_KEY, JSON.stringify(list.slice(0, 30)));
+    renderSqlHistory();
+  }
+
+  dbSqlHistory?.addEventListener("change", () => {
+    const list = loadSqlHistory();
+    const idx = Number(dbSqlHistory.value);
+    if (!Number.isNaN(idx) && list[idx]) {
+      dbSqlInput.value = list[idx];
+      dbSqlInput.focus();
+    }
+    dbSqlHistory.value = "";
+  });
+
+  renderSqlHistory();
+
+  document.getElementById("dbExportCsvBtn").onclick = () => {
+    const tab = activeTab();
+    if (!tab || !tab.lastResult) return;
+    const { columns, rows } = tab.lastResult;
+    const esc = (v) => {
+      if (v === null || v === undefined) return "";
+      const s = String(v);
+      return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [columns.map(esc).join(",")];
+    for (const r of rows) {
+      lines.push(r.map(esc).join(","));
+    }
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${tab.db}_${tab.table || "sql_result"}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    dbStatus.textContent = `Экспортировано строк: ${rows.length}`;
+  };
+
+  async function loadTableMeta(tab) {
+    if (!tab || tab.isSql || tab.tableMeta || !invoke) return;
+    try {
+      tab.tableMeta = await invoke("db_table_meta", {
+        ip,
+        database: tab.db,
+        schema: tab.schema,
+        table: tab.table,
+      });
+      if (activeTabId === tab.id) renderGrid();
+    } catch (_e) {}
+  }
+
   function runSqlFromConsole() {
     const db = dbSelect.value;
     const id = `sql:${db}`;
@@ -1986,6 +2080,7 @@ function mountStandaloneDb(ip, theme) {
     dbLimitSelect.value = tab.limitMode;
     renderDbTabs();
     renderTables();
+    pushSqlHistory(dbSqlInput.value);
     execSql(dbSqlInput.value, tab);
   }
 
