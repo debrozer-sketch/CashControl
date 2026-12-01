@@ -1143,6 +1143,11 @@ function mountStandaloneDb(ip, theme) {
                 <button class="ui-btn" id="dbAddRowBtn" title="Добавить строку">+</button>
                 <button class="ui-btn" id="dbCloneRowBtn" title="Клонировать выделенную строку" disabled>❐</button>
                 <button class="ui-btn danger" id="dbDeleteRowsBtn" disabled>Удалить строки</button>
+                <label class="db-safe-toggle" title="Накапливать правки перед отправкой в БД">
+                  <input type="checkbox" id="dbSafeModeChk" /> Safe Mode
+                </label>
+                <button class="ui-btn primary hidden" id="dbCommitBtn">Применить (0)</button>
+                <button class="ui-btn hidden" id="dbDiscardBtn">Отменить</button>
                 <input id="dbRowFilter" type="text" placeholder="Фильтр строк..." />
                 <select id="dbLimitSelect" title="Строк на странице" style="padding:4px 6px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
                   <option value="100">100</option>
@@ -1378,6 +1383,8 @@ function mountStandaloneDb(ip, theme) {
         colWidths: {},
         lastResult: null,
         selectedRowPks: new Set(),
+        stagedUpdates: {},
+        stagedDeletes: new Set(),
       };
       dbTabs.push(tab);
     }
@@ -1521,6 +1528,19 @@ function mountStandaloneDb(ip, theme) {
   dbDeleteRowsBtn.onclick = async () => {
     const tab = activeTab();
     if (!tab || tab.selectedRowPks.size === 0 || !invoke || !tab.lastResult) return;
+    const pksToDelete = Array.from(tab.selectedRowPks);
+    if (safeMode) {
+      if (!tab.stagedDeletes) tab.stagedDeletes = new Set();
+      for (const pk of pksToDelete) {
+        if (tab.stagedDeletes.has(pk)) tab.stagedDeletes.delete(pk);
+        else tab.stagedDeletes.add(pk);
+      }
+      tab.selectedRowPks.clear();
+      updateStagedButtons();
+      renderGrid();
+      dbStatus.textContent = `В очереди (Safe Mode): удаление ${tab.stagedDeletes.size} строк`;
+      return;
+    }
     const count = tab.selectedRowPks.size;
     if (!confirm(`Удалить выбранные строки (${count} шт.)?`)) return;
     const cols = tab.lastResult.columns;
@@ -1554,6 +1574,13 @@ function mountStandaloneDb(ip, theme) {
     if (!editCtx || !invoke) return;
     const { schema, table, colName, pkCol, pkVal, rowRef, colIdx } = editCtx;
     const newVal = dbCellNull.checked ? null : dbCellText.value;
+    if (safeMode && editCtx.tab && !editCtx.tab.isSql) {
+      stageCellUpdate(editCtx.tab, editCtx, newVal);
+      dbCellModal.classList.add("hidden");
+      editCtx = null;
+      dbStatus.textContent = `В очереди (Safe Mode): "${colName}"`;
+      return;
+    }
     try {
       await invoke("db_update_cell", {
         ip,
@@ -1663,6 +1690,7 @@ function mountStandaloneDb(ip, theme) {
     const activeTable = tab.isSql ? null : `${tab.schema}.${tab.table}`;
     dbEmptyCenter.classList.add("hidden");
     dbGridCard.classList.remove("hidden");
+    updateStagedButtons();
 
     const dbTableEl = document.getElementById("dbTable");
     const dbColgroup = document.getElementById("dbColgroup");
@@ -1778,6 +1806,9 @@ function mountStandaloneDb(ip, theme) {
       if (pkVal !== null && selectedRowPks.has(pkVal)) {
         tr.classList.add("selected");
       }
+      if (pkVal !== null && tab.stagedDeletes?.has(pkVal)) {
+        tr.classList.add("db-row-deleted");
+      }
       tr.onclick = (e) => {
         if (!activeTable || pkVal === null) return;
         if (!e.ctrlKey && !e.metaKey) {
@@ -1795,11 +1826,17 @@ function mountStandaloneDb(ip, theme) {
       };
       r.forEach((v, ci) => {
         const td = document.createElement("td");
+        const stKey = pkVal !== null ? `${pkVal}::${cols[ci]}` : "";
+        const stUpd = stKey && tab.stagedUpdates?.[stKey];
+        if (stUpd) {
+          td.classList.add("db-cell-dirty");
+          td.title = `Было: ${stUpd.oldVal === null ? "NULL" : stUpd.oldVal}`;
+        }
         if (v === null) {
           td.innerHTML = `<span class="db-null">NULL</span>`;
         } else {
           td.textContent = v;
-          td.title = v;
+          if (!stUpd) td.title = v;
         }
         td.ondblclick = () => {
           const colName = cols[ci];
@@ -1812,6 +1849,7 @@ function mountStandaloneDb(ip, theme) {
             const [schema, table] = activeTable.split(".");
             const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
             editCtx = {
+              tab,
               db: tab.db,
               schema,
               table,
@@ -2002,6 +2040,14 @@ function mountStandaloneDb(ip, theme) {
   };
   document.getElementById("dbCtxSetNull").onclick = async () => {
     if (!ctxCell || ctxCell.tab.isSql || ctxCell.pkVal === null || !invoke) return;
+    if (safeMode) {
+      stageCellUpdate(ctxCell.tab, {
+        pkCol: ctxCell.pkCol, pkVal: ctxCell.pkVal, colName: ctxCell.colName,
+        colIdx: ctxCell.colIdx, rowRef: ctxCell.row,
+      }, null);
+      dbStatus.textContent = `В очереди (Safe Mode): NULL для "${ctxCell.colName}"`;
+      return;
+    }
     try {
       await invoke("db_update_cell", {
         ip,
@@ -2022,6 +2068,16 @@ function mountStandaloneDb(ip, theme) {
   };
   document.getElementById("dbCtxDeleteRow").onclick = async () => {
     if (!ctxCell || ctxCell.tab.isSql || ctxCell.pkVal === null || !invoke) return;
+    const tab = ctxCell.tab;
+    if (safeMode) {
+      if (!tab.stagedDeletes) tab.stagedDeletes = new Set();
+      if (tab.stagedDeletes.has(ctxCell.pkVal)) tab.stagedDeletes.delete(ctxCell.pkVal);
+      else tab.stagedDeletes.add(ctxCell.pkVal);
+      updateStagedButtons();
+      renderGrid();
+      dbStatus.textContent = `В очереди (Safe Mode): удаление ${tab.stagedDeletes.size} строк`;
+      return;
+    }
     if (!confirm(`Удалить строку (${ctxCell.pkCol} = ${ctxCell.pkVal})?`)) return;
     try {
       await invoke("db_delete_rows", {
@@ -2205,6 +2261,7 @@ function mountStandaloneDb(ip, theme) {
           id: tabId, db, schema: "", table: "", title: titleText,
           isSql: true, page: 0, limitMode: "200", sortCol: -1, sortAsc: true,
           rowFilter: "", whereSql: "", colWidths: {}, lastResult: null, selectedRowPks: new Set(),
+          stagedUpdates: {}, stagedDeletes: new Set(),
         };
         dbTabs.push(tab);
       } else {
@@ -2442,6 +2499,126 @@ function mountStandaloneDb(ip, theme) {
       openOmnibar();
     }
   });
+
+  const dbSafeModeChk = document.getElementById("dbSafeModeChk");
+  const dbCommitBtn = document.getElementById("dbCommitBtn");
+  const dbDiscardBtn = document.getElementById("dbDiscardBtn");
+
+  let safeMode = localStorage.getItem("cc_db_safe_mode") !== "0";
+  dbSafeModeChk.checked = safeMode;
+  dbSafeModeChk.onchange = () => {
+    safeMode = dbSafeModeChk.checked;
+    localStorage.setItem("cc_db_safe_mode", safeMode ? "1" : "0");
+    dbStatus.textContent = safeMode
+      ? "Safe Mode включён: правки накапливаются до нажатия «Применить»"
+      : "Safe Mode выключен: правки применяются сразу";
+  };
+
+  function updateStagedButtons() {
+    const tab = activeTab();
+    if (!tab || tab.isSql) {
+      dbCommitBtn.classList.add("hidden");
+      dbDiscardBtn.classList.add("hidden");
+      return;
+    }
+    const updCnt = Object.keys(tab.stagedUpdates || {}).length;
+    const delCnt = (tab.stagedDeletes || new Set()).size;
+    const total = updCnt + delCnt;
+    dbCommitBtn.classList.toggle("hidden", total === 0);
+    dbDiscardBtn.classList.toggle("hidden", total === 0);
+    dbCommitBtn.textContent = `Применить (${total})`;
+  }
+
+  function stageCellUpdate(tab, ctx, newVal) {
+    if (!tab.stagedUpdates) tab.stagedUpdates = {};
+    const key = `${ctx.pkVal}::${ctx.colName}`;
+    const prev = tab.stagedUpdates[key];
+    const origVal = prev ? prev.oldVal : ctx.rowRef[ctx.colIdx];
+    ctx.rowRef[ctx.colIdx] = newVal;
+    if (newVal === origVal) {
+      delete tab.stagedUpdates[key];
+    } else {
+      tab.stagedUpdates[key] = {
+        pkCol: ctx.pkCol,
+        pkVal: ctx.pkVal,
+        colName: ctx.colName,
+        colIdx: ctx.colIdx,
+        oldVal: origVal,
+        newVal,
+        rowRef: ctx.rowRef,
+      };
+    }
+    updateStagedButtons();
+    renderGrid();
+  }
+
+  dbDiscardBtn.onclick = () => {
+    const tab = activeTab();
+    if (!tab) return;
+    for (const u of Object.values(tab.stagedUpdates || {})) {
+      u.rowRef[u.colIdx] = u.oldVal;
+    }
+    tab.stagedUpdates = {};
+    tab.stagedDeletes = new Set();
+    updateStagedButtons();
+    renderGrid();
+    dbStatus.textContent = "Накопленные правки отменены";
+  };
+
+  dbCommitBtn.onclick = async () => {
+    const tab = activeTab();
+    if (!tab || tab.isSql || !invoke) return;
+    const updates = Object.values(tab.stagedUpdates || {});
+    const deletes = Array.from(tab.stagedDeletes || []);
+    if (updates.length === 0 && deletes.length === 0) return;
+
+    const preview = [];
+    for (const u of updates) {
+      const valSql = u.newVal === null ? "NULL" : `'${String(u.newVal).replace(/'/g, "''")}'`;
+      preview.push(`UPDATE "${tab.schema}"."${tab.table}" SET "${u.colName}" = ${valSql} WHERE "${u.pkCol}" = '${u.pkVal}';`);
+    }
+    if (deletes.length > 0) {
+      const pkCol = tab.lastResult.columns.includes("id") ? "id" : tab.lastResult.columns[0];
+      preview.push(`DELETE FROM "${tab.schema}"."${tab.table}" WHERE "${pkCol}" IN (${deletes.map((d) => `'${d}'`).join(", ")});`);
+    }
+
+    if (!confirm(`Применить изменения в БД ${tab.db}?\n\n${preview.slice(0, 12).join("\n")}${preview.length > 12 ? `\n... и ещё ${preview.length - 12}` : ""}`)) {
+      return;
+    }
+
+    try {
+      for (const u of updates) {
+        await invoke("db_update_cell", {
+          ip,
+          database: tab.db,
+          schema: tab.schema,
+          table: tab.table,
+          column: u.colName,
+          newValue: u.newVal,
+          pkColumn: u.pkCol,
+          pkValue: u.pkVal,
+        });
+      }
+      if (deletes.length > 0) {
+        const pkCol = tab.lastResult.columns.includes("id") ? "id" : tab.lastResult.columns[0];
+        await invoke("db_delete_rows", {
+          ip,
+          database: tab.db,
+          schema: tab.schema,
+          table: tab.table,
+          pkColumn: pkCol,
+          pkValues: deletes,
+        });
+      }
+      tab.stagedUpdates = {};
+      tab.stagedDeletes = new Set();
+      updateStagedButtons();
+      dbStatus.textContent = `Применено: ${updates.length} обновлений, ${deletes.length} удалений`;
+      loadTablePage(tab);
+    } catch (e) {
+      dbStatus.textContent = `Ошибка применения: ${e}`;
+    }
+  };
 
   initDb();
 }
