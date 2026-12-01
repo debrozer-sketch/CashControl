@@ -202,6 +202,10 @@ export component MainWindow inherits Window {
         if (zone == 0) { left-zone.edit-address(); } else { right-zone.edit-address(); }
     }
 
+    public function open-filter(zone: int) {
+        if (zone == 0) { left-zone.open-filter(); } else { right-zone.open-filter(); }
+    }
+
     function drag-move(zone: int, x: length, y: length) {
         if (!root.dragging && !root.drag-pending) {
             root.drag-pending = true;

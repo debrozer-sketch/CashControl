@@ -126,6 +126,10 @@ impl App {
                 self.toggle_hidden(z);
                 return true;
             }
+            if ctrl_is(text, 'f') {
+                self.ui().invoke_open_filter(z as i32);
+                return true;
+            }
             if ctrl_is(text, 'a') {
                 self.with_cur(z, |t| t.select_all());
                 self.render_flags(z);

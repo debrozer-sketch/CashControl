@@ -193,6 +193,7 @@ export component Zone inherits Rectangle {
     in property <[Crumb]> crumbs;
     in property <[FileRow]> rows;
     in-out property <string> filter-text;
+    in-out property <bool> filter-open: false;
     callback activate-zone();
     callback tab-activate(int);
     callback tab-close(int);
@@ -230,6 +231,11 @@ export component Zone inherits Rectangle {
 
     public function edit-address() {
         addr.begin-edit();
+    }
+
+    public function open-filter() {
+        root.filter-open = true;
+        filter-edit.focus();
     }
 
     // прокрутка списка так, чтобы курсор был виден
@@ -315,11 +321,32 @@ export component Zone inherits Rectangle {
                 }
                 IconBtn { width: 28px; height: 28px; icon: @image-url("icons/star.svg"); tip: "Избранные папки (Ctrl+D — добавить)"; clicked => { root.activate-zone(); root.favorites-menu(self.absolute-position.x - 220px, self.absolute-position.y + self.height); } }
                 IconBtn { width: 28px; height: 28px; icon: @image-url("icons/eye.svg"); tip: "Скрытые файлы (Ctrl+H)"; checked: root.v.show-hidden; clicked => { root.activate-zone(); root.toggle-hidden(); } }
+                IconBtn {
+                    width: 28px;
+                    height: 28px;
+                    icon: @image-url("icons/filter.svg");
+                    tip: "Фильтр (Ctrl+F)";
+                    checked: root.filter-open || root.v.filter-active;
+                    clicked => {
+                        root.activate-zone();
+                        if (root.filter-open) {
+                            root.filter-text = "";
+                            root.filter-edited("");
+                            root.filter-open = false;
+                            root.focus-main();
+                        } else {
+                            root.filter-open = true;
+                            filter-edit.focus();
+                        }
+                    }
+                }
             }
         }
-        // фильтр
+        // фильтр (скрыт по умолчанию, открывается по Ctrl+F или кнопке)
+        // постоянный элемент: id из if-блока в Slint недоступен снаружи
         Rectangle {
-            height: 30px;
+            visible: root.filter-open || root.v.filter-active;
+            height: (root.filter-open || root.v.filter-active) ? 30px : 0px;
             HorizontalLayout {
                 padding-left: 6px;
                 padding-right: 6px;
@@ -332,12 +359,24 @@ export component Zone inherits Rectangle {
                     height: 14px;
                     y: (parent.height - self.height) / 2;
                 }
-                LineEdit {
+                filter-edit := LineEdit {
                     text <=> root.filter-text;
                     placeholder-text: "Фильтр: подстрока или маска (*.log; *.txt | старый*)";
                     font-size: Pal.fs-hint;
                     edited(t) => { root.filter-edited(t); }
                     accepted(_t) => { root.focus-main(); }
+                }
+                IconBtn {
+                    width: 24px;
+                    height: 24px;
+                    icon: @image-url("icons/close.svg");
+                    tip: "Очистить и скрыть фильтр";
+                    clicked => {
+                        root.filter-text = "";
+                        root.filter-edited("");
+                        root.filter-open = false;
+                        root.focus-main();
+                    }
                 }
             }
         }
