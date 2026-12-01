@@ -316,3 +316,17 @@ pub async fn set_depth(ip: &str, depth_bits: u8) {
         let _ = tx.send(Cmd::SetDepth(map_depth(depth_bits))).await;
     }
 }
+
+/// Пометить кадр как полностью устаревший: следующий poll_frame отдаст
+/// mode 0 (полный кадр), патчи сбрасываются.
+pub fn request_full_frame(ip: &str) {
+    let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
+    if let Some(f) = fb {
+        let mut g = f.lock().expect("fb lock");
+        if g.width > 0 && g.height > 0 && !g.rgba.is_empty() {
+            g.pending_patches.clear();
+            g.full_dirty = true;
+            g.dirty = true;
+        }
+    }
+}

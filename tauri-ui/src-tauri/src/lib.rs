@@ -349,6 +349,11 @@ fn vnc_poll_frame(ip: String) -> Response {
 }
 
 #[tauri::command]
+fn vnc_request_full_frame(ip: String) {
+    vnc_ops::request_full_frame(&ip);
+}
+
+#[tauri::command]
 async fn vnc_disconnect(ip: String) {
     vnc_ops::disconnect(&ip).await;
 }
@@ -679,6 +684,7 @@ pub fn run() {
             vnc_connect,
             vnc_poll_state,
             vnc_poll_frame,
+            vnc_request_full_frame,
             vnc_disconnect,
             vnc_pointer,
             vnc_key,

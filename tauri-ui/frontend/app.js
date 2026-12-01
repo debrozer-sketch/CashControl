@@ -373,6 +373,11 @@ function selectTab(ip) {
   if (!state.tabSections[ip]) {
     refreshCashInfo(ip);
   }
+  if (invoke && state.vncConnected[ip]) {
+    vncCtx.clearRect(0, 0, vncCanvas.width, vncCanvas.height);
+    invoke("vnc_request_full_frame", { ip }).catch(() => {});
+    boostVncPoll();
+  }
 }
 
 function addTab(raw) {
@@ -714,6 +719,9 @@ function applyVncFrameBuffer(canvas, ctx, buf) {
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
+    if (mode === 1) {
+      return false;
+    }
   }
   if (mode === 0) {
     if (buf.byteLength !== 5 + w * h * 4) return false;
@@ -775,6 +783,9 @@ async function vncRafLoop(ts) {
       vncIdleStreak = 0;
     } else {
       vncIdleStreak++;
+      if (buf && buf.byteLength >= 7 && new DataView(buf).getUint8(0) === 1) {
+        invoke("vnc_request_full_frame", { ip }).catch(() => {});
+      }
     }
   } catch (_e) {
     // игнорируем одиночный сбой тика поллинга
@@ -3210,6 +3221,9 @@ function mountStandaloneVnc(ip, theme, defaultDepth) {
         soloIdleStreak = 0;
       } else {
         soloIdleStreak++;
+        if (buf && buf.byteLength >= 7 && new DataView(buf).getUint8(0) === 1) {
+          invoke("vnc_request_full_frame", { ip }).catch(() => {});
+        }
       }
     } catch (_e) {
     } finally {
