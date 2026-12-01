@@ -215,6 +215,20 @@ impl TermKernel {
         self.sel_delta = None;
     }
 
+    /// Двойной клик: выделить слово / путь / IP (Semantic).
+    pub fn start_semantic_selection(&mut self, col: usize, row: usize) {
+        let point = self.point_at(col, row);
+        self.term.selection = Some(Selection::new(SelectionType::Semantic, point, Side::Left));
+        self.sel_delta = None;
+    }
+
+    /// Тройной клик: выделить всю строку целиком (Lines).
+    pub fn start_line_selection(&mut self, col: usize, row: usize) {
+        let point = self.point_at(col, row);
+        self.term.selection = Some(Selection::new(SelectionType::Lines, point, Side::Left));
+        self.sel_delta = None;
+    }
+
     /// Расширить выделение (drag / shift+клик); без выделения — начать.
     pub fn update_selection(&mut self, col: usize, row: usize) {
         let point = self.point_at(col, row);

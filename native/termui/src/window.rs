@@ -776,15 +776,37 @@ fn wire(shared: &TerminalShared) {
         // Клетка нажатия: клик без перетаскивания не пишет в буфер обмена
         // (иначе клик-фокус затирает внешний контент пустотой).
         let press_cell: Arc<Mutex<Option<(usize, usize)>>> = Arc::new(Mutex::new(None));
+        let click_state: Arc<Mutex<(Option<std::time::Instant>, Option<(usize, usize)>, u8)>> =
+            Arc::new(Mutex::new((None, None, 1)));
         if let Some(ui) = shared.weak.upgrade() {
             let press_cell = press_cell.clone();
+            let click_state = click_state.clone();
             ui.on_mouse_press(move |col, row, shift| {
                 let (c, r) = {
                     let mut kernel = k.lock().unwrap();
                     let (cols, rows) = (kernel.size().columns, kernel.size().screen_lines);
                     let (c, r) = clamp_cell(col, row, cols, rows);
+
+                    let count = {
+                        let mut st = click_state.lock().unwrap();
+                        let is_multi = !shift
+                            && st.0
+                                .map(|t| t.elapsed() < std::time::Duration::from_millis(400))
+                                .unwrap_or(false)
+                            && st.1
+                                .map(|(pc, pr)| pr == r && pc.abs_diff(c) <= 1)
+                                .unwrap_or(false);
+                        let next = if is_multi { (st.2 % 3) + 1 } else { 1 };
+                        *st = (Some(std::time::Instant::now()), Some((c, r)), next);
+                        next
+                    };
+
                     if shift {
                         kernel.update_selection(c, r);
+                    } else if count == 2 {
+                        kernel.start_semantic_selection(c, r);
+                    } else if count == 3 {
+                        kernel.start_line_selection(c, r);
                     } else {
                         kernel.start_selection(c, r);
                     }
@@ -811,24 +833,38 @@ fn wire(shared: &TerminalShared) {
                 draw(&w, &f, &k);
             });
         }
-        let k = shared.kernels.clone();
+        let (k, f, w) = (
+            shared.kernels.clone(),
+            shared.fonts.clone(),
+            shared.weak.clone(),
+        );
         if let Some(ui) = shared.weak.upgrade() {
             let press_cell = press_cell.clone();
+            let click_state = click_state.clone();
             ui.on_mouse_release(move |col, row| {
-                let mut kernel = k.lock().unwrap();
-                let (cols, rows) = (kernel.size().columns, kernel.size().screen_lines);
-                let (c, r) = clamp_cell(col, row, cols, rows);
-                let same_cell = *press_cell.lock().unwrap() == Some((c, r));
-                kernel.update_selection(c, r);
-                if same_cell {
-                    // Клик без выделения: снять выделение, буфер не трогать.
-                    kernel.clear_selection();
-                    return;
-                }
-                if let Some(text) = kernel.selection_text() {
-                    if !text.is_empty() {
-                        copy_to_clipboard(&text);
+                let mut should_redraw = false;
+                {
+                    let mut kernel = k.lock().unwrap();
+                    let (cols, rows) = (kernel.size().columns, kernel.size().screen_lines);
+                    let (c, r) = clamp_cell(col, row, cols, rows);
+                    let same_cell = *press_cell.lock().unwrap() == Some((c, r));
+                    let count = click_state.lock().unwrap().2;
+
+                    if !same_cell {
+                        kernel.update_selection(c, r);
                     }
+                    if same_cell && count == 1 {
+                        // Одиночный клик без протяжки: снять выделение, буфер не трогать.
+                        kernel.clear_selection();
+                        should_redraw = true;
+                    } else if let Some(text) = kernel.selection_text() {
+                        if !text.is_empty() {
+                            copy_to_clipboard(&text);
+                        }
+                    }
+                }
+                if should_redraw {
+                    draw(&w, &f, &k);
                 }
             });
         }
