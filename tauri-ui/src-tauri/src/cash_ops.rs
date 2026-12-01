@@ -1578,7 +1578,7 @@ fn winscp_hostkey_arg(ip: &str, port: u16, data_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(data_dir.join("known_hosts")).ok()?;
     let line = text.lines().find(|l| l.split_whitespace().next() == Some(expr.as_str()))?;
     let key = line.splitn(3, ' ').nth(1)?.to_string() + " " + line.splitn(3, ' ').nth(2)?;
-    Some(format!("-hostkey={}", cc_ssh::fingerprint_of_openssh(&key)))
+    Some(format!("-hostkey={}", cc_ssh::winscp_fingerprint_of_openssh(&key)))
 }
 
 fn winscp_url_encode(s: &str) -> String {

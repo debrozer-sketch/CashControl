@@ -377,6 +377,83 @@ pub fn fingerprint_of_openssh(openssh: &str) -> String {
     )
 }
 
+/// Отпечаток в формате WinSCP: `<алгоритм> <бит> <base64-sha256-без-префикса>`.
+/// Эта версия WinSCP не принимает `SHA256:...` без типа ключа и размера
+/// (сравнение строковое: её собственный отпечаток печатается без префикса).
+/// Биты — длина mpint модуля в байтах * 8 (как у ssh-keygen и WinSCP).
+/// Если разобрать блоб не удалось — отдаём новый формат `SHA256:...`
+/// (современные сборки WinSCP понимают его).
+pub fn winscp_fingerprint_of_openssh(openssh: &str) -> String {
+    let Some((_algo_part, blob)) = openssh.split_once(' ') else {
+        return fingerprint_of_openssh(openssh);
+    };
+    let Ok(decoded) = base64_decode_std(blob) else {
+        return fingerprint_of_openssh(openssh);
+    };
+    let mut pos = 0usize;
+    let read_string = |buf: &[u8], pos: &mut usize| -> Option<Vec<u8>> {
+        if buf.len() < *pos + 4 {
+            return None;
+        }
+        let len = u32::from_be_bytes([buf[*pos], buf[*pos + 1], buf[*pos + 2], buf[*pos + 3]]) as usize;
+        *pos += 4;
+        if buf.len() < *pos + len {
+            return None;
+        }
+        let out = buf[*pos..*pos + len].to_vec();
+        *pos += len;
+        Some(out)
+    };
+    let algo = match read_string(&decoded, &mut pos) {
+        Some(a) => String::from_utf8_lossy(&a).to_string(),
+        None => return fingerprint_of_openssh(openssh),
+    };
+    let bits = match algo.as_str() {
+        "ssh-rsa" => {
+            let Some(_e) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            let Some(n) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            // mpint может нести ведущий 0x00 (старший бит) — как ssh-keygen и
+            // WinSCP, считаем биты по значимым байтам модуля.
+            let significant = n.iter().position(|&b| b != 0).map(|i| &n[i..]).unwrap_or(&n);
+            (significant.len() * 8).to_string()
+        }
+        "ssh-ed25519" => {
+            let Some(k) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            (k.len() * 8).to_string()
+        }
+        "ssh-dss" => {
+            let Some(_p) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            let Some(_q) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            let Some(_g) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            let Some(y) = read_string(&decoded, &mut pos) else {
+                return fingerprint_of_openssh(openssh);
+            };
+            (y.len() * 8).to_string()
+        }
+        _ => return fingerprint_of_openssh(openssh),
+    };
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(&decoded);
+    format!(
+        "{} {} {}",
+        algo,
+        bits,
+        data_encoding::BASE64_NOPAD.encode(digest.as_slice())
+    )
+}
+
 /// base64 стандартный (с паддингом) — узкий помощник без зависимости.
 fn base64_decode_std(input: &str) -> Result<Vec<u8>, String> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -968,4 +1045,36 @@ async fn run_streaming(
             .await;
     }
     Ok((exit_code.unwrap_or(-1), ExecResult::decode(&stderr)))
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    const RSA_KEY: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgwCy4oQ7fTCp5GpKTPTD/epy0hpXrFxV2ThjITi7oOblxNst24oP+2TSNNU68u7/4LwHGS+p+Dze/Uvuym3gGrCMNrAOLv7Y4d81ydmf0UB9At6DARnaXg+40U9OF66O/ky0y4X1hKZzuV8iBFzhXY3EI+o577P5YqAlrzlw6ovun7xv";
+    const ED_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPK8Vt4zGz3gxHFcWE3qekb2qcWmxztxbn4WhJ501UNo";
+
+    #[test]
+    fn winscp_format_rsa_1040() {
+        assert_eq!(
+            winscp_fingerprint_of_openssh(RSA_KEY),
+            "ssh-rsa 1040 BqRaB2raZLJOGlchOe1HJ945JfeUOQ4o3ir9TUno8K0"
+        );
+    }
+
+    #[test]
+    fn winscp_format_ed25519() {
+        assert_eq!(
+            winscp_fingerprint_of_openssh(ED_KEY),
+            "ssh-ed25519 256 YRAz1QwP0ywAAooL4uCaTs0E+D6db5Ip7n7CiWIrqDA"
+        );
+    }
+
+    #[test]
+    fn openssh_format_keeps_prefix() {
+        assert_eq!(
+            fingerprint_of_openssh(ED_KEY),
+            "SHA256:YRAz1QwP0ywAAooL4uCaTs0E+D6db5Ip7n7CiWIrqDA"
+        );
+    }
 }
