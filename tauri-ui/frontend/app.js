@@ -1114,6 +1114,7 @@ function mountStandaloneDb(ip, theme) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></svg>
           </button>
           <button class="db-icon-btn" id="dbToggleSqlBtn" title="SQL-консоль (Ctrl+L)">{ }</button>
+          <button class="ui-btn" id="dbOmniBtn" title="Быстрый поиск таблиц и запросов (Ctrl+K)" style="padding:4px 10px;font-size:12px;">Поиск · Ctrl+K</button>
         </div>
       </header>
       <div class="neon-strip"></div>
@@ -1217,6 +1218,12 @@ function mountStandaloneDb(ip, theme) {
         </div>
       </div>
     </div>
+        <div class="modal-backdrop hidden" id="dbOmniModal">
+      <div class="modal-box db-omni-box">
+        <input class="db-omni-input" id="dbOmniInput" type="text" placeholder="Имя таблицы, открытая вкладка или SQL из истории..." />
+        <div class="db-omni-list" id="dbOmniList"></div>
+      </div>
+    </div>
     <div class="ctx-menu hidden" id="dbCellMenu">
       <button class="ctx-item" id="dbCtxFilterVal">Фильтровать по значению</button>
       <button class="ctx-item" id="dbCtxCopyVal">Копировать значение</button>
@@ -1250,6 +1257,7 @@ function mountStandaloneDb(ip, theme) {
   const dbCellMenu = document.getElementById("dbCellMenu");
   let ctxCell = null;
   let allTables = [];
+  const tablesByDb = {};
   let dbTabs = []; // { id, db, schema, table, title, isSql, page, limitMode, sortCol, sortAsc, rowFilter, whereSql, colWidths, lastResult, selectedRowPks }
   let activeTabId = null;
   const dbLimitSelect = document.getElementById('dbLimitSelect');
@@ -1866,6 +1874,7 @@ function mountStandaloneDb(ip, theme) {
     dbStatus.textContent = `Загрузка таблиц ${db}...`;
     try {
       allTables = await invoke("db_list_tables", { ip, database: db });
+      tablesByDb[db] = allTables;
       renderTables();
       dbStatus.textContent = `База ${db}: таблиц ${allTables.length}`;
     } catch (e) {
@@ -2127,6 +2136,137 @@ function mountStandaloneDb(ip, theme) {
     pushSqlHistory(dbSqlInput.value);
     execSql(dbSqlInput.value, tab);
   }
+
+  const dbOmniModal = document.getElementById("dbOmniModal");
+  const dbOmniInput = document.getElementById("dbOmniInput");
+  const dbOmniList = document.getElementById("dbOmniList");
+  let omniItems = [];
+  let omniIdx = 0;
+
+  function buildOmniItems(q) {
+    const query = q.trim().toLowerCase();
+    const out = [];
+
+    for (const t of dbTabs) {
+      const text = `${t.db}.${t.title}`;
+      if (!query || text.toLowerCase().includes(query)) {
+        out.push({
+          title: t.title,
+          tag: `Вкладка · ${t.db}`,
+          run: () => switchDbTab(t.id),
+        });
+      }
+    }
+
+    const dbsOrder = [dbSelect.value, ...Object.keys(tablesByDb).filter((d) => d !== dbSelect.value)];
+    for (const db of dbsOrder) {
+      const list = tablesByDb[db] || [];
+      for (const tbl of list) {
+        const full = `${tbl.schema}.${tbl.name}`;
+        const label = tbl.schema === "public" ? tbl.name : full;
+        if (query && !full.toLowerCase().includes(query) && !db.toLowerCase().includes(query)) continue;
+        const isPin = pinnedTables.has(`${db}:${full}`);
+        out.push({
+          title: isPin ? `★ ${label}` : label,
+          tag: db,
+          pin: isPin,
+          run: async () => {
+            if (db !== dbSelect.value) {
+              dbSelect.value = db;
+              await loadTables();
+            }
+            openTableTab(tbl.schema, tbl.name);
+          },
+        });
+      }
+    }
+
+    for (const sql of loadSqlHistory()) {
+      if (query && !sql.toLowerCase().includes(query)) continue;
+      const shortSql = sql.replace(/\s+/g, " ").trim();
+      out.push({
+        title: shortSql.length > 58 ? shortSql.slice(0, 55) + "..." : shortSql,
+        tag: "SQL",
+        run: () => {
+          dbSqlPanel.classList.remove("hidden");
+          dbToggleSqlBtn.classList.add("active");
+          dbSqlInput.value = sql;
+          dbSqlInput.focus();
+        },
+      });
+    }
+
+    return out.slice(0, 40);
+  }
+
+  function renderOmniList() {
+    omniItems = buildOmniItems(dbOmniInput.value);
+    if (omniIdx >= omniItems.length) omniIdx = 0;
+    dbOmniList.innerHTML = "";
+    if (omniItems.length === 0) {
+      dbOmniList.innerHTML = `<div style="padding:12px;color:var(--text-secondary);font-size:12px;">Ничего не найдено</div>`;
+      return;
+    }
+    omniItems.forEach((it, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "db-omni-item" + (idx === omniIdx ? " active" : "");
+      btn.innerHTML = `<span>${escapeHtml(it.title)}</span><span class="db-omni-tag">${escapeHtml(it.tag)}</span>`;
+      btn.onclick = () => {
+        dbOmniModal.classList.add("hidden");
+        it.run();
+      };
+      dbOmniList.appendChild(btn);
+    });
+    dbOmniList.querySelector(".db-omni-item.active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function openOmnibar() {
+    dbOmniInput.value = "";
+    omniIdx = 0;
+    renderOmniList();
+    dbOmniModal.classList.remove("hidden");
+    dbOmniInput.focus();
+  }
+
+  document.getElementById("dbOmniBtn")?.addEventListener("click", openOmnibar);
+  dbOmniModal.addEventListener("click", (e) => {
+    if (e.target === dbOmniModal) dbOmniModal.classList.add("hidden");
+  });
+  dbOmniInput.addEventListener("input", () => {
+    omniIdx = 0;
+    renderOmniList();
+  });
+  dbOmniInput.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (omniItems.length) {
+        omniIdx = (omniIdx + 1) % omniItems.length;
+        renderOmniList();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (omniItems.length) {
+        omniIdx = (omniIdx - 1 + omniItems.length) % omniItems.length;
+        renderOmniList();
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (omniItems[omniIdx]) {
+        dbOmniModal.classList.add("hidden");
+        omniItems[omniIdx].run();
+      }
+    } else if (e.key === "Escape") {
+      dbOmniModal.classList.add("hidden");
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
+      e.preventDefault();
+      openOmnibar();
+    }
+  });
 
   initDb();
 }
