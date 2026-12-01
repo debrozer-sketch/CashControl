@@ -193,17 +193,23 @@ html, body {
   background: transparent;
 }
 
-/* ── Вкладки ───────────────────────────────────────────── */
+/* ── Верхняя панель: вкладки + тулбар ──────────────────── */
+.topbar-box {
+  background: var(--bg-topbar);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel, 12px);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
 .tab-strip {
   position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  background: var(--bg-topbar);
-  border: 1px solid var(--border-primary);
-  border-bottom: none;
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: transparent;
+  border: none;
 }
 .tab-strip::after {
   content: "";
@@ -213,6 +219,36 @@ html, body {
   bottom: 0;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
+  transition: opacity 0.2s ease;
+}
+.topbar-box.collapsed .tab-strip::after {
+  opacity: 0;
+}
+
+.toolbar-toggle-btn {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control, 8px);
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.24s ease;
+}
+.toolbar-toggle-btn svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.24s ease;
+}
+.toolbar-toggle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.topbar-box.collapsed .toolbar-toggle-btn svg {
+  transform: rotate(180deg);
 }
 
 .tabs-scroll {
@@ -280,13 +316,25 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 8px 12px 7px;
-  margin-top: -8px;
-  background: var(--bg-topbar);
-  border-left: 1px solid var(--border-primary);
-  border-right: 1px solid var(--border-primary);
-  border-bottom: 1px solid var(--border-primary);
-  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+  max-height: 76px;
+  opacity: 1;
+  transform: translateY(0);
+  background: transparent;
+  border: none;
   overflow-x: auto;
+  overflow-y: hidden;
+  transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.2s ease,
+              padding 0.26s ease,
+              transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.topbar-box.collapsed .action-toolbar {
+  max-height: 0;
+  opacity: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
 }
 
 .tile-btn {
@@ -327,7 +375,7 @@ html, body {
 .neon-strip {
   display: var(--neon-display);
   height: 3px;
-  margin: -10px 14px 0;
+  margin: -6px 14px 0;
   border-radius: 999px;
   background: var(--sunset-gradient);
   background-size: 300% 100%;

@@ -163,17 +163,36 @@ function renderTabs() {
   renderWorkspace();
 }
 
+const topbarBox = document.getElementById("topbarBox");
+const btnToggleToolbar = document.getElementById("btnToggleToolbar");
+let userCollapsedToolbar = localStorage.getItem("cc_toolbar_collapsed") === "1";
+
+function syncToolbarState() {
+  const hasCash = Boolean(state.activeIp && state.tabs.length > 0);
+  if (btnToggleToolbar) {
+    btnToggleToolbar.classList.toggle("hidden", !hasCash);
+  }
+  if (topbarBox) {
+    const shouldCollapse = !hasCash || userCollapsedToolbar;
+    topbarBox.classList.toggle("collapsed", shouldCollapse);
+  }
+}
+
+btnToggleToolbar?.addEventListener("click", () => {
+  userCollapsedToolbar = !userCollapsedToolbar;
+  localStorage.setItem("cc_toolbar_collapsed", userCollapsedToolbar ? "1" : "0");
+  syncToolbarState();
+});
+
 function renderWorkspace() {
-  const toolbar = document.querySelector(".action-toolbar");
+  syncToolbarState();
   const neon = document.querySelector(".neon-strip");
   if (!state.activeIp) {
     emptyState.classList.remove("hidden");
     sessionSplit.classList.add("hidden");
-    toolbar?.classList.add("hidden");
     neon?.classList.add("hidden");
     return;
   }
-  toolbar?.classList.remove("hidden");
   neon?.classList.remove("hidden");
   emptyState.classList.add("hidden");
   sessionSplit.classList.remove("hidden");
