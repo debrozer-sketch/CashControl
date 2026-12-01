@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "cashcontrol-tauri"
-version = "4.0.0-alpha.6"
+version = "4.0.0-beta"
 dependencies = [
  "cc-core",
  "cc-crypto",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "cc-core"
-version = "4.0.0-alpha.1"
+version = "4.0.0-beta"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "cc-crypto"
-version = "4.0.0-alpha.1"
+version = "4.0.0-beta"
 dependencies = [
  "aes",
  "base64 0.22.1",

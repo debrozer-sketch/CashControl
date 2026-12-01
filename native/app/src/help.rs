@@ -110,7 +110,7 @@ pub const PAGES: &[Page] = &[
     ]),
     page!("О программе", [
         "h1" => "CashControl",
-        "p" => "Управление кассами Crystal. Версия 4.0.0-alpha.1.",
+        "p" => "Управление кассами Crystal. Версия 4.0.0-beta.",
         "p" => "Написана на Rust (Slint UI, russh, PostgreSQL через внешний клиент). Портативная, без установки.",
         "p" => "Собственные логи: data/logs/. Архивы диагностики: data/collected/.",
     ]),

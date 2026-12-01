@@ -67,7 +67,7 @@ cargo build --release --offline
 ## Версия
 
 Версия живёт в `tauri-ui\src-tauri\Cargo.toml`, `tauri-ui\src-tauri\tauri.conf.json`
-и `version.txt` (формат `4.0.0_alpha_N`). Заголовок окна и справка берут её из пакета.
+и `version.txt` (формат `4.0.0_beta`). Заголовок окна и справка берут её из пакета.
 
 ## Примечания
 

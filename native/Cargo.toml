@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core", "crypto", "ssh", "db", "info", "vt100", "app", "dbviewer", "termui", "files"]
 
 [workspace.package]
-version = "4.0.0-alpha.1"
+version = "4.0.0-beta"
 edition = "2021"
 
 [profile.release]
