@@ -12,12 +12,32 @@ fn is(text: &str, k: Key) -> bool {
     it.next() == Some(char::from(k)) && it.next().is_none()
 }
 
-/// Ctrl+буква: Slint отдаёт либо букву, либо управляющий символ (Ctrl+A = U+0001).
+fn ru_to_en(c: char) -> char {
+    match c {
+        'ф' => 'a', 'и' => 'b', 'с' => 'c', 'в' => 'd', 'у' => 'e',
+        'а' => 'f', 'п' => 'g', 'р' => 'h', 'ш' => 'i', 'о' => 'j',
+        'л' => 'k', 'д' => 'l', 'ь' => 'm', 'т' => 'n', 'щ' => 'o',
+        'з' => 'p', 'й' => 'q', 'к' => 'r', 'ы' => 's', 'е' => 't',
+        'г' => 'u', 'м' => 'v', 'ц' => 'w', 'ч' => 'x', 'н' => 'y',
+        'я' => 'z',
+        other => other,
+    }
+}
+
+/// Ctrl+буква: независимо от раскладки (RU/EN) и управляющих кодов.
 fn ctrl_is(text: &str, letter: char) -> bool {
     let l = letter.to_ascii_lowercase();
     let code = (l as u8 - b'a' + 1) as char;
-    let t = text.to_lowercase();
-    t == l.to_string() || text == code.to_string()
+    let mut chars = text.chars();
+    let Some(c) = chars.next() else { return false };
+    if chars.next().is_some() {
+        return false;
+    }
+    if c == code {
+        return true;
+    }
+    let low = c.to_lowercase().next().unwrap_or(c);
+    low == l || ru_to_en(low) == l
 }
 
 const PAGE: isize = 15;
