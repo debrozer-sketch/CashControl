@@ -729,6 +729,28 @@ fn wire(shared: &TerminalShared) {
                 refresh_snippets_ui(&weak, &items, &filter);
             });
         }
+        // Редактирование
+        {
+            let snippets = shared.snippets.clone();
+            let path = shared.snippets_file.clone();
+            let weak = shared.weak.clone();
+            ui.on_snippet_update(move |id, title, group, command, auto_run| {
+                let mut items = snippets.lock().unwrap();
+                if let Some(item) = items.iter_mut().find(|s| s.id == id.as_str()) {
+                    let grp = group.trim();
+                    item.title = title.trim().to_string();
+                    item.group = if grp.is_empty() { "Общие".into() } else { grp.to_string() };
+                    item.command = command.trim().to_string();
+                    item.auto_run = auto_run;
+                }
+                let _ = crate::snippets::save_snippets(&path, &items);
+                let filter = weak
+                    .upgrade()
+                    .map(|u| u.get_snippet_filter().to_string())
+                    .unwrap_or_default();
+                refresh_snippets_ui(&weak, &items, &filter);
+            });
+        }
         {
             let snippets = shared.snippets.clone();
             let path = shared.snippets_file.clone();
