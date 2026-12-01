@@ -1,8 +1,18 @@
 // Окно терминала: растровый экран + FocusScope для клавиатуры. Тема Midnight.
 
+import { ScrollView } from "std-widgets.slint";
+
 export struct TermStatus {
     text: string,
     connected: bool,
+}
+
+export struct TermSnippet {
+    id: string,
+    title: string,
+    group: string,
+    command: string,
+    auto-run: bool,
 }
 
 export component TermWindow inherits Window {
@@ -49,6 +59,16 @@ export component TermWindow inherits Window {
     callback clear-scrollback();
     callback save-log();
 
+    in-out property <bool> snippets-open: false;
+    in property <[TermSnippet]> snippets;
+    in-out property <string> snippet-filter;
+    in-out property <bool> snippet-form-open: false;
+
+    callback snippet-run(string, bool); // (id, with_enter)
+    callback snippet-add(string, string, string, bool); // (title, group, command, auto_run)
+    callback snippet-delete(string);
+    callback snippet-filter-changed(string);
+
     public function open-search() {
         root.search-open = true;
         search-input.focus();
@@ -66,9 +86,13 @@ export component TermWindow inherits Window {
         }
         VerticalLayout {
             spacing: 0px;
-            HorizontalLayout {
+            Rectangle {
                 vertical-stretch: 1;
-                spacing: 0px;
+                clip: true;
+                HorizontalLayout {
+                    width: 100%;
+                    height: 100%;
+                    spacing: 0px;
                 term-image := Image {
                     source: root.screen;
                     image-rendering: pixelated;
@@ -133,6 +157,327 @@ export component TermWindow inherits Window {
                             if (self.mouse-y > parent.height * 0.85) {
                                 root.scroll-to-bottom();
                                 keys.focus();
+                            }
+                        }
+                    }
+                }
+                }
+                if root.snippets-open : Rectangle {
+                    x: parent.width - self.width;
+                    y: 0px;
+                    width: 310px;
+                    height: 100%;
+                    background: #161b22;
+
+                    TouchArea {}
+
+                    Rectangle {
+                        x: 0px;
+                        width: 1px;
+                        height: 100%;
+                        background: #30363d;
+                    }
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Сниппеты";
+                                color: #e6edf3;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 6px;
+                                background: add-btn-ta.has-hover ? #2ea043 : #238636;
+                                add-btn-ta := TouchArea {
+                                    clicked => { root.snippet-form-open = !root.snippet-form-open; }
+                                }
+                                Text {
+                                    text: root.snippet-form-open ? "−" : "+";
+                                    color: #ffffff;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 6px;
+                                background: close-sn-ta.has-hover ? #30363d : #21262d;
+                                border-width: 1px;
+                                border-color: #30363d;
+                                close-sn-ta := TouchArea {
+                                    clicked => {
+                                        root.snippets-open = false;
+                                        keys.focus();
+                                    }
+                                }
+                                Text {
+                                    text: "×";
+                                    color: #8b949e;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 6px;
+                            background: #0d1117;
+                            border-width: 1px;
+                            border-color: sn-search.has-focus ? #58a6ff : #30363d;
+                            sn-search := TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: 100%;
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: #e6edf3;
+                                text <=> root.snippet-filter;
+                                edited => { root.snippet-filter-changed(self.text); }
+                                if self.text == "" : Text {
+                                    text: "Поиск по названию, группе, команде…";
+                                    color: #6e7681;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if root.snippet-form-open : Rectangle {
+                            border-radius: 8px;
+                            background: #0d1117;
+                            border-width: 1px;
+                            border-color: #30363d;
+                            property <bool> form-auto-run: true;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 6px;
+
+                                Rectangle {
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: #161b22;
+                                    border-width: 1px;
+                                    border-color: #30363d;
+                                    new-title := TextInput {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        height: 100%;
+                                        vertical-alignment: center;
+                                        font-size: 12px;
+                                        color: #e6edf3;
+                                        if self.text == "" : Text {
+                                            text: "Название";
+                                            color: #6e7681;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: #161b22;
+                                    border-width: 1px;
+                                    border-color: #30363d;
+                                    new-group := TextInput {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        height: 100%;
+                                        vertical-alignment: center;
+                                        font-size: 12px;
+                                        color: #e6edf3;
+                                        if self.text == "" : Text {
+                                            text: "Группа (напр. Set10)";
+                                            color: #6e7681;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 48px;
+                                    border-radius: 6px;
+                                    background: #161b22;
+                                    border-width: 1px;
+                                    border-color: #30363d;
+                                    new-cmd := TextInput {
+                                        x: 8px;
+                                        y: 4px;
+                                        width: parent.width - 16px;
+                                        height: parent.height - 8px;
+                                        font-size: 11px;
+                                        color: #e6edf3;
+                                        wrap: word-wrap;
+                                        if self.text == "" : Text {
+                                            text: "Команда (можно с {{ip}})";
+                                            color: #6e7681;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle {
+                                        height: 24px;
+                                        horizontal-stretch: 1;
+                                        border-radius: 6px;
+                                        background: #161b22;
+                                        border-width: 1px;
+                                        border-color: #30363d;
+                                        TouchArea {
+                                            clicked => { form-auto-run = !form-auto-run; }
+                                        }
+                                        Text {
+                                            text: form-auto-run ? "✓ Авто-Enter" : "Только вставка";
+                                            color: #8b949e;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 82px;
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: save-sn-ta.has-hover ? #2ea043 : #238636;
+                                        save-sn-ta := TouchArea {
+                                            clicked => {
+                                                if (new-title.text != "" && new-cmd.text != "") {
+                                                    root.snippet-add(new-title.text, new-group.text, new-cmd.text, form-auto-run);
+                                                    new-title.text = "";
+                                                    new-group.text = "";
+                                                    new-cmd.text = "";
+                                                    root.snippet-form-open = false;
+                                                    keys.focus();
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            text: "Сохранить";
+                                            color: #ffffff;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+
+                                for item in root.snippets : Rectangle {
+                                    height: 54px;
+                                    border-radius: 8px;
+                                    background: card-ta.has-hover ? #21262d : #0d1117;
+                                    border-width: 1px;
+                                    border-color: card-ta.has-hover ? #58a6ff : #30363d;
+
+                                    card-ta := TouchArea {
+                                        clicked => {
+                                            root.snippet-run(item.id, item.auto-run);
+                                            keys.focus();
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 9px;
+                                        padding-right: 9px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
+                                        spacing: 3px;
+
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            Text {
+                                                text: item.title;
+                                                color: #e6edf3;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                            }
+                                            Rectangle {
+                                                height: 16px;
+                                                width: 52px;
+                                                border-radius: 4px;
+                                                background: #21262d;
+                                                Text {
+                                                    text: item.group;
+                                                    color: #8b949e;
+                                                    font-size: 9px;
+                                                    overflow: elide;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 24px;
+                                                height: 16px;
+                                                border-radius: 4px;
+                                                background: ins-ta.has-hover ? #30363d : transparent;
+                                                ins-ta := TouchArea {
+                                                    clicked => {
+                                                        root.snippet-run(item.id, false);
+                                                        keys.focus();
+                                                    }
+                                                }
+                                                Text {
+                                                    text: "->";
+                                                    color: #58a6ff;
+                                                    font-size: 11px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 18px;
+                                                height: 16px;
+                                                border-radius: 4px;
+                                                background: del-ta.has-hover ? #da3633 : transparent;
+                                                del-ta := TouchArea {
+                                                    clicked => { root.snippet-delete(item.id); }
+                                                }
+                                                Text {
+                                                    text: "×";
+                                                    color: del-ta.has-hover ? #ffffff : #6e7681;
+                                                    font-size: 13px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: item.command;
+                                            color: #8b949e;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -262,6 +607,30 @@ export component TermWindow inherits Window {
                         font-size: 12px;
                         overflow: elide;
                         horizontal-stretch: 1;
+                    }
+
+                    Rectangle {
+                        width: 72px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: root.snippets-open
+                            ? #1f6feb
+                            : (sn-btn-ta.has-hover ? #30363d : #21262d);
+                        border-width: 1px;
+                        border-color: root.snippets-open ? #388bfd : #30363d;
+                        sn-btn-ta := TouchArea {
+                            clicked => {
+                                root.snippets-open = !root.snippets-open;
+                                if (!root.snippets-open) { keys.focus(); }
+                            }
+                        }
+                        Text {
+                            text: "Сниппеты";
+                            color: root.snippets-open ? #ffffff : #e6edf3;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
                     }
 
                     if root.scrolled-up : Rectangle {

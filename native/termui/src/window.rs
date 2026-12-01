@@ -35,6 +35,8 @@ struct TerminalShared {
     fonts: Arc<Mutex<MonoFont>>,
     font_px: Arc<Mutex<f32>>,
     last_copied: Arc<Mutex<Option<String>>>,
+    snippets: Arc<Mutex<Vec<crate::snippets::Snippet>>>,
+    snippets_file: PathBuf,
     weak: slint::Weak<TermWindow>,
     connect: Mutex<ConnectParams>,
 }
@@ -57,6 +59,8 @@ const ROWS: usize = 30;
 pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow>, String> {
     let font = MonoFont::load_system(16.0).map_err(|e| format!("шрифт: {e}"))?;
     let start_font_px = font.size_px().round() as i32;
+    let snippets_file = crate::snippets::snippets_path(&params.known_hosts);
+    let snippets = crate::snippets::load_snippets(&snippets_file);
     let kernel = TermKernel::new(Size {
         columns: COLS,
         screen_lines: ROWS,
@@ -74,6 +78,8 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
         fonts: Arc::new(Mutex::new(font)),
         font_px: Arc::new(Mutex::new(16.0)),
         last_copied: Arc::new(Mutex::new(None)),
+        snippets: Arc::new(Mutex::new(snippets)),
+        snippets_file,
         weak: ui.as_weak(),
         connect: Mutex::new(ConnectParams {
             host: params.host,
@@ -189,6 +195,32 @@ fn apply_font_zoom(
     }
 }
 
+fn refresh_snippets_ui(
+    weak: &slint::Weak<TermWindow>,
+    items: &[crate::snippets::Snippet],
+    filter: &str,
+) {
+    let Some(ui) = weak.upgrade() else { return };
+    let q = filter.trim().to_lowercase();
+    let model: Vec<TermSnippet> = items
+        .iter()
+        .filter(|s| {
+            q.is_empty()
+                || s.title.to_lowercase().contains(&q)
+                || s.group.to_lowercase().contains(&q)
+                || s.command.to_lowercase().contains(&q)
+        })
+        .map(|s| TermSnippet {
+            id: s.id.as_str().into(),
+            title: s.title.as_str().into(),
+            group: s.group.as_str().into(),
+            command: s.command.as_str().into(),
+            auto_run: s.auto_run,
+        })
+        .collect();
+    ui.set_snippets(slint::ModelRc::new(slint::VecModel::from(model)));
+}
+
 fn wire(shared: &TerminalShared) {
     // --- Рисование: kernel → SharedPixelBuffer → Image.
     let weak = shared.weak.clone();
@@ -284,6 +316,17 @@ fn wire(shared: &TerminalShared) {
                 use slint::platform::Key;
                 let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
                 let modifiers = e.modifiers;
+                // Ctrl+Shift+S — панель сниппетов (в т.ч. русская раскладка «ы»).
+                if e.modifiers.control
+                    && e.modifiers.shift
+                    && !e.modifiers.alt
+                    && matches!(e.text.as_str(), "s" | "S" | "ы" | "Ы" | "\u{13}")
+                {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_snippets_open(!ui.get_snippets_open());
+                    }
+                    return true;
+                }
                 // Ctrl+F (в т.ч. русская раскладка «а», и \u{6} как управляющий
                 // символ) — открыть поиск по буферу.
                 if e.modifiers.control
@@ -613,6 +656,92 @@ fn wire(shared: &TerminalShared) {
                 });
             })
             .unwrap_or(());
+    }
+
+    // --- Сниппеты (боковая панель, Ctrl+Shift+S).
+    {
+        let items = shared.snippets.lock().unwrap();
+        refresh_snippets_ui(&shared.weak, &items, "");
+    }
+    if let Some(ui) = shared.weak.upgrade() {
+        {
+            let weak = shared.weak.clone();
+            let snippets = shared.snippets.clone();
+            ui.on_snippet_filter_changed(move |q| {
+                let items = snippets.lock().unwrap();
+                refresh_snippets_ui(&weak, &items, q.as_str());
+            });
+        }
+        {
+            let snippets = shared.snippets.clone();
+            let pty_slot = shared.pty_slot.clone();
+            let weak = shared.weak.clone();
+            ui.on_snippet_run(move |id, with_enter| {
+                let cmd_opt = snippets
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s.id == id.as_str())
+                    .map(|s| s.command.clone());
+                if let Some(raw_cmd) = cmd_opt {
+                    let host = weak
+                        .upgrade()
+                        .map(|u| u.get_ip().to_string())
+                        .unwrap_or_default();
+                    let mut payload = crate::snippets::expand_placeholders(&raw_cmd, &host);
+                    if with_enter {
+                        payload.push('\n');
+                    }
+                    if let Some(pty) = pty_slot.lock().unwrap().clone() {
+                        pty.write(payload.as_bytes());
+                    }
+                }
+            });
+        }
+        {
+            let snippets = shared.snippets.clone();
+            let path = shared.snippets_file.clone();
+            let weak = shared.weak.clone();
+            ui.on_snippet_add(move |title, group, command, auto_run| {
+                let mut items = snippets.lock().unwrap();
+                let next_id = format!(
+                    "{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(items.len() as u128 + 1)
+                );
+                let grp = group.trim();
+                items.push(crate::snippets::Snippet {
+                    id: next_id,
+                    title: title.trim().to_string(),
+                    group: if grp.is_empty() { "Общие".into() } else { grp.to_string() },
+                    command: command.trim().to_string(),
+                    auto_run,
+                });
+                let _ = crate::snippets::save_snippets(&path, &items);
+                let filter = weak
+                    .upgrade()
+                    .map(|u| u.get_snippet_filter().to_string())
+                    .unwrap_or_default();
+                refresh_snippets_ui(&weak, &items, &filter);
+            });
+        }
+        {
+            let snippets = shared.snippets.clone();
+            let path = shared.snippets_file.clone();
+            let weak = shared.weak.clone();
+            ui.on_snippet_delete(move |id| {
+                let mut items = snippets.lock().unwrap();
+                items.retain(|s| s.id != id.as_str());
+                let _ = crate::snippets::save_snippets(&path, &items);
+                let filter = weak
+                    .upgrade()
+                    .map(|u| u.get_snippet_filter().to_string())
+                    .unwrap_or_default();
+                refresh_snippets_ui(&weak, &items, &filter);
+            });
+        }
     }
 
     // --- Зум шрифта: Ctrl+Колесо / Ctrl+= / Ctrl+- / Ctrl+0.
