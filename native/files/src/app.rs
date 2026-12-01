@@ -107,6 +107,7 @@ pub enum MenuCtx {
 #[derive(Clone, Debug)]
 pub enum ConnItem {
     Local,
+    LocalPath(String),
     Profile(String),
     Manage,
     Disconnect,

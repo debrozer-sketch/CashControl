@@ -223,7 +223,6 @@ export component Zone inherits Rectangle {
     callback favorites-menu(length, length);
     callback toggle-hidden();
     callback filter-edited(string);
-    callback copy-dir-path();
     callback retry();
     callback focus-main();
     callback list-width-changed(length);
@@ -357,39 +356,11 @@ export component Zone inherits Rectangle {
                             width: 24px;
                             height: 24px;
                             y: 3px;
-                            icon: @image-url("icons/copy.svg");
-                            tip: "Скопировать путь папки";
-                            clicked => { root.activate-zone(); root.copy-dir-path(); }
-                        }
-                        IconBtn {
-                            width: 24px;
-                            height: 24px;
-                            y: 3px;
                             icon: @image-url("icons/star.svg");
                             tip: "Избранные папки (Ctrl+D — добавить)";
                             clicked => {
                                 root.activate-zone();
                                 root.favorites-menu(self.absolute-position.x - 220px, self.absolute-position.y + self.height);
-                            }
-                        }
-                        IconBtn {
-                            width: 24px;
-                            height: 24px;
-                            y: 3px;
-                            icon: @image-url("icons/filter.svg");
-                            tip: "Фильтр (Ctrl+F)";
-                            checked: root.filter-open || root.v.filter-active;
-                            clicked => {
-                                root.activate-zone();
-                                if (root.filter-open) {
-                                    root.filter-text = "";
-                                    root.filter-edited("");
-                                    root.filter-open = false;
-                                    root.focus-main();
-                                } else {
-                                    root.filter-open = true;
-                                    filter-edit.focus();
-                                }
                             }
                         }
                     }

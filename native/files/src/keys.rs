@@ -61,6 +61,7 @@ impl App {
                 self.render_flags(z);
             }
             13 => self.toggle_hidden(z),
+            14 => self.ui().invoke_open_filter(z as i32),
             _ => {}
         }
         self.ui().invoke_focus_main();

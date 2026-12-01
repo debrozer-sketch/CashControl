@@ -72,8 +72,6 @@ pub fn bind(app: &Rc<App>) {
         .toggle_hidden(zn.clamp(0, 1) as usize));
     on!(on_filter_edited, |a, zn, t| a
         .filter_edited(zn.clamp(0, 1) as usize, t.to_string()));
-    on!(on_copy_dir_path, |a, zn| a
-        .copy_dir_path(zn.clamp(0, 1) as usize));
     on!(on_retry, |a, zn| {
         let zn = zn.clamp(0, 1) as usize;
         a.refresh(zn)

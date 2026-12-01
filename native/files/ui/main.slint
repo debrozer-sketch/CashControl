@@ -76,7 +76,6 @@ export component MainWindow inherits Window {
     callback favorites-menu(int, length, length);
     callback toggle-hidden(int);
     callback filter-edited(int, string);
-    callback copy-dir-path(int);
     callback retry(int);
     // key(text, ctrl, shift, alt, plain)
     callback key(string, bool, bool, bool, bool) -> bool;
@@ -368,7 +367,6 @@ export component MainWindow inherits Window {
                     favorites-menu(x, y) => { root.favorites-menu(0, x, y); }
                     toggle-hidden => { root.toggle-hidden(0); }
                     filter-edited(t) => { root.filter-edited(0, t); }
-                    copy-dir-path => { root.copy-dir-path(0); }
                     retry => { root.retry(0); }
                     focus-main => { fs.focus(); }
                     list-width-changed(w) => { }
@@ -430,7 +428,6 @@ export component MainWindow inherits Window {
                     favorites-menu(x, y) => { root.favorites-menu(1, x, y); }
                     toggle-hidden => { root.toggle-hidden(1); }
                     filter-edited(t) => { root.filter-edited(1, t); }
-                    copy-dir-path => { root.copy-dir-path(1); }
                     retry => { root.retry(1); }
                     focus-main => { fs.focus(); }
                     list-width-changed(w) => { }
@@ -563,6 +560,8 @@ export component MainWindow inherits Window {
                     if root.ctx-mode == 1 || root.ctx-mode == 2 : FKey { key: "F9"; label: "Свойства"; clicked => { root.fkey(9); } }
 
                     if root.ctx-mode == 3 : FKey { key: "Esc"; label: "Снять"; clicked => { root.fkey(12); } }
+
+                    FKey { key: "Ctrl+F"; label: "Фильтр"; clicked => { root.fkey(14); } }
                 }
             }
             // статус
@@ -573,7 +572,14 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    Text { text: root.status-text; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; overflow: elide; }
+                    spacing: 12px;
+                    Text { text: root.status-text; color: Pal.sub; font-size: Pal.fs-hint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text {
+                        text: "Ctrl+H скрытые · Ctrl+R обновить · Ctrl+D избранное · Ctrl+Shift+C путь · Space/Ins выбор";
+                        color: Pal.sub.with-alpha(0.75);
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }

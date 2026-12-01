@@ -419,6 +419,46 @@ impl App {
             enabled: true,
             separator: false,
         }];
+        // Локальные диски (C:\, D:\, ...)
+        for c in 'A'..='Z' {
+            let win_drive = format!("{c}:\\");
+            if std::path::Path::new(&win_drive).exists() {
+                let p = format!("{c}:/");
+                items.push(ConnItem::LocalPath(p));
+                entries.push(MenuEntry {
+                    text: format!("Диск {c}:").into(),
+                    hint: "".into(),
+                    enabled: true,
+                    separator: false,
+                });
+            }
+        }
+        // Быстрые папки пользователя
+        if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+            for (dir, label) in [
+                ("Desktop", "Рабочий стол"),
+                ("Downloads", "Загрузки"),
+                ("Documents", "Документы"),
+            ] {
+                let full = std::path::Path::new(&home).join(dir);
+                if full.is_dir() {
+                    let norm = full.to_string_lossy().replace('\\', "/");
+                    items.push(ConnItem::LocalPath(norm));
+                    entries.push(MenuEntry {
+                        text: label.into(),
+                        hint: "".into(),
+                        enabled: true,
+                        separator: false,
+                    });
+                }
+            }
+        }
+        entries.push(MenuEntry {
+            text: "".into(),
+            hint: "".into(),
+            enabled: false,
+            separator: true,
+        });
         {
             let s = self.st.borrow();
             for p in &s.profiles.list {
@@ -466,6 +506,18 @@ impl App {
     pub fn conn_menu_picked(self: &Rc<Self>, zone: usize, items: Vec<ConnItem>, i: usize) {
         match items.get(i) {
             Some(ConnItem::Local) => self.open_local(zone),
+            Some(ConnItem::LocalPath(p)) => {
+                let is_local = self.st.borrow().zones[zone]
+                    .current()
+                    .map(|t| t.source.kind() == SourceKind::Local)
+                    .unwrap_or(false);
+                if is_local {
+                    self.navigate(zone, &p);
+                } else {
+                    let local = self.st.borrow().local.clone();
+                    self.open_tab(zone, local, None, &p);
+                }
+            }
             Some(ConnItem::Profile(p)) => self.open_profile(zone, &p.clone()),
             Some(ConnItem::Manage) => self.show_connections(zone),
             Some(ConnItem::Disconnect) => self.disconnect(zone),
