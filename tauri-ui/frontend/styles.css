@@ -2016,3 +2016,73 @@ html[data-theme^="vice"] .info-card h3 {
   grid-template-rows: 0fr;
   opacity: 0;
 }
+/* ── Окно БД: строгая горизонтальная полоса вкладок ─────── */
+.db-main .db-tabs-bar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 40px;
+  background: var(--bg-topbar, var(--bg-secondary));
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel, 12px);
+  box-shadow: var(--shadow-card);
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+}
+
+.db-main .db-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--border-primary);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.db-main .db-tab-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.db-main .db-tab-pill.active {
+  background: var(--bg-primary);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.db-main .db-tab-db {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-nested, var(--bg-secondary));
+  border: 1px solid var(--border-primary);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.db-main .db-tab-close {
+  margin-left: 2px;
+  opacity: 0.6;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+
+.db-main .db-tab-close:hover {
+  opacity: 1;
+  color: var(--error);
+}
