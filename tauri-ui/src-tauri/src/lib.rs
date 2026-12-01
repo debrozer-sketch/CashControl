@@ -480,6 +480,11 @@ async fn open_db_window(app: AppHandle, ip: String, theme: Option<String>) -> Re
 
     let label = format!("db_{}", ip.replace('.', "_"));
     if let Some(win) = app.get_webview_window(&label) {
+        let t = theme.unwrap_or_else(|| "light".into());
+        let _ = win.eval(&format!(
+            "document.documentElement.setAttribute('data-theme', {});",
+            serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
+        ));
         let _ = win.set_focus();
         return Ok(());
     }

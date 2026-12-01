@@ -2108,3 +2108,32 @@ html[data-theme^="vice"] .info-card h3 {
   opacity: 1;
   color: var(--error);
 }
+/* ── Окно БД: темы вместо сплошного белого + шапка грида ── */
+.db-topbar,
+.db-status {
+  background: var(--bg-topbar, var(--bg-secondary));
+}
+.db-sidebar,
+.db-grid-card,
+.db-sql-panel {
+  background: var(--bg-surface);
+}
+.db-table th {
+  background: var(--bg-nested, var(--bg-secondary));
+}
+
+.db-grid-bar {
+  gap: 8px;
+}
+#dbGridTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-grid-bar .ui-btn,
+#dbPageInfo,
+#dbLimitSelect {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

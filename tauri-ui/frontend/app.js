@@ -1,4 +1,4 @@
-const invoke = window.__TAURI__?.core?.invoke;
+﻿const invoke = window.__TAURI__?.core?.invoke;
 
 // Отключаем стандартное контекстное меню браузера по ПКМ
 document.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -700,6 +700,7 @@ themeSelect.onchange = () => {
   document.documentElement.setAttribute("data-theme", themeSelect.value);
   localStorage.setItem("cc_theme", themeSelect.value);
   updateAnimationsRowVisibility();
+  window.__TAURI__?.event?.emit?.("cc-theme-changed", { theme: themeSelect.value });
 };
 
 // ── VNC: бинарный поллинг буфера (без задержек emit) ──────
@@ -1096,6 +1097,10 @@ function mountStandaloneTerminal(ip) {
 function mountStandaloneDb(ip, theme) {
   const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
   document.documentElement.setAttribute("data-theme", activeTheme);
+  window.__TAURI__?.event?.listen?.("cc-theme-changed", (ev) => {
+    const next = ev?.payload?.theme;
+    if (next) document.documentElement.setAttribute("data-theme", next);
+  });
 
   document.body.innerHTML = `
     <div class="db-shell">
@@ -1847,6 +1852,10 @@ function mountStandaloneDb(ip, theme) {
 function mountStandaloneKeyboard(ip, theme, modelHint) {
   const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
   document.documentElement.setAttribute("data-theme", activeTheme);
+  window.__TAURI__?.event?.listen?.("cc-theme-changed", (ev) => {
+    const next = ev?.payload?.theme;
+    if (next) document.documentElement.setAttribute("data-theme", next);
+  });
 
   document.body.innerHTML = `
     <div class="kb-shell">
@@ -2000,6 +2009,10 @@ function mountStandaloneKeyboard(ip, theme, modelHint) {
 function mountStandaloneVnc(ip, theme, defaultDepth) {
   const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
   document.documentElement.setAttribute("data-theme", activeTheme);
+  window.__TAURI__?.event?.listen?.("cc-theme-changed", (ev) => {
+    const next = ev?.payload?.theme;
+    if (next) document.documentElement.setAttribute("data-theme", next);
+  });
   let depth = Number(defaultDepth) || 8;
   let connected = false;
   let pointerMaskLocal = 0;
