@@ -276,6 +276,17 @@ fn wire(shared: &TerminalShared) {
                 use slint::platform::Key;
                 let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
                 let modifiers = e.modifiers;
+                // Ctrl+F (в т.ч. русская раскладка «а», и \u{6} как управляющий
+                // символ) — открыть поиск по буферу.
+                if e.modifiers.control
+                    && !e.modifiers.alt
+                    && matches!(e.text.as_str(), "f" | "F" | "а" | "А" | "\u{6}")
+                {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_open_search();
+                    }
+                    return true;
+                }
                 // Ctrl+= / Ctrl+- / Ctrl+0 — зум шрифта терминала.
                 if modifiers.control && !modifiers.alt {
                     match e.text.as_str() {
@@ -448,6 +459,71 @@ fn wire(shared: &TerminalShared) {
         if let Some(ui) = shared.weak.upgrade() {
             ui.on_size_changed(move || {
                 relayout_terminal(&weak, &fonts, &kernels, &pty_slot);
+            });
+        }
+    }
+
+    // --- Поиск по буферу (Ctrl+F): состояние (совпадения, активный индекс).
+    {
+        let weak = shared.weak.clone();
+        let kernels = shared.kernels.clone();
+        let fonts = shared.fonts.clone();
+        let search_state = Arc::new(Mutex::new((Vec::<(i32, usize, usize)>::new(), 0usize)));
+        fn apply_search_pos(
+            weak: &slint::Weak<TermWindow>,
+            fonts: &Mutex<MonoFont>,
+            kernels: &Mutex<TermKernel>,
+            st: &(Vec<(i32, usize, usize)>, usize),
+        ) {
+            let mut k = kernels.lock().unwrap();
+            if let Some(&m) = st.0.get(st.1) {
+                k.set_search_match(Some(m));
+                k.scroll_to_line(m.0);
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_search_counter(format!("{} / {}", st.1 + 1, st.0.len()).into());
+                }
+            } else {
+                k.set_search_match(None);
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_search_counter("0 / 0".into());
+                }
+            }
+            drop(k);
+            draw(weak, fonts, kernels);
+        }
+        if let Some(ui) = shared.weak.upgrade() {
+            let weak = weak.clone();
+            let kernels = kernels.clone();
+            let fonts = fonts.clone();
+            let search_state = search_state.clone();
+            ui.on_search_changed(move |q| {
+                let matches = kernels.lock().unwrap().find_matches(&q);
+                let mut st = search_state.lock().unwrap();
+                *st = (matches, 0);
+                apply_search_pos(&weak, &fonts, &kernels, &st);
+            });
+        }
+        if let Some(ui) = shared.weak.upgrade() {
+            let weak = weak.clone();
+            let kernels = kernels.clone();
+            let fonts = fonts.clone();
+            let search_state = search_state.clone();
+            ui.on_search_step(move |dir| {
+                let mut st = search_state.lock().unwrap();
+                if st.0.is_empty() {
+                    return;
+                }
+                st.1 = (st.1 as i32 + dir).rem_euclid(st.0.len() as i32) as usize;
+                apply_search_pos(&weak, &fonts, &kernels, &st);
+            });
+        }
+        if let Some(ui) = shared.weak.upgrade() {
+            let weak = weak.clone();
+            let kernels = kernels.clone();
+            let fonts = fonts.clone();
+            ui.on_search_close(move || {
+                kernels.lock().unwrap().set_search_match(None);
+                draw(&weak, &fonts, &kernels);
             });
         }
     }

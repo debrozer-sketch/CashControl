@@ -32,6 +32,20 @@ export component TermWindow inherits Window {
 
     public function focus-terminal() { keys.focus(); }
 
+    in-out property <bool> search-open: false;
+    in-out property <string> search-text: "";
+    in property <string> search-counter: "";
+
+    callback search-changed(string);
+    callback search-step(int); // 1 = следующее (вверх по истории), -1 = предыдущее
+    callback search-close();
+
+    public function open-search() {
+        root.search-open = true;
+        search-input.focus();
+        search-input.select-all();
+    }
+
     changed width => { root.size-changed(); }
     changed height => { root.size-changed(); }
 
@@ -83,6 +97,55 @@ export component TermWindow inherits Window {
                             root.scroll-lines(e.delta-y > 0 ? 3 : -3);
                         }
                         return accept;
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.search-open;
+                height: root.search-open ? 30px : 0px;
+                clip: true;
+                background: #1b222c;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Text { text: "Поиск:"; color: #9fb0c4; font-size: 12px; vertical-alignment: center; }
+                    search-input := TextInput {
+                        width: 240px;
+                        vertical-alignment: center;
+                        font-size: 12px;
+                        color: #ffffff;
+                        text <=> root.search-text;
+                        edited => { root.search-changed(self.text); }
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                root.search-open = false;
+                                root.search-close();
+                                keys.focus();
+                                return accept;
+                            }
+                            if (e.text == Key.Return) {
+                                root.search-step(e.modifiers.shift ? -1 : 1);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    Text { text: root.search-counter; color: #9fb0c4; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 26px; border-radius: 4px; background: #2b3544;
+                        TouchArea { clicked => { root.search-step(1); } }
+                        Text { text: "▲"; color: #e8e8e8; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 26px; border-radius: 4px; background: #2b3544;
+                        TouchArea { clicked => { root.search-step(-1); } }
+                        Text { text: "▼"; color: #e8e8e8; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 26px; border-radius: 4px; background: #4a2626;
+                        TouchArea { clicked => { root.search-open = false; root.search-close(); keys.focus(); } }
+                        Text { text: "✕"; color: #ffffff; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }

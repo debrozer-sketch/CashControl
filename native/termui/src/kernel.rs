@@ -108,6 +108,8 @@ pub struct TermKernel {
     /// Накопленное смещение конца клавиатурного выделения от курсора
     /// и сторона якоря.
     sel_delta: Option<(Side, (i32, i32))>,
+    /// Активное совпадение поиска: (абсолютная линия, колонка, длина).
+    search_match: Option<(i32, usize, usize)>,
 }
 
 impl TermKernel {
@@ -120,6 +122,7 @@ impl TermKernel {
             events: rx,
             size,
             sel_delta: None,
+            search_match: None,
         }
     }
 
@@ -276,6 +279,61 @@ impl TermKernel {
         self.term.scroll_display(Scroll::Delta(lines));
     }
 
+    pub fn set_search_match(&mut self, m: Option<(i32, usize, usize)>) {
+        self.search_match = m;
+    }
+
+    /// Найти все вхождения `query` (без учёта регистра) от свежих строк к старым.
+    /// Возвращает (Line.0, col_start, char_len).
+    pub fn find_matches(&self, query: &str) -> Vec<(i32, usize, usize)> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let grid = self.term.grid();
+        let top = grid.topmost_line().0;
+        let bot = grid.bottommost_line().0;
+        let cols = self.size.columns;
+        let mut out = Vec::new();
+
+        for line_i in (top..=bot).rev() {
+            let row = &grid[alacritty_terminal::index::Line(line_i)];
+            let mut s = String::with_capacity(cols);
+            let mut char_to_col = Vec::with_capacity(cols);
+            for col in 0..cols {
+                let c = row[alacritty_terminal::index::Column(col)].c;
+                let ch = if c == '\0' { ' ' } else { c };
+                s.push(ch);
+                char_to_col.push(col);
+            }
+            let lower = s.to_lowercase();
+            let q_chars = q.chars().count();
+            let mut byte_idx = 0;
+            while let Some(pos) = lower[byte_idx..].find(&q) {
+                let start_byte = byte_idx + pos;
+                let char_idx = lower[..start_byte].chars().count();
+                if let Some(&col_start) = char_to_col.get(char_idx) {
+                    out.push((line_i, col_start, q_chars));
+                }
+                byte_idx = start_byte + q.len();
+            }
+        }
+        out
+    }
+
+    /// Прокрутить экран так, чтобы `line_i` был в видимой области.
+    pub fn scroll_to_line(&mut self, line_i: i32) {
+        use alacritty_terminal::grid::Scroll;
+        let hist = self.term.grid().history_size() as i32;
+        let half = (self.size.screen_lines as i32) / 2;
+        let target_offset = (half - line_i).clamp(0, hist);
+        let cur_offset = self.term.grid().display_offset() as i32;
+        let delta = target_offset - cur_offset;
+        if delta != 0 {
+            self.term.scroll_display(Scroll::Delta(delta));
+        }
+    }
+
     /// Снимок видимой области для рендера.
     pub fn render(&self) -> RenderModel {
         let content: RenderableContent<'_> = self.term.renderable_content();
@@ -337,6 +395,13 @@ impl TermKernel {
                             b: 0xe8,
                         };
                     }
+                }
+            }
+            // Активное совпадение поиска: оранжевый фон, белый текст.
+            if let Some((m_line, m_col, m_len)) = self.search_match {
+                if point.line.0 == m_line && point.column.0 >= m_col && point.column.0 < m_col + m_len {
+                    bg = Rgb { r: 0xb4, g: 0x53, b: 0x09 };
+                    fg = Rgb { r: 0xff, g: 0xff, b: 0xff };
                 }
             }
             cells[row * columns + point.column.0] = Cell {
