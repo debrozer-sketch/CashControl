@@ -13,6 +13,7 @@ fn spawn_no_window(cmd: &mut std::process::Command) -> std::io::Result<std::proc
     cmd.spawn()
 }
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use cc_crypto::fernet::Fernet;
@@ -1592,17 +1593,64 @@ fn winscp_url_encode(s: &str) -> String {
     out
 }
 
-pub fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> Result<String, String> {
+static FILE_PROTO_CACHE: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
+
+/// TinyCore не имеет sftp-сервера — WinSCP там работает только по SCP.
+/// Определяем один раз на IP по наличию /etc/sysconfig/tcedir и кэшируем.
+async fn detect_winscp_proto(ip: &str, data_dir: &Path) -> String {
+    let cache = FILE_PROTO_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(p) = map.get(ip) {
+            return p.clone();
+        }
+    }
+    let proto = match connect_ssh(ip, data_dir).await {
+        Ok(session) => {
+            let probe = session
+                .exec(
+                    "test -e /etc/sysconfig/tcedir; echo TCDIR_RC=$?",
+                    Some(Duration::from_secs(8)),
+                )
+                .await;
+            let out = probe
+                .as_ref()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .unwrap_or_default();
+            session.disconnect().await;
+            if out.lines().any(|l| l.trim() == "TCDIR_RC=0") {
+                "scp".to_string()
+            } else {
+                "sftp".to_string()
+            }
+        }
+        Err(_) => "sftp".to_string(),
+    };
+    if let Ok(mut map) = cache.lock() {
+        map.insert(ip.to_string(), proto.clone());
+    }
+    proto
+}
+
+pub async fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> Result<String, String> {
     let prog = load_programs_cfg(data_dir);
     let ext = prog.winscp_path.trim();
-    if !ext.is_empty() && Path::new(ext).is_file() {
+    if !ext.is_empty() && Path::new(&ext).is_file() {
         let (cfg, passwords) = load_conn_cfg(data_dir);
         let pw = passwords.first().cloned().unwrap_or_default();
         let start = prog.file_manager_start_dir.trim();
+        let proto = detect_winscp_proto(ip, data_dir).await;
         let url = if pw.is_empty() {
-            format!("sftp://{}@{}:{}{}", cfg.ssh_login, ip, cfg.ssh_port, start)
+            format!("{}://{}@{}:{}{}", proto, cfg.ssh_login, ip, cfg.ssh_port, start)
         } else {
-            format!("sftp://{}:{}@{}:{}{}", winscp_url_encode(&cfg.ssh_login), winscp_url_encode(&pw), ip, cfg.ssh_port, start)
+            format!(
+                "{}://{}:{}@{}:{}{}",
+                proto,
+                winscp_url_encode(&cfg.ssh_login),
+                winscp_url_encode(&pw),
+                ip,
+                cfg.ssh_port,
+                start
+            )
         };
         std::process::Command::new(ext)
             .arg("/browse")
@@ -1610,7 +1658,7 @@ pub fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> Result
             .arg(&url)
             .spawn()
             .map_err(|e| format!("Не удалось запустить WinSCP: {e}"))?;
-        return Ok(format!("{ip}: открыт WinSCP"));
+        return Ok(format!("{ip}: открыт WinSCP ({proto})"));
     }
 
     let exe_name = if cfg!(windows) { "cc-files.exe" } else { "cc-files" };

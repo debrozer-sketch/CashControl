@@ -228,8 +228,8 @@ fn launch_terminal(ip: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn launch_file_manager(ip: String) -> Result<String, String> {
-    cash_ops::launch_file_manager(&ip, &app_root(), &data_dir())
+async fn launch_file_manager(ip: String) -> Result<String, String> {
+    cash_ops::launch_file_manager(&ip, &app_root(), &data_dir()).await
 }
 
 #[tauri::command]
