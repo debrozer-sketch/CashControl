@@ -626,6 +626,7 @@ impl App {
             ui.set_right_filter(filter.into());
         }
         ui.set_active_zone(self.active_zone() as i32);
+        self.sync_ctx_bar();
     }
 
     /// Лёгкая отрисовка: только изменившиеся флаги курсора/выделения и статус.
@@ -686,6 +687,7 @@ impl App {
         } else {
             ui.set_right_view(v);
         }
+        self.sync_ctx_bar();
     }
 
     pub fn render_all(&self) {
@@ -846,6 +848,48 @@ impl App {
         let z = 1 - self.active_zone();
         self.st.borrow_mut().active = z;
         self.render_all();
+    }
+
+    /// Контекстная панель действий + заголовок окна (по активной зоне).
+    pub fn sync_ctx_bar(&self) {
+        let ui = self.ui();
+        let z = self.active_zone();
+        let (mode, count, title) = {
+            let s = self.st.borrow();
+            let title = s.zones[1]
+                .current()
+                .or_else(|| s.zones[0].current())
+                .filter(|t| t.source.kind() == SourceKind::Sftp)
+                .map(|t| format!("Файлы — {}", t.source.label()))
+                .unwrap_or_else(|| "Файлы".to_string());
+            let (mode, count) = match s.zones[z].current() {
+                Some(t) => {
+                    let sel_n = t.selected.len();
+                    if sel_n > 1 {
+                        (3, sel_n as i32)
+                    } else if sel_n == 1 {
+                        let name = t.selected.iter().next().unwrap();
+                        let is_dir = t
+                            .view
+                            .iter()
+                            .find(|e| &e.name == name)
+                            .map(|e| e.is_dir())
+                            .unwrap_or(false);
+                        (if is_dir { 2 } else { 1 }, 1)
+                    } else {
+                        match t.cursor_entry() {
+                            Some(e) => (if e.is_dir() { 2 } else { 1 }, 1),
+                            None => (0, 0),
+                        }
+                    }
+                }
+                None => (0, 0),
+            };
+            (mode, count, title)
+        };
+        ui.set_ctx_mode(mode);
+        ui.set_ctx_count(count);
+        ui.set_win_title(title.into());
     }
 
     pub fn set_active_zone(self: &Rc<Self>, z: usize) {

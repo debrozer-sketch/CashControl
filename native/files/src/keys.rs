@@ -55,6 +55,12 @@ impl App {
             8 => self.op_delete(z),
             9 => self.op_props(z),
             10 => self.switch_zone(),
+            11 => self.refresh(z),
+            12 => {
+                self.with_cur(z, |t| t.selected.clear());
+                self.render_flags(z);
+            }
+            13 => self.toggle_hidden(z),
             _ => {}
         }
         self.ui().invoke_focus_main();

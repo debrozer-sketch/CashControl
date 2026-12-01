@@ -14,11 +14,11 @@ component FKey inherits Rectangle {
     callback clicked();
     min-width: 70px;
     horizontal-stretch: 1;
-    height: 30px;
+    height: 28px;
     border-radius: 8px;
     border-width: 1px;
-    border-color: Pal.sep;
-    background: !root.enabled ? transparent : ta.pressed ? Pal.bg3 : ta.has-hover ? Pal.bg2 : transparent;
+    border-color: ta.has-hover ? Pal.accent : Pal.sep;
+    background: !root.enabled ? transparent : ta.pressed ? Pal.bg2 : ta.has-hover ? Pal.bg3 : Pal.bg3.with-alpha(0.6);
     HorizontalLayout {
         alignment: center;
         spacing: 6px;
@@ -29,7 +29,11 @@ component FKey inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Файлы";
+    title: root.win-title;
+    in property <string> win-title: "Файлы";
+
+    in property <int> ctx-mode: 0;   // 0 = пусто/"..", 1 = 1 файл, 2 = 1 папка, 3 = несколько
+    in property <int> ctx-count: 0;
     icon: @image-url("icon.png");
     preferred-width: 1360px;
     preferred-height: 820px;
@@ -461,23 +465,49 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            // клавиши
+            // контекстная панель действий (под текущее выделение)
             Rectangle {
-                height: 40px;
+                height: 38px;
                 background: Pal.bg2;
                 Rectangle { y: 0px; height: 1px; background: Pal.sep; }
                 HorizontalLayout {
                     padding: 5px;
-                    spacing: 4px;
-                    FKey { key: "F2"; label: "Имя"; clicked => { root.fkey(2); } }
-                    FKey { key: "F3"; label: "Просмотр"; clicked => { root.fkey(3); } }
-                    FKey { key: "F4"; label: "Правка"; clicked => { root.fkey(4); } }
-                    FKey { key: "F5"; label: "Копия"; clicked => { root.fkey(5); } }
-                    FKey { key: "F6"; label: "Перенос"; clicked => { root.fkey(6); } }
-                    FKey { key: "F7"; label: "Папка"; clicked => { root.fkey(7); } }
-                    FKey { key: "F8"; label: "Удалить"; clicked => { root.fkey(8); } }
-                    FKey { key: "F9"; label: "Свойства"; clicked => { root.fkey(9); } }
-                    FKey { key: "Tab"; label: "Зона"; clicked => { root.fkey(10); } }
+                    spacing: 6px;
+                    alignment: start;
+
+                    if root.ctx-mode == 3 : Rectangle {
+                        height: 28px;
+                        border-radius: 8px;
+                        background: Pal.accent.with-alpha(0.16);
+                        border-width: 1px;
+                        border-color: Pal.accent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Выбрано: " + root.ctx-count;
+                                color: Pal.accent;
+                                font-weight: 600;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.ctx-mode == 0 : FKey { key: "F7"; label: "Папка"; clicked => { root.fkey(7); } }
+                    if root.ctx-mode == 0 : FKey { key: "Ctrl+R"; label: "Обновить"; clicked => { root.fkey(11); } }
+                    if root.ctx-mode == 0 : FKey { key: "Ctrl+H"; label: "Скрытые"; clicked => { root.fkey(13); } }
+
+                    if root.ctx-mode == 1 : FKey { key: "F3"; label: "Просмотр"; clicked => { root.fkey(3); } }
+                    if root.ctx-mode == 1 : FKey { key: "F4"; label: "Правка"; clicked => { root.fkey(4); } }
+
+                    if root.ctx-mode >= 1 : FKey { key: "F5"; label: "Копия"; clicked => { root.fkey(5); } }
+                    if root.ctx-mode >= 1 : FKey { key: "F6"; label: "Перенос"; clicked => { root.fkey(6); } }
+                    if root.ctx-mode == 1 || root.ctx-mode == 2 : FKey { key: "F2"; label: "Имя"; clicked => { root.fkey(2); } }
+                    if root.ctx-mode >= 1 : FKey { key: "F8"; label: "Удалить"; clicked => { root.fkey(8); } }
+                    if root.ctx-mode == 1 || root.ctx-mode == 2 : FKey { key: "F9"; label: "Свойства"; clicked => { root.fkey(9); } }
+
+                    if root.ctx-mode == 3 : FKey { key: "Esc"; label: "Снять"; clicked => { root.fkey(12); } }
                 }
             }
             // статус
