@@ -13,6 +13,8 @@ struct FrameBuffer {
     width: u16,
     height: u16,
     rgba: Vec<u8>,
+    pending_patches: Vec<RectPatch>,
+    full_dirty: bool,
     dirty: bool,
     connected: bool,
     closed: bool,
@@ -133,6 +135,8 @@ pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> 
                             g.rgba.resize(width as usize * height as usize * 4, 0);
                             g.connected = true;
                             g.closed = false;
+                            g.full_dirty = true;
+                            g.pending_patches.clear();
                             g.dirty = true;
                         }
                         Some(Ok(VncEvent::Frame { patches })) => {
@@ -140,6 +144,14 @@ pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> 
                             let w = g.width;
                             let h = g.height;
                             apply_patches(&mut g.rgba, w, h, &patches);
+                            if !g.full_dirty {
+                                if g.pending_patches.len() + patches.len() > 64 {
+                                    g.full_dirty = true;
+                                    g.pending_patches.clear();
+                                } else {
+                                    g.pending_patches.extend(patches);
+                                }
+                            }
                             g.dirty = true;
                         }
                         Some(Ok(VncEvent::Bell)) => {}
@@ -204,8 +216,10 @@ pub fn poll_state(ip: &str) -> VncStateDto {
     }
 }
 
-/// Возвращает бинарный кадр: [w: u16 LE, h: u16 LE, ...rgba] если буфер изменился,
-/// иначе пустой Response (0 байт).
+/// Бинарный кадр:
+///   mode 0: [0][w u16][h u16][...rgba]  — полный кадр
+///   mode 1: [1][w u16][h u16][count u16][ (x,y,w,h u16, rgba)* ] — патчи
+/// Пустой Response (0 байт) — изменений нет.
 pub fn poll_frame(ip: &str) -> Response {
     let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
     let Some(f) = fb else {
@@ -216,10 +230,39 @@ pub fn poll_frame(ip: &str) -> Response {
         return Response::new(Vec::new());
     }
     g.dirty = false;
-    let mut out = Vec::with_capacity(4 + g.rgba.len());
+
+    let screen_area = g.width as usize * g.height as usize;
+    let patches_area: usize = g
+        .pending_patches
+        .iter()
+        .map(|p| p.width as usize * p.height as usize)
+        .sum();
+
+    if g.full_dirty || g.pending_patches.is_empty() || patches_area * 100 > screen_area * 55 {
+        g.full_dirty = false;
+        g.pending_patches.clear();
+        let mut out = Vec::with_capacity(5 + g.rgba.len());
+        out.push(0u8); // mode 0: полный кадр
+        out.extend_from_slice(&g.width.to_le_bytes());
+        out.extend_from_slice(&g.height.to_le_bytes());
+        out.extend_from_slice(&g.rgba);
+        return Response::new(out);
+    }
+
+    let patches = std::mem::take(&mut g.pending_patches);
+    let total_bytes: usize = 7 + patches.iter().map(|p| 8 + p.rgba.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total_bytes);
+    out.push(1u8); // mode 1: патчи
     out.extend_from_slice(&g.width.to_le_bytes());
     out.extend_from_slice(&g.height.to_le_bytes());
-    out.extend_from_slice(&g.rgba);
+    out.extend_from_slice(&(patches.len() as u16).to_le_bytes());
+    for p in patches {
+        out.extend_from_slice(&p.x.to_le_bytes());
+        out.extend_from_slice(&p.y.to_le_bytes());
+        out.extend_from_slice(&p.width.to_le_bytes());
+        out.extend_from_slice(&p.height.to_le_bytes());
+        out.extend_from_slice(&p.rgba);
+    }
     Response::new(out)
 }
 

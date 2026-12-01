@@ -703,40 +703,86 @@ themeSelect.onchange = () => {
   window.__TAURI__?.event?.emit?.("cc-theme-changed", { theme: themeSelect.value });
 };
 
-// ── VNC: бинарный поллинг буфера (без задержек emit) ──────
+// ── VNC: адаптивный поллинг буфера (патчи или полный кадр) ─
+function applyVncFrameBuffer(canvas, ctx, buf) {
+  if (!buf || buf.byteLength < 5) return false;
+  const view = new DataView(buf);
+  const mode = view.getUint8(0);
+  const w = view.getUint16(1, true);
+  const h = view.getUint16(3, true);
+  if (!w || !h) return false;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  if (mode === 0) {
+    if (buf.byteLength !== 5 + w * h * 4) return false;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 5), w, h), 0, 0);
+    return true;
+  }
+  if (mode === 1 && buf.byteLength >= 7) {
+    const count = view.getUint16(5, true);
+    let off = 7;
+    for (let i = 0; i < count; i++) {
+      if (off + 8 > buf.byteLength) break;
+      const px = view.getUint16(off, true);
+      const py = view.getUint16(off + 2, true);
+      const pw = view.getUint16(off + 4, true);
+      const ph = view.getUint16(off + 6, true);
+      off += 8;
+      const len = pw * ph * 4;
+      if (off + len > buf.byteLength) break;
+      if (pw > 0 && ph > 0) {
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, off, len), pw, ph), px, py);
+      }
+      off += len;
+    }
+    return true;
+  }
+  return false;
+}
+
 let vncPollBusy = false;
-setInterval(async () => {
+let vncIdleStreak = 0;
+let vncLastPollTs = 0;
+let vncStateTick = 0;
+
+function boostVncPoll() {
+  vncIdleStreak = 0;
+}
+
+async function vncRafLoop(ts) {
+  requestAnimationFrame(vncRafLoop);
   const ip = state.activeIp;
   if (!invoke || !ip || !state.vncConnected[ip] || vncPollBusy) return;
+  const minDelay = vncIdleStreak < 4 ? 16 : vncIdleStreak < 12 ? 40 : 80;
+  if (ts - vncLastPollTs < minDelay) return;
+
   vncPollBusy = true;
+  vncLastPollTs = ts;
   try {
-    const st = await invoke("vnc_poll_state", { ip });
-    if (st.closed) {
-      state.vncConnected[ip] = false;
-      renderWorkspace();
-      setStatus(st.error ? `${ip}: VNC ${st.error}` : `${ip}: VNC отключён`);
-      return;
+    if (++vncStateTick % 15 === 0) {
+      const st = await invoke("vnc_poll_state", { ip });
+      if (st?.closed) {
+        state.vncConnected[ip] = false;
+        renderWorkspace();
+        setStatus(st.error ? `${ip}: VNC ошибка (${st.error})` : `${ip}: VNC отключён`);
+        return;
+      }
     }
     const buf = await invoke("vnc_poll_frame", { ip });
-    if (buf && buf.byteLength > 4) {
-      const view = new DataView(buf);
-      const w = view.getUint16(0, true);
-      const h = view.getUint16(2, true);
-      if (w > 0 && h > 0 && buf.byteLength === 4 + w * h * 4) {
-        if (vncCanvas.width !== w || vncCanvas.height !== h) {
-          vncCanvas.width = w;
-          vncCanvas.height = h;
-        }
-        const rgba = new Uint8ClampedArray(buf, 4);
-        vncCtx.putImageData(new ImageData(rgba, w, h), 0, 0);
-      }
+    if (applyVncFrameBuffer(vncCanvas, vncCtx, buf)) {
+      vncIdleStreak = 0;
+    } else {
+      vncIdleStreak++;
     }
   } catch (_e) {
     // игнорируем одиночный сбой тика поллинга
   } finally {
     vncPollBusy = false;
   }
-}, 33);
+}
+requestAnimationFrame(vncRafLoop);
 
 function canvasToFbCoords(e) {
   const rect = vncCanvas.getBoundingClientRect();
@@ -765,6 +811,7 @@ function emitPointer(e) {
 
 vncCanvas.addEventListener("mousedown", (e) => {
   vncCanvas.focus();
+  boostVncPoll();
   if (e.button === 0) pointerMask |= 1;
   else if (e.button === 1) pointerMask |= 2;
   else if (e.button === 2) pointerMask |= 4;
@@ -776,7 +823,24 @@ vncCanvas.addEventListener("mouseup", (e) => {
   else if (e.button === 2) pointerMask &= ~4;
   emitPointer(e);
 });
-vncCanvas.addEventListener("mousemove", emitPointer);
+let lastMoveTs = 0;
+vncCanvas.addEventListener("mousemove", (e) => {
+  const now = performance.now();
+  if (now - lastMoveTs < 16) return;
+  lastMoveTs = now;
+  boostVncPoll();
+  emitPointer(e);
+});
+
+vncCanvas.addEventListener("wheel", (e) => {
+  if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  e.preventDefault();
+  boostVncPoll();
+  const { x, y } = canvasToFbCoords(e);
+  const wheelBit = e.deltaY < 0 ? 8 : 16;
+  invoke("vnc_pointer", { ip: state.activeIp, x, y, mask: pointerMask | wheelBit });
+  invoke("vnc_pointer", { ip: state.activeIp, x, y, mask: pointerMask });
+}, { passive: false });
 
 const KEYSYM_MAP = {
   Backspace: 0xff08,
@@ -804,6 +868,7 @@ function keyToKeysym(e) {
 
 vncCanvas.addEventListener("keydown", (e) => {
   if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  boostVncPoll();
   const ks = keyToKeysym(e);
   if (ks) {
     e.preventDefault();
@@ -3050,6 +3115,7 @@ function mountStandaloneVnc(ip, theme, defaultDepth) {
 
   canvas.addEventListener("mousedown", (e) => {
     canvas.focus();
+    soloBoost();
     if (e.button === 0) pointerMaskLocal |= 1;
     else if (e.button === 1) pointerMaskLocal |= 2;
     else if (e.button === 2) pointerMaskLocal |= 4;
@@ -3061,10 +3127,27 @@ function mountStandaloneVnc(ip, theme, defaultDepth) {
     else if (e.button === 2) pointerMaskLocal &= ~4;
     sendPtr(e);
   });
-  canvas.addEventListener("mousemove", sendPtr);
+  let soloLastMoveTs = 0;
+  canvas.addEventListener("mousemove", (e) => {
+    const now = performance.now();
+    if (now - soloLastMoveTs < 16) return;
+    soloLastMoveTs = now;
+    soloBoost();
+    sendPtr(e);
+  });
+  canvas.addEventListener("wheel", (e) => {
+    if (!invoke || !connected) return;
+    e.preventDefault();
+    soloBoost();
+    const { x, y } = toFb(e);
+    const wheelBit = e.deltaY < 0 ? 8 : 16;
+    invoke("vnc_pointer", { ip, x, y, mask: pointerMaskLocal | wheelBit });
+    invoke("vnc_pointer", { ip, x, y, mask: pointerMaskLocal });
+  }, { passive: false });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("keydown", (e) => {
     if (!invoke || !connected) return;
+    soloBoost();
     const ks = keyToKeysym(e);
     if (ks) {
       e.preventDefault();
@@ -3099,35 +3182,41 @@ function mountStandaloneVnc(ip, theme, defaultDepth) {
   };
 
   let busy = false;
-  setInterval(async () => {
+  let soloIdleStreak = 0;
+  let soloLastPollTs = 0;
+  let soloStateTick = 0;
+  const soloBoost = () => {
+    soloIdleStreak = 0;
+  };
+  async function soloRafLoop(ts) {
+    requestAnimationFrame(soloRafLoop);
     if (!invoke || !connected || busy) return;
+    const minDelay = soloIdleStreak < 4 ? 16 : soloIdleStreak < 12 ? 40 : 80;
+    if (ts - soloLastPollTs < minDelay) return;
     busy = true;
+    soloLastPollTs = ts;
     try {
-      const st = await invoke("vnc_poll_state", { ip });
-      if (st?.error) statusEl.textContent = `Ошибка: ${st.error}`;
-      if (st?.closed) {
-        connected = false;
-        statusEl.textContent = "Соединение закрыто";
-        return;
+      if (++soloStateTick % 15 === 0) {
+        const st = await invoke("vnc_poll_state", { ip });
+        if (st?.error) statusEl.textContent = `Ошибка: ${st.error}`;
+        if (st?.closed) {
+          connected = false;
+          statusEl.textContent = "Соединение закрыто";
+          return;
+        }
       }
       const buf = await invoke("vnc_poll_frame", { ip });
-      if (buf && buf.byteLength > 4) {
-        const view = new DataView(buf);
-        const w = view.getUint16(0, true);
-        const h = view.getUint16(2, true);
-        if (w > 0 && h > 0 && buf.byteLength === 4 + w * h * 4) {
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-          }
-          ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 4), w, h), 0, 0);
-        }
+      if (applyVncFrameBuffer(canvas, ctx, buf)) {
+        soloIdleStreak = 0;
+      } else {
+        soloIdleStreak++;
       }
     } catch (_e) {
     } finally {
       busy = false;
     }
-  }, 33);
+  }
+  requestAnimationFrame(soloRafLoop);
 
   doConnect();
 }

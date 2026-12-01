@@ -2360,3 +2360,9 @@ html[data-theme^="vice"] .info-card h3 {
 .db-tree-val {
   color: var(--text-primary);
 }
+/* ── VNC: сглаженное масштабирование canvas ─────────────── */
+#vncCanvas,
+#vncSoloCanvas {
+  image-rendering: auto;
+  will-change: contents;
+}
