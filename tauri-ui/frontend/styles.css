@@ -1821,3 +1821,82 @@ html[data-theme^="vice"] .info-card h3 {
   border-radius: var(--radius-panel, 12px);
   margin: 8px 0 8px 8px;
 }
+/* ── Стартовая карточка на пустом экране ────────────────── */
+.welcome-card {
+  width: min(760px, 92%);
+  margin: auto;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-panel, 12px);
+  box-shadow: var(--shadow-card);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.welcome-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  position: relative;
+}
+.welcome-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent-glow), var(--border-primary) 50%, transparent);
+}
+.welcome-head h2 {
+  margin: 0 0 3px;
+  font-size: 18px;
+  color: var(--text-primary);
+}
+.welcome-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.welcome-add-btn {
+  padding: 9px 18px;
+  font-size: 13.5px;
+}
+.welcome-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.welcome-box {
+  background: var(--bg-nested, var(--bg-secondary));
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-control, 8px);
+  padding: 12px 14px;
+}
+.welcome-box h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.welcome-box ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.welcome-keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+.welcome-keys b {
+  color: var(--accent);
+}

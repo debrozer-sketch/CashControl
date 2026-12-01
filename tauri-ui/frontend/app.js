@@ -887,7 +887,6 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
 });
 
 document.getElementById("btnCmdEditor").onclick = () => openCommandEditor();
-document.getElementById("btnHelp").onclick = () => helpModal.classList.remove("hidden");
 document.getElementById("btnHistory").onclick = () => openLogsViewer();
 document.getElementById("statusToggle").onclick = () => toggleStatusDrawer();
 
@@ -1954,9 +1953,6 @@ const cmdResultTitle = document.getElementById("cmdResultTitle");
 const cmdResultText = document.getElementById("cmdResultText");
 document.getElementById("cmdResultClose").onclick = () => cmdResultModal.classList.add("hidden");
 
-const helpModal = document.getElementById("helpModal");
-document.getElementById("helpCloseBtn").onclick = () => helpModal.classList.add("hidden");
-
 async function openCommandsDropdown(btn, ip) {
   if (!invoke) return;
   commandsMenu.innerHTML = "";
@@ -2094,12 +2090,6 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (e.code === "F1") {
-    e.preventDefault();
-    helpModal.classList.remove("hidden");
-    return;
-  }
-
   // Блокируем стандартную перезагрузку WebView по F5 / Ctrl+R
   if (e.code === "F5" || ((e.ctrlKey || e.metaKey) && e.code === "KeyR")) {
     e.preventDefault();
@@ -2180,78 +2170,10 @@ document.addEventListener("keyup", (e) => {
 window.addEventListener("blur", hideHotkeyHint);
 
 
-// ── Справочник (дерево разделов + HTML) ──────────────────
-const helpTreeEl = document.getElementById("helpTree");
-const helpContentEl = document.getElementById("helpContent");
-
-let helpShotsDir = null;
-
-async function resolveHelpShots() {
-  if (helpShotsDir !== null || !invoke) return helpShotsDir;
-  try {
-    const info = await invoke("get_app_info");
-    helpShotsDir = info.shots_dir || "";
-  } catch {
-    helpShotsDir = "";
-  }
-  return helpShotsDir;
-}
-
-function fixHelpImages(root) {
-  const dir = helpShotsDir;
-  if (!dir || !root || !window.__TAURI__) return;
-  root.querySelectorAll('img[src^="screenshots/"]').forEach((img) => {
-    const name = img.getAttribute("src").slice("screenshots/".length);
-    try {
-      img.src = __TAURI__.core.convertFileSrc(dir + "/" + name);
-    } catch {}
-  });
-}
-
-function initHelpDialog() {
-  if (!helpTreeEl || !helpContentEl || !Array.isArray(window.HELP_TREE)) return;
-  resolveHelpShots().then(() => {
-    if (helpTreeEl.querySelector(".help-tree-item.active")) {
-      fixHelpImages(helpContentEl);
-    }
-  });
-  helpTreeEl.innerHTML = "";
-  let firstBtn = null;
-
-  const selectPage = (btn, pageHtml) => {
-    helpTreeEl.querySelectorAll(".help-tree-item.active").forEach((el) => el.classList.remove("active"));
-    btn.classList.add("active");
-    helpContentEl.innerHTML = pageHtml || "";
-    fixHelpImages(helpContentEl);
-    helpContentEl.scrollTop = 0;
-  };
-
-  const addItem = (node, isChild = false) => {
-    if (node.children && !node.html) {
-      const grp = document.createElement("div");
-      grp.className = "help-tree-group";
-      grp.textContent = node.title;
-      helpTreeEl.appendChild(grp);
-      node.children.forEach((ch) => addItem(ch, true));
-      return;
-    }
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = isChild ? "help-tree-item child" : "help-tree-item";
-    btn.textContent = node.title;
-    btn.onclick = () => selectPage(btn, node.html);
-    helpTreeEl.appendChild(btn);
-    if (!firstBtn) firstBtn = { btn, html: node.html };
-    if (node.children) {
-      node.children.forEach((ch) => addItem(ch, true));
-    }
-  };
-
-  window.HELP_TREE.forEach((n) => addItem(n, false));
-  if (firstBtn) selectPage(firstBtn.btn, firstBtn.html);
-}
-
-initHelpDialog();
+// ── Стартовая карточка (пустой экран без вкладок) ────────
+document.getElementById("emptyAddCashBtn")?.addEventListener("click", () => {
+  document.getElementById("addTabBtn")?.click();
+});
 
 
 // ── Виртуальная клавиатура POS ───────────────────────────

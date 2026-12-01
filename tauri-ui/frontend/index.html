@@ -22,9 +22,6 @@
         <button class="rail-btn" id="btnHistory" title="История и уведомления">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
         </button>
-        <button class="rail-btn" id="btnHelp" title="Справка">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><circle cx="12" cy="8" r=".7" fill="currentColor"/></svg>
-        </button>
       </div>
     </aside>
 
@@ -94,7 +91,6 @@
         <span><b>F7</b> Клавиатура</span>
         <span><b>F8</b> Команды</span>
         <span><b>Ctrl+Tab</b> Вкладки</span>
-        <span><b>F1</b> Справка</span>
       </div>
 
       <!-- Закатная линия Vice Mode -->
@@ -103,8 +99,44 @@
       <!-- Рабочая область сессии -->
       <div class="session-workspace">
         <div class="empty-state" id="emptyState">
-          <h2>Нет открытых касс</h2>
-          <p>Нажмите <b>+</b> на панели вкладок, чтобы подключиться к кассе.</p>
+          <div class="welcome-card">
+            <div class="welcome-head">
+              <div>
+                <h2>CashControl 4</h2>
+                <p>Удалённое управление кассами (SSH, VNC, SFTP/SCP, PostgreSQL)</p>
+              </div>
+              <button type="button" class="ui-btn primary welcome-add-btn" id="emptyAddCashBtn">+ Подключить кассу</button>
+            </div>
+            <div class="welcome-cols">
+              <div class="welcome-box">
+                <h4>Возможности</h4>
+                <ul>
+                  <li><b>Диагностика:</b> ОС, железо, ФР, банк, DNS и автоисправления</li>
+                  <li><b>Инструменты:</b> VNC, SSH-терминал, файлы, БД, POS-клавиатура</li>
+                  <li><b>Автоматизация:</b> сбор логов, пользовательские команды, алиасы</li>
+                  <li><b>Вкладки:</b> ПКМ — меню, СКМ — закрыть, двойной клик — смена IP</li>
+                </ul>
+              </div>
+              <div class="welcome-box">
+                <h4>Горячие клавиши</h4>
+                <div class="welcome-keys">
+                  <span><b>Ctrl+T</b> Добавить кассу</span>
+                  <span><b>Ctrl+Tab</b> Вкладки</span>
+                  <span><b>Ctrl+V</b> VNC</span>
+                  <span><b>Ctrl+S</b> SSH терминал</span>
+                  <span><b>Ctrl+W</b> WinSCP / Файлы</span>
+                  <span><b>Ctrl+D / F6</b> БД PostgreSQL</span>
+                  <span><b>Ctrl+L</b> Сбор логов</span>
+                  <span><b>F7</b> Клавиатура POS</span>
+                  <span><b>F8</b> Команды</span>
+                  <span><b>F5</b> Обновить данные</span>
+                  <span><b>Ctrl+R</b> Рестарт ПО</span>
+                  <span><b>Ctrl+Shift+R</b> Ребут кассы</span>
+                </div>
+                <div class="settings-hint" style="margin-top:6px;">Удерживайте <b>Ctrl</b> для быстрой шпаргалки под тулбаром.</div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="session-split hidden" id="sessionSplit">
@@ -356,24 +388,6 @@
     </div>
   </div>
 
-  <!-- Справочник (как в v3: дерево разделов + HTML со скриншотами) -->
-  <div class="modal-backdrop hidden" id="helpModal">
-    <div class="modal-box modal-help">
-      <div class="modal-head help-modal-head">
-        <h3>Справочник CashControl 4</h3>
-        <button class="ui-btn primary" id="helpCloseBtn">Закрыть</button>
-      </div>
-      <div class="help-layout">
-        <aside class="help-sidebar">
-          <div class="help-sidebar-title">Содержание</div>
-          <div class="help-tree" id="helpTree"></div>
-        </aside>
-        <main class="help-content" id="helpContent"></main>
-      </div>
-    </div>
-  </div>
-
-
   <!-- Виртуальная клавиатура POS -->
   <div class="modal-backdrop hidden" id="keyboardModal">
     <div class="modal-box modal-kb">
@@ -566,7 +580,6 @@
       </div>
     </div>
   </div>
-  <script src="help_data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
