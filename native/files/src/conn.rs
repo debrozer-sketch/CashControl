@@ -200,6 +200,11 @@ impl App {
     /// (переиспользуется, если уже заведён), пароль — только в памяти.
     pub fn bootstrap_connect(self: &Rc<Self>, b: super::app::Bootstrap) {
         let zone = b.zone.min(1);
+        {
+            let mut s = self.st.borrow_mut();
+            s.zones[zone].tabs.clear();
+            s.zones[zone].active = 0;
+        }
         let existing = {
             let s = self.st.borrow();
             s.profiles
