@@ -2310,3 +2310,53 @@ html[data-theme^="vice"] .info-card h3 {
   color: #fff;
   border-color: var(--accent);
 }
+/* ── Окно БД: булевы бейджи и дерево JSON/XML в редакторе ── */
+.db-bool-true,
+.db-bool-false {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: Consolas, monospace;
+}
+.db-bool-true {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+.db-bool-false {
+  color: var(--text-secondary);
+  background: var(--bg-nested, var(--bg-secondary));
+}
+
+.db-json-tree {
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  user-select: text;
+}
+.db-json-tree details {
+  padding-left: 14px;
+}
+.db-json-tree summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.db-tree-leaf {
+  padding-left: 16px;
+  word-break: break-word;
+}
+.db-tree-key {
+  color: var(--accent-secondary, var(--accent));
+  font-weight: 600;
+}
+.db-tree-val {
+  color: var(--text-primary);
+}

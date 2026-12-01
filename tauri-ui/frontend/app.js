@@ -1203,11 +1203,18 @@ function mountStandaloneDb(ip, theme) {
           <h3 id="dbCellTitle">Редактирование ячейки</h3>
         </div>
         <textarea id="dbCellText" rows="7"></textarea>
+        <div id="dbCellTreeWrap" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+          <input id="dbCellTreeSearch" type="text" placeholder="Поиск по ключам/значениям в дереве..." />
+          <div id="dbCellTree" class="db-json-tree"></div>
+        </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
             <input type="checkbox" id="dbCellNull" style="width:auto;" /> Значение NULL
           </label>
-          <button type="button" class="ui-btn" id="dbCellFmtBtn">Форматировать JSON / XML</button>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="ui-btn" id="dbCellTreeBtn">Дерево JSON/XML</button>
+            <button type="button" class="ui-btn" id="dbCellFmtBtn">Форматировать JSON / XML</button>
+          </div>
         </div>
         <div class="modal-actions">
           <button class="ui-btn" id="dbCellCancel">Отмена</button>
@@ -1436,6 +1443,116 @@ function mountStandaloneDb(ip, theme) {
       dbStatus.textContent = "Текст не похож на JSON или XML";
     }
   };
+
+  const dbCellTreeWrap = document.getElementById("dbCellTreeWrap");
+  const dbCellTree = document.getElementById("dbCellTree");
+  const dbCellTreeSearch = document.getElementById("dbCellTreeSearch");
+  const dbCellTreeBtn = document.getElementById("dbCellTreeBtn");
+  let cellTreeMode = false;
+
+  function renderJsonTreeNode(key, val, filter) {
+    const isObj = val !== null && typeof val === "object";
+    if (!isObj) {
+      const text = `${key}: ${JSON.stringify(val)}`;
+      if (filter && !text.toLowerCase().includes(filter)) return null;
+      const div = document.createElement("div");
+      div.className = "db-tree-leaf";
+      div.innerHTML = `<span class="db-tree-key">${escapeHtml(key)}:</span> <span class="db-tree-val">${escapeHtml(String(val))}</span>`;
+      return div;
+    }
+    const entries = Array.isArray(val) ? val.map((v, i) => [`[${i}]`, v]) : Object.entries(val);
+    const det = document.createElement("details");
+    det.open = true;
+    const sum = document.createElement("summary");
+    sum.textContent = Array.isArray(val) ? `${key} [${entries.length}]` : `${key} {${entries.length}}`;
+    det.appendChild(sum);
+    let childCount = 0;
+    for (const [ck, cv] of entries) {
+      const child = renderJsonTreeNode(ck, cv, filter);
+      if (child) {
+        det.appendChild(child);
+        childCount++;
+      }
+    }
+    if (filter && childCount === 0 && !String(key).toLowerCase().includes(filter)) return null;
+    return det;
+  }
+
+  function renderXmlTreeNode(node, filter) {
+    if (node.nodeType === 3) {
+      const txt = (node.nodeValue || "").trim();
+      if (!txt) return null;
+      if (filter && !txt.toLowerCase().includes(filter)) return null;
+      const div = document.createElement("div");
+      div.className = "db-tree-leaf";
+      div.textContent = txt;
+      return div;
+    }
+    if (node.nodeType !== 1) return null;
+    const attrs = Array.from(node.attributes || []).map((a) => `${a.name}="${a.value}"`).join(" ");
+    const label = attrs ? `<${node.tagName} ${attrs}>` : `<${node.tagName}>`;
+    const children = Array.from(node.childNodes || []).map((c) => renderXmlTreeNode(c, filter)).filter(Boolean);
+    if (children.length === 0) {
+      if (filter && !label.toLowerCase().includes(filter)) return null;
+      const div = document.createElement("div");
+      div.className = "db-tree-leaf";
+      div.innerHTML = `<span class="db-tree-key">${escapeHtml(label)}</span>`;
+      return div;
+    }
+    const det = document.createElement("details");
+    det.open = true;
+    const sum = document.createElement("summary");
+    sum.textContent = label;
+    det.appendChild(sum);
+    children.forEach((c) => det.appendChild(c));
+    return det;
+  }
+
+  function renderCellTree() {
+    const raw = dbCellText.value.trim();
+    const filter = dbCellTreeSearch.value.trim().toLowerCase();
+    dbCellTree.innerHTML = "";
+    if (!raw) {
+      dbCellTree.textContent = "Пустое значение";
+      return;
+    }
+    if (raw.startsWith("{") || raw.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(raw);
+        const root = renderJsonTreeNode("root", parsed, filter);
+        if (root) dbCellTree.appendChild(root);
+        else dbCellTree.textContent = "Совпадений не найдено";
+        return;
+      } catch (e) {
+        dbCellTree.textContent = `Ошибка JSON: ${e.message}`;
+        return;
+      }
+    }
+    if (raw.startsWith("<")) {
+      const doc = new DOMParser().parseFromString(raw, "text/xml");
+      const err = doc.querySelector("parsererror");
+      if (err) {
+        dbCellTree.textContent = "Ошибка разбора XML";
+        return;
+      }
+      const root = renderXmlTreeNode(doc.documentElement, filter);
+      if (root) dbCellTree.appendChild(root);
+      else dbCellTree.textContent = "Совпадений не найдено";
+      return;
+    }
+    dbCellTree.textContent = "Значение не является JSON или XML";
+  }
+
+  function setCellTreeMode(on) {
+    cellTreeMode = on;
+    dbCellTreeBtn.textContent = on ? "Редактор текста" : "Дерево JSON/XML";
+    dbCellText.classList.toggle("hidden", on);
+    dbCellTreeWrap.classList.toggle("hidden", !on);
+    if (on) renderCellTree();
+  }
+
+  dbCellTreeBtn.onclick = () => setCellTreeMode(!cellTreeMode);
+  dbCellTreeSearch.oninput = () => renderCellTree();
 
   const dbAddRowBtn = document.getElementById("dbAddRowBtn");
   const dbCloneRowBtn = document.getElementById("dbCloneRowBtn");
@@ -1835,6 +1952,9 @@ function mountStandaloneDb(ip, theme) {
         }
         if (v === null) {
           td.innerHTML = `<span class="db-null">NULL</span>`;
+        } else if (!tab.fkMap?.[cols[ci]] && (v === "true" || v === "false")) {
+          td.innerHTML = `<span class="${v === "true" ? "db-bool-true" : "db-bool-false"}">${v}</span>`;
+          td.title = v;
         } else {
           td.textContent = v;
           if (!stUpd) td.title = v;
@@ -1858,6 +1978,8 @@ function mountStandaloneDb(ip, theme) {
           dbCellNull.checked = v === null;
           dbCellText.disabled = v === null;
           dbCellText.value = v === null ? "" : v;
+          setCellTreeMode(false);
+          dbCellTreeSearch.value = "";
           const canSave = Boolean(activeTable && cols.length > 0 && r[0] !== null);
           if (canSave) {
             const [schema, table] = activeTable.split(".");
