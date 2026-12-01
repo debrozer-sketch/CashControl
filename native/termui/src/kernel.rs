@@ -293,6 +293,21 @@ impl TermKernel {
         self.term.scroll_display(Scroll::Delta(lines));
     }
 
+    /// Установить позицию прокрутки по доле [0.0 = верх, 1.0 = низ].
+    pub fn set_scroll_ratio(&mut self, ratio: f32) {
+        let history = self.term.grid().history_size();
+        if history == 0 {
+            return;
+        }
+        let r = ratio.clamp(0.0, 1.0);
+        let target_offset = ((1.0 - r) * history as f32).round() as i32;
+        let cur_offset = self.term.grid().display_offset() as i32;
+        let delta = target_offset - cur_offset;
+        if delta != 0 {
+            self.scroll_display(delta);
+        }
+    }
+
     pub fn set_search_match(&mut self, m: Option<(i32, usize, usize)>) {
         self.search_match = m;
     }

@@ -39,7 +39,7 @@ struct TerminalShared {
     snippets: Arc<Mutex<Vec<crate::snippets::Snippet>>>,
     snippets_file: PathBuf,
     weak: slint::Weak<TermWindow>,
-    connect: Mutex<ConnectParams>,
+    connect: Arc<Mutex<ConnectParams>>,
 }
 
 #[derive(Clone)]
@@ -50,6 +50,7 @@ struct ConnectParams {
     passwords: Vec<String>,
     known_hosts: PathBuf,
     confirm_first_key: bool,
+    theme: String,
 }
 
 const COLS: usize = 100;
@@ -83,14 +84,15 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
         snippets: Arc::new(Mutex::new(snippets)),
         snippets_file,
         weak: ui.as_weak(),
-        connect: Mutex::new(ConnectParams {
+        connect: Arc::new(Mutex::new(ConnectParams {
             host: params.host,
             ssh_port: params.ssh_port,
             login: params.login,
             passwords: params.passwords,
             known_hosts: params.known_hosts,
             confirm_first_key: params.confirm_first_key,
-        }),
+            theme: params.theme,
+        })),
     };
     ui.set_cols(COLS as i32);
     ui.set_rows(ROWS as i32);
@@ -337,6 +339,17 @@ fn wire(shared: &TerminalShared) {
                 {
                     if let Some(ui) = weak.upgrade() {
                         ui.invoke_open_search();
+                    }
+                    return true;
+                }
+                // Ctrl+Shift+D — дубль сессии в новом окне (рус. раскладка «в»).
+                if e.modifiers.control
+                    && e.modifiers.shift
+                    && !e.modifiers.alt
+                    && matches!(e.text.as_str(), "d" | "D" | "в" | "В" | "\u{4}")
+                {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_duplicate_session();
                     }
                     return true;
                 }
@@ -906,6 +919,41 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
+    // --- Перетаскивание скроллбара: прокрутка по доле.
+    {
+        let k = shared.kernels.clone();
+        let f = shared.fonts.clone();
+        let w = shared.weak.clone();
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.on_scroll_to_ratio(move |ratio| {
+                {
+                    let mut kernel = k.lock().unwrap();
+                    kernel.set_scroll_ratio(ratio);
+                }
+                draw(&w, &f, &k);
+            });
+        }
+    }
+
+    // --- Дублирование сессии в новом окне.
+    {
+        let connect = shared.connect.clone();
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.on_duplicate_session(move || {
+                let c = connect.lock().unwrap().clone();
+                let _ = open_terminal_window(TermParams {
+                    host: c.host,
+                    ssh_port: c.ssh_port,
+                    login: c.login,
+                    passwords: c.passwords,
+                    known_hosts: c.known_hosts,
+                    confirm_first_key: c.confirm_first_key,
+                    theme: c.theme,
+                });
+            });
+        }
+    }
+
     // --- Ручной ввод IP / переподключение: единый разрыв + подключение.
     {
         let (pty_slot, ssh_slot, weak) = (
@@ -913,8 +961,7 @@ fn wire(shared: &TerminalShared) {
             shared.ssh_slot.clone(),
             shared.weak.clone(),
         );
-        let connect_slot: Arc<Mutex<ConnectParams>> =
-            Arc::new(Mutex::new(shared.connect.lock().unwrap().clone()));
+        let connect_slot: Arc<Mutex<ConnectParams>> = shared.connect.clone();
         // Смена host из connect-to должна видеть и reconnect.
         if let Some(ui) = shared.weak.upgrade() {
             let connect_slot = connect_slot.clone();

@@ -101,6 +101,8 @@ export component TermWindow inherits Window {
     callback scroll-to-bottom();
     callback clear-scrollback();
     callback save-log();
+    callback scroll-to-ratio(float);
+    callback duplicate-session();
 
     in-out property <bool> snippets-open: false;
     in property <[TermSnippet]> snippets;
@@ -209,10 +211,14 @@ export component TermWindow inherits Window {
                         background: sb-ta.has-hover ? root.c-accent : root.c-border;
                     }
                     sb-ta := TouchArea {
-                        clicked => {
-                            if (self.mouse-y > parent.height * 0.85) {
-                                root.scroll-to-bottom();
-                                keys.focus();
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.scroll-to-ratio(self.mouse-y / max(self.height, 1px));
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.scroll-to-ratio(self.mouse-y / max(self.height, 1px));
                             }
                         }
                     }
@@ -876,6 +882,29 @@ export component TermWindow inherits Window {
                         reconn-ta := TouchArea { clicked => { root.reconnect(); keys.focus(); } }
                         Text {
                             text: "Переподключить";
+                            color: root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    // Кнопка "+ Окно" (дубль сессии)
+                    Rectangle {
+                        width: 62px;
+                        height: 24px;
+                        border-radius: 8px;
+                        background: dup-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: root.c-border;
+                        dup-ta := TouchArea {
+                            clicked => {
+                                root.duplicate-session();
+                                keys.focus();
+                            }
+                        }
+                        Text {
+                            text: "+ Окно";
                             color: root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
