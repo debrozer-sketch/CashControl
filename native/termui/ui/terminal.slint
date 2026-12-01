@@ -18,10 +18,26 @@ export struct TermSnippet {
 export component TermWindow inherits Window {
     title: root.ip != "" ? "SSH — " + root.ip : "SSH-терминал";
     icon: @image-url("icon.png");
-    background: #0d1117;
+    background: root.c-bg-screen;
     preferred-width: 920px;
     preferred-height: 580px;
     forward-focus: keys;
+
+    in property <bool> is-light: false;
+
+    // Токены CashControl (Vice City Sunset / Midnight)
+    property <color> c-bg-screen:  root.is-light ? #1A1426 : #0C0914;
+    property <color> c-bg-bar:     root.is-light ? #FCECE8 : #191426;
+    property <color> c-bg-panel:   root.is-light ? #FFFBF8 : #201A31;
+    property <color> c-bg-nested:  root.is-light ? #F8EAE8 : #29213D;
+    property <color> c-bg-hover:   root.is-light ? #F9D7D5 : #2E2447;
+    property <color> c-border:     root.is-light ? #EBD5D2 : #39304F;
+    property <color> c-text:       root.is-light ? #382D43 : #F5F0FA;
+    property <color> c-text-muted: root.is-light ? #77677D : #AAA0BD;
+    property <color> c-accent:     root.is-light ? #E84E87 : #FF4D9D;
+    property <color> c-accent-sec: root.is-light ? #269D9B : #45E5DC;
+    property <color> c-success:    root.is-light ? #1E8E68 : #38E0A5;
+    property <color> c-error:      root.is-light ? #D13B52 : #FF5C7C;
 
     in property <image> screen;
     in property <TermStatus> status;
@@ -86,6 +102,13 @@ export component TermWindow inherits Window {
         }
         VerticalLayout {
             spacing: 0px;
+            // Фирменная неоновая полоска CashControl
+            Rectangle {
+                height: 2px;
+                background: root.is-light
+                    ? @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)
+                    : @linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%);
+            }
             Rectangle {
                 vertical-stretch: 1;
                 clip: true;
@@ -139,7 +162,7 @@ export component TermWindow inherits Window {
                 Rectangle {
                     width: 6px;
                     visible: root.history-lines > 0;
-                    background: #0d1117;
+                    background: root.c-bg-screen;
                     property <int> total-lines: root.history-lines + max(root.rows, 1);
                     property <length> thumb-h: max(20px, self.height * max(root.rows, 1) / max(self.total-lines, 1));
                     property <length> track-free: max(0px, self.height - self.thumb-h);
@@ -150,7 +173,7 @@ export component TermWindow inherits Window {
                         y: parent.track-free * parent.ratio;
                         height: parent.thumb-h;
                         border-radius: 2px;
-                        background: sb-ta.has-hover ? #484f58 : (root.scrolled-up ? #4b7bec : #30363d);
+                        background: sb-ta.has-hover ? root.c-accent : root.c-border;
                     }
                     sb-ta := TouchArea {
                         clicked => {
@@ -167,7 +190,7 @@ export component TermWindow inherits Window {
                     y: 0px;
                     width: 310px;
                     height: 100%;
-                    background: #161b22;
+                    background: root.c-bg-bar;
 
                     TouchArea {}
 
@@ -175,7 +198,7 @@ export component TermWindow inherits Window {
                         x: 0px;
                         width: 1px;
                         height: 100%;
-                        background: #30363d;
+                        background: root.c-border;
                     }
 
                     VerticalLayout {
@@ -186,7 +209,7 @@ export component TermWindow inherits Window {
                             spacing: 6px;
                             Text {
                                 text: "Сниппеты";
-                                color: #e6edf3;
+                                color: root.c-text;
                                 font-size: 13px;
                                 font-weight: 600;
                                 vertical-alignment: center;
@@ -196,7 +219,7 @@ export component TermWindow inherits Window {
                                 width: 24px;
                                 height: 24px;
                                 border-radius: 6px;
-                                background: add-btn-ta.has-hover ? #2ea043 : #238636;
+                                background: root.c-accent;
                                 add-btn-ta := TouchArea {
                                     clicked => { root.snippet-form-open = !root.snippet-form-open; }
                                 }
@@ -212,9 +235,9 @@ export component TermWindow inherits Window {
                                 width: 24px;
                                 height: 24px;
                                 border-radius: 6px;
-                                background: close-sn-ta.has-hover ? #30363d : #21262d;
+                                background: close-sn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                                 border-width: 1px;
-                                border-color: #30363d;
+                                border-color: root.c-border;
                                 close-sn-ta := TouchArea {
                                     clicked => {
                                         root.snippets-open = false;
@@ -223,7 +246,7 @@ export component TermWindow inherits Window {
                                 }
                                 Text {
                                     text: "×";
-                                    color: #8b949e;
+                                    color: root.c-text-muted;
                                     font-size: 14px;
                                     vertical-alignment: center;
                                     horizontal-alignment: center;
@@ -233,22 +256,22 @@ export component TermWindow inherits Window {
 
                         Rectangle {
                             height: 28px;
-                            border-radius: 6px;
-                            background: #0d1117;
+                            border-radius: 8px;
+                            background: root.c-bg-panel;
                             border-width: 1px;
-                            border-color: sn-search.has-focus ? #58a6ff : #30363d;
+                            border-color: sn-search.has-focus ? root.c-accent : root.c-border;
                             sn-search := TextInput {
                                 x: 8px;
                                 width: parent.width - 16px;
                                 height: 100%;
                                 vertical-alignment: center;
                                 font-size: 12px;
-                                color: #e6edf3;
+                                color: root.c-text;
                                 text <=> root.snippet-filter;
                                 edited => { root.snippet-filter-changed(self.text); }
                                 if self.text == "" : Text {
                                     text: "Поиск по названию, группе, команде…";
-                                    color: #6e7681;
+                                    color: root.c-text-muted;
                                     font-size: 11px;
                                     vertical-alignment: center;
                                 }
@@ -257,9 +280,9 @@ export component TermWindow inherits Window {
 
                         if root.snippet-form-open : Rectangle {
                             border-radius: 8px;
-                            background: #0d1117;
+                            background: root.c-bg-panel;
                             border-width: 1px;
-                            border-color: #30363d;
+                            border-color: root.c-border;
                             property <bool> form-auto-run: true;
 
                             VerticalLayout {
@@ -268,20 +291,20 @@ export component TermWindow inherits Window {
 
                                 Rectangle {
                                     height: 26px;
-                                    border-radius: 6px;
-                                    background: #161b22;
+                                    border-radius: 8px;
+                                    background: root.c-bg-bar;
                                     border-width: 1px;
-                                    border-color: #30363d;
+                                    border-color: root.c-border;
                                     new-title := TextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
                                         height: 100%;
                                         vertical-alignment: center;
                                         font-size: 12px;
-                                        color: #e6edf3;
+                                        color: root.c-text;
                                         if self.text == "" : Text {
                                             text: "Название";
-                                            color: #6e7681;
+                                            color: root.c-text-muted;
                                             font-size: 11px;
                                             vertical-alignment: center;
                                         }
@@ -290,20 +313,20 @@ export component TermWindow inherits Window {
 
                                 Rectangle {
                                     height: 26px;
-                                    border-radius: 6px;
-                                    background: #161b22;
+                                    border-radius: 8px;
+                                    background: root.c-bg-bar;
                                     border-width: 1px;
-                                    border-color: #30363d;
+                                    border-color: root.c-border;
                                     new-group := TextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
                                         height: 100%;
                                         vertical-alignment: center;
                                         font-size: 12px;
-                                        color: #e6edf3;
+                                        color: root.c-text;
                                         if self.text == "" : Text {
                                             text: "Группа (напр. Set10)";
-                                            color: #6e7681;
+                                            color: root.c-text-muted;
                                             font-size: 11px;
                                             vertical-alignment: center;
                                         }
@@ -312,21 +335,21 @@ export component TermWindow inherits Window {
 
                                 Rectangle {
                                     height: 48px;
-                                    border-radius: 6px;
-                                    background: #161b22;
+                                    border-radius: 8px;
+                                    background: root.c-bg-bar;
                                     border-width: 1px;
-                                    border-color: #30363d;
+                                    border-color: root.c-border;
                                     new-cmd := TextInput {
                                         x: 8px;
                                         y: 4px;
                                         width: parent.width - 16px;
                                         height: parent.height - 8px;
                                         font-size: 11px;
-                                        color: #e6edf3;
+                                        color: root.c-text;
                                         wrap: word-wrap;
                                         if self.text == "" : Text {
                                             text: "Команда (можно с {{ip}})";
-                                            color: #6e7681;
+                                            color: root.c-text-muted;
                                             font-size: 11px;
                                         }
                                     }
@@ -337,16 +360,16 @@ export component TermWindow inherits Window {
                                     Rectangle {
                                         height: 24px;
                                         horizontal-stretch: 1;
-                                        border-radius: 6px;
-                                        background: #161b22;
+                                        border-radius: 8px;
+                                        background: root.c-bg-bar;
                                         border-width: 1px;
-                                        border-color: #30363d;
+                                        border-color: root.c-border;
                                         TouchArea {
                                             clicked => { form-auto-run = !form-auto-run; }
                                         }
                                         Text {
                                             text: form-auto-run ? "✓ Авто-Enter" : "Только вставка";
-                                            color: #8b949e;
+                                            color: root.c-text-muted;
                                             font-size: 11px;
                                             vertical-alignment: center;
                                             horizontal-alignment: center;
@@ -356,7 +379,7 @@ export component TermWindow inherits Window {
                                         width: 82px;
                                         height: 24px;
                                         border-radius: 6px;
-                                        background: save-sn-ta.has-hover ? #2ea043 : #238636;
+                                        background: root.c-accent;
                                         save-sn-ta := TouchArea {
                                             clicked => {
                                                 if (new-title.text != "" && new-cmd.text != "") {
@@ -389,10 +412,10 @@ export component TermWindow inherits Window {
 
                                 for item in root.snippets : Rectangle {
                                     height: 54px;
-                                    border-radius: 8px;
-                                    background: card-ta.has-hover ? #21262d : #0d1117;
+                                    border-radius: 10px;
+                                    background: card-ta.has-hover ? root.c-bg-hover : root.c-bg-panel;
                                     border-width: 1px;
-                                    border-color: card-ta.has-hover ? #58a6ff : #30363d;
+                                    border-color: card-ta.has-hover ? root.c-accent : root.c-border;
 
                                     card-ta := TouchArea {
                                         clicked => {
@@ -412,7 +435,7 @@ export component TermWindow inherits Window {
                                             spacing: 4px;
                                             Text {
                                                 text: item.title;
-                                                color: #e6edf3;
+                                                color: root.c-text;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                                 overflow: elide;
@@ -422,11 +445,11 @@ export component TermWindow inherits Window {
                                             Rectangle {
                                                 height: 16px;
                                                 width: 52px;
-                                                border-radius: 4px;
-                                                background: #21262d;
+                                                border-radius: 6px;
+                                                background: root.c-bg-nested;
                                                 Text {
                                                     text: item.group;
-                                                    color: #8b949e;
+                                                    color: root.c-text-muted;
                                                     font-size: 9px;
                                                     overflow: elide;
                                                     vertical-alignment: center;
@@ -437,7 +460,7 @@ export component TermWindow inherits Window {
                                                 width: 24px;
                                                 height: 16px;
                                                 border-radius: 4px;
-                                                background: ins-ta.has-hover ? #30363d : transparent;
+                                                background: ins-ta.has-hover ? root.c-bg-nested : transparent;
                                                 ins-ta := TouchArea {
                                                     clicked => {
                                                         root.snippet-run(item.id, false);
@@ -446,7 +469,7 @@ export component TermWindow inherits Window {
                                                 }
                                                 Text {
                                                     text: "->";
-                                                    color: #58a6ff;
+                                                    color: root.c-accent-sec;
                                                     font-size: 11px;
                                                     vertical-alignment: center;
                                                     horizontal-alignment: center;
@@ -456,13 +479,13 @@ export component TermWindow inherits Window {
                                                 width: 18px;
                                                 height: 16px;
                                                 border-radius: 4px;
-                                                background: del-ta.has-hover ? #da3633 : transparent;
+                                                background: del-ta.has-hover ? root.c-error : transparent;
                                                 del-ta := TouchArea {
                                                     clicked => { root.snippet-delete(item.id); }
                                                 }
                                                 Text {
                                                     text: "×";
-                                                    color: del-ta.has-hover ? #ffffff : #6e7681;
+                                                    color: del-ta.has-hover ? #ffffff : root.c-text-muted;
                                                     font-size: 13px;
                                                     vertical-alignment: center;
                                                     horizontal-alignment: center;
@@ -472,7 +495,7 @@ export component TermWindow inherits Window {
 
                                         Text {
                                             text: item.command;
-                                            color: #8b949e;
+                                            color: root.c-text-muted;
                                             font-size: 11px;
                                             overflow: elide;
                                         }
@@ -487,12 +510,12 @@ export component TermWindow inherits Window {
                 visible: root.search-open;
                 height: root.search-open ? 36px : 0px;
                 clip: true;
-                background: #161b22;
+                background: root.c-bg-bar;
                 Rectangle {
                     y: parent.height - 1px;
                     height: 1px;
                     width: 100%;
-                    background: #30363d;
+                    background: root.c-border;
                 }
                 HorizontalLayout {
                     padding-left: 10px;
@@ -505,17 +528,17 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 240px;
                         height: 26px;
-                        border-radius: 6px;
-                        background: #0d1117;
+                        border-radius: 8px;
+                        background: root.c-bg-panel;
                         border-width: 1px;
-                        border-color: search-input.has-focus ? #58a6ff : #30363d;
+                        border-color: search-input.has-focus ? root.c-accent : root.c-border;
                         search-input := TextInput {
                             x: 8px;
                             width: parent.width - 16px;
                             height: 100%;
                             vertical-alignment: center;
                             font-size: 12px;
-                            color: #e6edf3;
+                            color: root.c-text;
                             text <=> root.search-query;
                             edited => { root.search-changed(self.text); }
                             key-pressed(e) => {
@@ -536,7 +559,7 @@ export component TermWindow inherits Window {
 
                     Text {
                         text: root.search-status;
-                        color: #8b949e;
+                        color: root.c-text-muted;
                         font-size: 11px;
                         vertical-alignment: center;
                         min-width: 54px;
@@ -545,44 +568,44 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 26px;
                         height: 26px;
-                        border-radius: 6px;
-                        background: up-ta.has-hover ? #30363d : #21262d;
+                        border-radius: 8px;
+                        background: up-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         up-ta := TouchArea { clicked => { root.search-step(1); } }
-                        Text { text: "▲"; color: #e6edf3; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "▲"; color: root.c-text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         width: 26px;
                         height: 26px;
-                        border-radius: 6px;
-                        background: down2-ta.has-hover ? #30363d : #21262d;
+                        border-radius: 8px;
+                        background: down2-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         down2-ta := TouchArea { clicked => { root.search-step(-1); } }
-                        Text { text: "▼"; color: #e6edf3; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "▼"; color: root.c-text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         width: 26px;
                         height: 26px;
-                        border-radius: 6px;
-                        background: close-ta.has-hover ? #4a2626 : #21262d;
+                        border-radius: 8px;
+                        background: close-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         close-ta := TouchArea { clicked => { root.search-open = false; root.search-close(); keys.focus(); } }
-                        Text { text: "✕"; color: #f85149; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "×"; color: root.c-error; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
             Rectangle {
-                height: 34px;
-                background: #161b22;
+                height: 36px;
+                background: root.c-bg-bar;
 
                 Rectangle {
                     y: 0px;
                     height: 1px;
                     width: 100%;
-                    background: #30363d;
+                    background: root.c-border;
                 }
 
                 HorizontalLayout {
@@ -598,11 +621,11 @@ export component TermWindow inherits Window {
                         height: 8px;
                         y: (parent.height - self.height) / 2 - 5px;
                         border-radius: 4px;
-                        background: root.status.connected ? #3fb950 : #f85149;
+                        background: root.status.connected ? root.c-success : root.c-error;
                     }
                     Text {
                         text: root.status.text;
-                        color: root.status.connected ? #e6edf3 : #f0b0b0;
+                        color: root.status.connected ? root.c-text : root.c-error;
                         vertical-alignment: center;
                         font-size: 12px;
                         overflow: elide;
@@ -614,10 +637,10 @@ export component TermWindow inherits Window {
                         height: 24px;
                         border-radius: 6px;
                         background: root.snippets-open
-                            ? #1f6feb
-                            : (sn-btn-ta.has-hover ? #30363d : #21262d);
+                            ? root.c-accent
+                            : (sn-btn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested);
                         border-width: 1px;
-                        border-color: root.snippets-open ? #388bfd : #30363d;
+                        border-color: root.snippets-open ? root.c-accent : root.c-border;
                         sn-btn-ta := TouchArea {
                             clicked => {
                                 root.snippets-open = !root.snippets-open;
@@ -626,7 +649,7 @@ export component TermWindow inherits Window {
                         }
                         Text {
                             text: "Сниппеты";
-                            color: root.snippets-open ? #ffffff : #e6edf3;
+                            color: root.snippets-open ? #ffffff : root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -636,12 +659,12 @@ export component TermWindow inherits Window {
                     if root.scrolled-up : Rectangle {
                         width: 64px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: down-ta.has-hover ? #388bfd : #1f6feb;
+                        border-radius: 8px;
+                        background: root.c-accent-sec;
                         down-ta := TouchArea { clicked => { root.scroll-to-bottom(); keys.focus(); } }
                         Text {
                             text: "↓ Вниз";
-                            color: #ffffff;
+                            color: #100D19;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -651,14 +674,14 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 76px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: save-ta.has-hover ? #30363d : #21262d;
+                        border-radius: 8px;
+                        background: save-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         save-ta := TouchArea { clicked => { root.save-log(); keys.focus(); } }
                         Text {
                             text: "Сохранить";
-                            color: #e6edf3;
+                            color: root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -668,14 +691,14 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 70px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: clear-ta.has-hover ? #30363d : #21262d;
+                        border-radius: 8px;
+                        background: clear-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         clear-ta := TouchArea { clicked => { root.clear-scrollback(); keys.focus(); } }
                         Text {
                             text: "Очистить";
-                            color: #e6edf3;
+                            color: root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -685,13 +708,13 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 38px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: #0d1117;
+                        border-radius: 8px;
+                        background: root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         Text {
                             text: root.font-size-px + "px";
-                            color: #8b949e;
+                            color: root.c-text-muted;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -702,28 +725,28 @@ export component TermWindow inherits Window {
                         width: 1px;
                         height: 18px;
                         y: 3px;
-                        background: #30363d;
+                        background: root.c-border;
                     }
 
                     Rectangle {
                         width: 132px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: #0d1117;
+                        border-radius: 8px;
+                        background: root.c-bg-panel;
                         border-width: 1px;
-                        border-color: ip-input.has-focus ? #58a6ff : #30363d;
+                        border-color: ip-input.has-focus ? root.c-accent : root.c-border;
                         ip-input := TextInput {
                             x: 8px;
                             width: parent.width - 16px;
                             height: 100%;
                             vertical-alignment: center;
                             font-size: 12px;
-                            color: #e6edf3;
+                            color: root.c-text;
                             text: root.ip;
                             accepted() => { root.connect-to(self.text); keys.focus(); }
                             if self.text == "" : Text {
                                 text: "IP кассы";
-                                color: #6e7681;
+                                color: root.c-text-muted;
                                 font-size: 12px;
                                 vertical-alignment: center;
                             }
@@ -734,18 +757,16 @@ export component TermWindow inherits Window {
                         width: 86px;
                         height: 24px;
                         border-radius: 6px;
-                        background: ip-input.text != ""
-                            ? (conn-ta.has-hover ? #2ea043 : #238636)
-                            : #21262d;
+                        background: ip-input.text != "" ? root.c-accent : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: ip-input.text != "" ? #3fb950 : #30363d;
+                        border-color: ip-input.text != "" ? root.c-accent : root.c-border;
                         conn-ta := TouchArea {
                             enabled: ip-input.text != "";
                             clicked => { root.connect-to(ip-input.text); keys.focus(); }
                         }
                         Text {
                             text: "Подключить";
-                            color: ip-input.text != "" ? #ffffff : #6e7681;
+                            color: ip-input.text != "" ? #ffffff : root.c-text-muted;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -755,14 +776,14 @@ export component TermWindow inherits Window {
                     Rectangle {
                         width: 106px;
                         height: 24px;
-                        border-radius: 6px;
-                        background: reconn-ta.has-hover ? #30363d : #21262d;
+                        border-radius: 8px;
+                        background: reconn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
                         border-width: 1px;
-                        border-color: #30363d;
+                        border-color: root.c-border;
                         reconn-ta := TouchArea { clicked => { root.reconnect(); keys.focus(); } }
                         Text {
                             text: "Переподключить";
-                            color: #e6edf3;
+                            color: root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;

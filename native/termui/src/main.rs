@@ -32,6 +32,7 @@ fn main() {
         passwords,
         known_hosts,
         confirm_first_key: false,
+        theme: std::env::var("TERMUI_THEME").unwrap_or_else(|_| "vice-dark".into()),
     };
     if let Err(e) = open_terminal_window(params) {
         eprintln!("терминал: {e}");

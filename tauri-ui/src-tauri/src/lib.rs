@@ -223,8 +223,8 @@ fn alias_delete(key: String) -> Result<(), String> {
 
 
 #[tauri::command]
-fn launch_terminal(ip: String) -> Result<String, String> {
-    cash_ops::launch_terminal(&ip, &app_root(), &data_dir())
+fn launch_terminal(ip: String, theme: Option<String>) -> Result<String, String> {
+    cash_ops::launch_terminal(&ip, theme.as_deref(), &app_root(), &data_dir())
 }
 
 #[tauri::command]

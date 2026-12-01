@@ -25,6 +25,7 @@ pub struct TermParams {
     pub passwords: Vec<String>,
     pub known_hosts: PathBuf,
     pub confirm_first_key: bool,
+    pub theme: String,
 }
 
 /// Общее состояние одного окна терминала (разделяется с колбэками Slint).
@@ -67,9 +68,11 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     });
 
     let ui = TermWindow::new().map_err(|e| format!("окно терминала: {e}"))?;
-    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 34);
+    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 38);
     ui.window()
         .set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
+    let is_light = params.theme == "vice-light" || params.theme == "light";
+    ui.set_is_light(is_light);
 
     let shared = TerminalShared {
         kernels: Arc::new(Mutex::new(kernel)),
@@ -149,7 +152,7 @@ fn relayout_terminal(
         (font.cell_w.max(1) as u32, font.cell_h.max(1) as u32)
     };
     let cols = (size.width / cell_w).max(10) as usize;
-    let rows = (size.height.saturating_sub(26) / cell_h).max(5) as usize;
+    let rows = (size.height.saturating_sub(38) / cell_h).max(5) as usize;
     let target = Size { columns: cols, screen_lines: rows };
     {
         let mut kernel = kernels.lock().unwrap();

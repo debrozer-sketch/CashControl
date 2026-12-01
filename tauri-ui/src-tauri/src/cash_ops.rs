@@ -1487,7 +1487,12 @@ async fn native_delete_stuck_receipt(
     ))
 }
 
-pub fn launch_terminal(ip: &str, app_root: &Path, data_dir: &Path) -> Result<String, String> {
+pub fn launch_terminal(
+    ip: &str,
+    theme: Option<&str>,
+    app_root: &Path,
+    data_dir: &Path,
+) -> Result<String, String> {
     let prog = load_programs_cfg(data_dir);
     let ext = prog.ssh_client_path.trim();
     if !ext.is_empty() && Path::new(ext).is_file() {
@@ -1541,7 +1546,8 @@ pub fn launch_terminal(ip: &str, app_root: &Path, data_dir: &Path) -> Result<Str
         .env("TERMUI_LOGIN", &cfg.ssh_login)
         .env("TERMUI_PASS", &first_pw)
         .env("TERMUI_PASSWORDS_JSON", &pw_json)
-        .env("TERMUI_KNOWN_HOSTS", &known_hosts);
+        .env("TERMUI_KNOWN_HOSTS", &known_hosts)
+        .env("TERMUI_THEME", theme.unwrap_or("vice-dark"));
     spawn_no_window(&mut cmd)
         .map_err(|e| format!("Не удалось запустить терминал: {e}"))?;
 

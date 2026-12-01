@@ -964,8 +964,9 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
       return;
     }
     if (action === "ssh") {
+      const theme = document.documentElement.getAttribute("data-theme") || "vice-light";
       if (invoke) {
-        invoke("launch_terminal", { ip })
+        invoke("launch_terminal", { ip, theme })
           .then((msg) => setStatus(msg))
           .catch((e) => setStatus(`Терминал: ${e}`));
       }
