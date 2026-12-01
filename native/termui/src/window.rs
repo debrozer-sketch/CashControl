@@ -119,9 +119,12 @@ fn connect(shared: &TerminalShared) {
 
 fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
     let Some(ui) = weak.upgrade() else { return };
+    let (hist, off, _) = kernels.lock().unwrap().scroll_info();
     let model = kernels.lock().unwrap().render();
     let buf = render_to_buffer(&model, &mut fonts.lock().unwrap());
     ui.set_screen(slint::Image::from_rgb8(buf));
+    ui.set_history_lines(hist);
+    ui.set_scroll_offset(off);
 }
 
 fn relayout_terminal(
@@ -526,6 +529,85 @@ fn wire(shared: &TerminalShared) {
                 draw(&weak, &fonts, &kernels);
             });
         }
+    }
+
+    // --- Скроллбар/история: ↓ Вниз, Сохранить, Очистить.
+    {
+        let (w, f, k) = (
+            shared.weak.clone(),
+            shared.fonts.clone(),
+            shared.kernels.clone(),
+        );
+        shared
+            .weak
+            .upgrade()
+            .map(|ui| {
+                ui.on_scroll_bottom(move || {
+                    k.lock().unwrap().scroll_to_bottom();
+                    draw(&w, &f, &k);
+                });
+            })
+            .unwrap_or(());
+        let (w, f, k) = (
+            shared.weak.clone(),
+            shared.fonts.clone(),
+            shared.kernels.clone(),
+        );
+        shared
+            .weak
+            .upgrade()
+            .map(|ui| {
+                ui.on_clear_buffer(move || {
+                    k.lock().unwrap().clear_scrollback();
+                    draw(&w, &f, &k);
+                });
+            })
+            .unwrap_or(());
+        let (w, k, connect_slot) = (
+            shared.weak.clone(),
+            shared.kernels.clone(),
+            shared.connect.lock().unwrap().clone(),
+        );
+        shared
+            .weak
+            .upgrade()
+            .map(|ui| {
+                ui.on_save_log(move || {
+                    let text = k.lock().unwrap().dump_all_text();
+                    let host = connect_slot.host.clone();
+                    let dir = std::env::current_dir()
+                        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                        .join("data")
+                        .join("logs");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let path = dir.join(format!("term_{host}_{ts}.log"));
+                    match std::fs::write(&path, text) {
+                        Ok(_) => {
+                            #[cfg(windows)]
+                            let _ = std::process::Command::new("notepad").arg(&path).spawn();
+                            if let Some(ui) = w.upgrade() {
+                                ui.set_status(TermStatus {
+                                    text: format!("Сохранено: {}", path.display()).into(),
+                                    connected: ui.get_status().connected,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(ui) = w.upgrade() {
+                                ui.set_status(TermStatus {
+                                    text: format!("Ошибка сохранения: {e}").into(),
+                                    connected: ui.get_status().connected,
+                                });
+                            }
+                        }
+                    }
+                });
+            })
+            .unwrap_or(());
     }
 
     // --- Зум шрифта: Ctrl+Колесо / Ctrl+= / Ctrl+- / Ctrl+0.

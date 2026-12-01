@@ -40,6 +40,13 @@ export component TermWindow inherits Window {
     callback search-step(int); // 1 = следующее (вверх по истории), -1 = предыдущее
     callback search-close();
 
+    in property <int> history-lines: 0;
+    in property <int> scroll-offset: 0;
+
+    callback scroll-bottom();
+    callback clear-buffer();
+    callback save-log();
+
     public function open-search() {
         root.search-open = true;
         search-input.focus();
@@ -57,10 +64,13 @@ export component TermWindow inherits Window {
         }
         VerticalLayout {
             spacing: 0px;
-            term-image := Image {
-                source: root.screen;
-                image-rendering: pixelated;
+            HorizontalLayout {
                 vertical-stretch: 1;
+                spacing: 0px;
+                term-image := Image {
+                    source: root.screen;
+                    image-rendering: pixelated;
+                    horizontal-stretch: 1;
 
                 property <length> cell-w: self.width / max(root.cols, 1);
                 property <length> cell-h: self.height / max(root.rows, 1);
@@ -99,6 +109,31 @@ export component TermWindow inherits Window {
                         return accept;
                     }
                 }
+            }
+            if root.history-lines > 0 : Rectangle {
+                width: 8px;
+                background: #141920;
+                property <int> total-lines: root.history-lines + max(root.rows, 1);
+                property <length> thumb-h: max(20px, self.height * max(root.rows, 1) / max(self.total-lines, 1));
+                property <length> track-free: max(0px, self.height - self.thumb-h);
+                property <float> ratio: 1.0 - (root.scroll-offset / max(root.history-lines, 1));
+                Rectangle {
+                    x: 1px;
+                    width: 6px;
+                    y: parent.track-free * parent.ratio;
+                    height: parent.thumb-h;
+                    border-radius: 3px;
+                    background: root.scroll-offset > 0 ? #4b7bec : #3a4656;
+                }
+                TouchArea {
+                    clicked => {
+                        if (self.mouse-y > parent.height * 0.85) {
+                            root.scroll-bottom();
+                            keys.focus();
+                        }
+                    }
+                }
+            }
             }
             Rectangle {
                 visible: root.search-open;
@@ -196,6 +231,21 @@ export component TermWindow inherits Window {
                             vertical-alignment: center;
                             horizontal-alignment: center;
                         }
+                    }
+                    if root.scroll-offset > 0 : Rectangle {
+                        width: 48px; border-radius: 4px; background: #2563eb;
+                        TouchArea { clicked => { root.scroll-bottom(); keys.focus(); } }
+                        Text { text: "↓ Вниз"; color: #ffffff; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 74px; border-radius: 4px; background: #2d3748;
+                        TouchArea { clicked => { root.save-log(); keys.focus(); } }
+                        Text { text: "Сохранить"; color: #e2e8f0; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 66px; border-radius: 4px; background: #2d3748;
+                        TouchArea { clicked => { root.clear-buffer(); keys.focus(); } }
+                        Text { text: "Очистить"; color: #e2e8f0; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         width: 112px;

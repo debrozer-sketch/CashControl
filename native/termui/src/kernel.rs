@@ -334,6 +334,48 @@ impl TermKernel {
         }
     }
 
+    /// (history_lines, display_offset, screen_lines) для отрисовки скроллбара.
+    pub fn scroll_info(&self) -> (i32, i32, i32) {
+        let g = self.term.grid();
+        (
+            g.history_size() as i32,
+            g.display_offset() as i32,
+            self.size.screen_lines as i32,
+        )
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        use alacritty_terminal::grid::Scroll;
+        self.term.scroll_display(Scroll::Bottom);
+    }
+
+    pub fn clear_scrollback(&mut self) {
+        use alacritty_terminal::vte::ansi::{ClearMode, Handler};
+        self.term.clear_screen(ClearMode::Saved);
+    }
+
+    /// Весь буфер (экран + история) как текст.
+    pub fn dump_all_text(&self) -> String {
+        let grid = self.term.grid();
+        let top = grid.topmost_line().0;
+        let bot = grid.bottommost_line().0;
+        let cols = self.size.columns;
+        let mut lines = Vec::with_capacity((bot - top + 1).max(0) as usize);
+        for line_i in top..=bot {
+            let row = &grid[alacritty_terminal::index::Line(line_i)];
+            let mut s = String::with_capacity(cols);
+            for col in 0..cols {
+                let c = row[alacritty_terminal::index::Column(col)].c;
+                s.push(if c == '\0' { ' ' } else { c });
+            }
+            lines.push(s.trim_end().to_string());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
     /// Снимок видимой области для рендера.
     pub fn render(&self) -> RenderModel {
         let content: RenderableContent<'_> = self.term.renderable_content();
