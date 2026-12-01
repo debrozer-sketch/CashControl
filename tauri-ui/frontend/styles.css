@@ -382,9 +382,11 @@ body.no-animations .tab-pill.active {
 }
 
 .empty-state {
-  margin: auto;
-  text-align: center;
-  color: var(--text-secondary);
+  margin: 0;
+  width: 100%;
+  padding: 28px 32px;
+  text-align: left;
+  color: var(--text-primary);
 }
 
 .session-split {
@@ -1823,25 +1825,24 @@ html[data-theme^="vice"] .info-card h3 {
 }
 /* ── Стартовая карточка на пустом экране ────────────────── */
 .welcome-card {
-  width: min(760px, 92%);
-  margin: auto;
+  width: min(760px, 100%);
+  margin: 0;
   text-align: left;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-panel, 12px);
-  box-shadow: var(--shadow-card);
-  padding: 20px 22px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 .welcome-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
   position: relative;
 }
 .welcome-head::after {
@@ -1854,8 +1855,9 @@ html[data-theme^="vice"] .info-card h3 {
   background: linear-gradient(90deg, var(--accent-glow), var(--border-primary) 50%, transparent);
 }
 .welcome-head h2 {
-  margin: 0 0 3px;
-  font-size: 18px;
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 700;
   color: var(--text-primary);
 }
 .welcome-head p {
@@ -1870,13 +1872,12 @@ html[data-theme^="vice"] .info-card h3 {
 .welcome-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 28px;
 }
 .welcome-box {
-  background: var(--bg-nested, var(--bg-secondary));
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-control, 8px);
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  padding: 0;
 }
 .welcome-box h4 {
   margin: 0 0 8px;
