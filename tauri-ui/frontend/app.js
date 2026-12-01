@@ -1174,11 +1174,16 @@ function mountStandaloneDb(ip, theme) {
           <div class="db-sql-panel hidden" id="dbSqlPanel">
             <textarea id="dbSqlInput" placeholder="SELECT * FROM public.sales_management_properties LIMIT 50;"></textarea>
             <div class="db-sql-actions">
-              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
-                <span style="white-space:nowrap;">Ctrl + Enter — выполнить</span>
-                <select id="dbSqlHistory" style="max-width:340px;padding:4px 8px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
+              <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;flex-wrap:wrap;">
+                <span style="white-space:nowrap;">Ctrl + Enter</span>
+                <select id="dbSqlHistory" style="max-width:240px;padding:4px 8px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
                   <option value="">История SQL...</option>
                 </select>
+                <select id="dbSqlSnippets" style="max-width:240px;padding:4px 8px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
+                  <option value="">Сниппеты...</option>
+                </select>
+                <button type="button" class="ui-btn" id="dbSaveSnippetBtn" title="Сохранить текущий SQL как сниппет">+ Сниппет</button>
+                <button type="button" class="ui-btn" id="dbDelSnippetBtn" title="Удалить выбранный сниппет">🗑</button>
               </div>
               <button class="ui-btn primary" id="dbRunSqlBtn">Выполнить</button>
             </div>
@@ -1218,7 +1223,19 @@ function mountStandaloneDb(ip, theme) {
         </div>
       </div>
     </div>
-        <div class="modal-backdrop hidden" id="dbOmniModal">
+        <div class="modal-backdrop hidden" id="dbParamsModal">
+      <div class="modal-box" style="width:min(440px, 92vw);">
+        <div class="modal-head">
+          <h3 id="dbParamsTitle">Параметры запроса</h3>
+        </div>
+        <div id="dbParamsFields" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
+        <div class="modal-actions">
+          <button type="button" class="ui-btn" id="dbParamsCancelBtn">Отмена</button>
+          <button type="button" class="ui-btn primary" id="dbParamsRunBtn">Выполнить</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-backdrop hidden" id="dbOmniModal">
       <div class="modal-box db-omni-box">
         <input class="db-omni-input" id="dbOmniInput" type="text" placeholder="Имя таблицы, открытая вкладка или SQL из истории..." />
         <div class="db-omni-list" id="dbOmniList"></div>
@@ -2105,37 +2122,181 @@ function mountStandaloneDb(ip, theme) {
   }
 
   function runSqlFromConsole() {
-    const db = dbSelect.value;
-    const id = `sql:${db}`;
-    let tab = dbTabs.find((t) => t.id === id);
-    if (!tab) {
-      tab = {
-        id,
-        db,
-        schema: "",
-        table: "",
-        title: "SQL запрос",
-        isSql: true,
-        page: 0,
-        limitMode: "200",
-        sortCol: -1,
-        sortAsc: true,
-        rowFilter: "",
-        whereSql: "",
-        colWidths: {},
-        lastResult: null,
-        selectedRowPks: new Set(),
-      };
-      dbTabs.push(tab);
-    }
-    activeTabId = tab.id;
-    dbRowFilter.value = tab.rowFilter;
-    dbLimitSelect.value = tab.limitMode;
-    renderDbTabs();
-    renderTables();
-    pushSqlHistory(dbSqlInput.value);
-    execSql(dbSqlInput.value, tab);
+    runSqlWithParams(dbSqlInput.value);
   }
+
+  const SNIPPETS_KEY = "cc_db_sql_snippets";
+  const DEFAULT_SNIPPETS = [
+    {
+      name: "Свойство в catalog (по ключу)",
+      sql: "SELECT property_key, property_value, description FROM public.sales_management_properties WHERE property_key ILIKE '%{{key}}%';",
+    },
+    {
+      name: "Чек в cash (по номеру)",
+      sql: "SELECT * FROM public.ch_purchase WHERE number = {{number}} ORDER BY id DESC LIMIT 20;",
+    },
+    {
+      name: "Кассир в user (по табельному)",
+      sql: "SELECT * FROM public.us_user WHERE tab_num = '{{tab_num}}';",
+    },
+  ];
+
+  const dbSqlSnippets = document.getElementById("dbSqlSnippets");
+  const dbParamsModal = document.getElementById("dbParamsModal");
+  const dbParamsTitle = document.getElementById("dbParamsTitle");
+  const dbParamsFields = document.getElementById("dbParamsFields");
+  let lastPickedSnippetIdx = -1;
+  let pendingParamRun = null;
+
+  function loadSnippets() {
+    try {
+      const raw = localStorage.getItem(SNIPPETS_KEY);
+      if (raw === null) {
+        localStorage.setItem(SNIPPETS_KEY, JSON.stringify(DEFAULT_SNIPPETS));
+        return [...DEFAULT_SNIPPETS];
+      }
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [...DEFAULT_SNIPPETS];
+    }
+  }
+
+  function saveSnippets(list) {
+    localStorage.setItem(SNIPPETS_KEY, JSON.stringify(list));
+  }
+
+  function renderSnippets() {
+    if (!dbSqlSnippets) return;
+    const list = loadSnippets();
+    dbSqlSnippets.innerHTML = `<option value="">Сниппеты (${list.length})...</option>`;
+    list.forEach((sn, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = sn.name;
+      opt.title = sn.sql;
+      dbSqlSnippets.appendChild(opt);
+    });
+  }
+
+  function extractSqlParams(sql) {
+    const vars = [];
+    const seen = new Set();
+    const re = /\{\{\s*([a-zA-Z0-9_а-яА-ЯёЁ-]+)\s*\}\}/g;
+    let m;
+    while ((m = re.exec(sql)) !== null) {
+      if (!seen.has(m[1])) {
+        seen.add(m[1]);
+        vars.push(m[1]);
+      }
+    }
+    return vars;
+  }
+
+  function runSqlWithParams(sql, titleText = "SQL запрос") {
+    const vars = extractSqlParams(sql);
+    const executeFinal = (finalSql) => {
+      pushSqlHistory(finalSql);
+      const db = dbSelect.value;
+      const tabId = `sql:${db}`;
+      let tab = dbTabs.find((t) => t.id === tabId);
+      if (!tab) {
+        tab = {
+          id: tabId, db, schema: "", table: "", title: titleText,
+          isSql: true, page: 0, limitMode: "200", sortCol: -1, sortAsc: true,
+          rowFilter: "", whereSql: "", colWidths: {}, lastResult: null, selectedRowPks: new Set(),
+        };
+        dbTabs.push(tab);
+      } else {
+        tab.title = titleText;
+      }
+      activeTabId = tab.id;
+      renderDbTabs();
+      execSql(finalSql, tab);
+    };
+
+    if (vars.length === 0) {
+      executeFinal(sql);
+      return;
+    }
+
+    dbParamsTitle.textContent = titleText;
+    dbParamsFields.innerHTML = "";
+    vars.forEach((vName) => {
+      const lbl = document.createElement("label");
+      lbl.className = "field-label";
+      lbl.innerHTML = `${escapeHtml(vName)}: <input type="text" data-vname="${escapeHtml(vName)}" placeholder="Введите ${escapeHtml(vName)}..." />`;
+      dbParamsFields.appendChild(lbl);
+    });
+
+    pendingParamRun = () => {
+      let filled = sql;
+      dbParamsFields.querySelectorAll("input[data-vname]").forEach((inp) => {
+        const name = inp.dataset.vname;
+        const safeVal = String(inp.value || "").replace(/'/g, "''");
+        filled = filled.replace(new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, "g"), safeVal);
+      });
+      dbParamsModal.classList.add("hidden");
+      pendingParamRun = null;
+      executeFinal(filled);
+    };
+
+    dbParamsModal.classList.remove("hidden");
+    const firstInp = dbParamsFields.querySelector("input");
+    firstInp?.focus();
+    dbParamsFields.querySelectorAll("input").forEach((inp) => {
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter" && pendingParamRun) {
+          e.preventDefault();
+          pendingParamRun();
+        }
+      };
+    });
+  }
+
+  document.getElementById("dbParamsRunBtn").onclick = () => pendingParamRun?.();
+  document.getElementById("dbParamsCancelBtn").onclick = () => {
+    dbParamsModal.classList.add("hidden");
+    pendingParamRun = null;
+  };
+
+  dbSqlSnippets?.addEventListener("change", () => {
+    const idx = Number(dbSqlSnippets.value);
+    const list = loadSnippets();
+    if (!Number.isNaN(idx) && list[idx]) {
+      lastPickedSnippetIdx = idx;
+      dbSqlInput.value = list[idx].sql;
+      dbSqlInput.focus();
+    }
+  });
+
+  document.getElementById("dbSaveSnippetBtn").onclick = () => {
+    const sql = dbSqlInput.value.trim();
+    if (!sql) return;
+    const name = prompt("Название сниппета:", "");
+    if (!name || !name.trim()) return;
+    const list = loadSnippets().filter((s) => s.name !== name.trim());
+    list.unshift({ name: name.trim(), sql });
+    saveSnippets(list);
+    renderSnippets();
+    lastPickedSnippetIdx = 0;
+    dbStatus.textContent = `Сниппет «${name.trim()}» сохранён`;
+  };
+
+  document.getElementById("dbDelSnippetBtn").onclick = () => {
+    const list = loadSnippets();
+    if (lastPickedSnippetIdx < 0 || !list[lastPickedSnippetIdx]) {
+      dbStatus.textContent = "Сначала выберите сниппет из списка";
+      return;
+    }
+    const removed = list.splice(lastPickedSnippetIdx, 1)[0];
+    saveSnippets(list);
+    lastPickedSnippetIdx = -1;
+    renderSnippets();
+    dbStatus.textContent = `Сниппет «${removed.name}» удалён`;
+  };
+
+  renderSnippets();
 
   const dbOmniModal = document.getElementById("dbOmniModal");
   const dbOmniInput = document.getElementById("dbOmniInput");
@@ -2179,6 +2340,20 @@ function mountStandaloneDb(ip, theme) {
           },
         });
       }
+    }
+
+    for (const sn of loadSnippets()) {
+      if (query && !sn.name.toLowerCase().includes(query) && !sn.sql.toLowerCase().includes(query)) continue;
+      out.push({
+        title: sn.name,
+        tag: "Сниппет",
+        run: () => {
+          dbSqlPanel.classList.remove("hidden");
+          dbToggleSqlBtn.classList.add("active");
+          dbSqlInput.value = sn.sql;
+          runSqlWithParams(sn.sql, sn.name);
+        },
+      });
     }
 
     for (const sql of loadSqlHistory()) {
