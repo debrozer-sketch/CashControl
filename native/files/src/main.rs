@@ -20,6 +20,10 @@ fn main() {
 
     let mut params = AppParams::new(data_dir);
     params.demo_profiles = false;
+    params.theme = std::env::var("CC_FILES_THEME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "vice-dark".into());
 
     let host = std::env::var("CC_FILES_HOST").unwrap_or_default();
     if !host.trim().is_empty() {

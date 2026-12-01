@@ -78,6 +78,8 @@ pub struct AppParams {
     pub opener: Option<Opener>,
     /// сразу открыть соединение хоста во вкладке зоны
     pub bootstrap: Option<Bootstrap>,
+    /// имя темы CashControl: light / dark / vice-light / vice-dark
+    pub theme: String,
 }
 
 impl AppParams {
@@ -89,6 +91,7 @@ impl AppParams {
             restore_session: true,
             opener: None,
             bootstrap: None,
+            theme: "vice-dark".into(),
         }
     }
 }

@@ -1,4 +1,4 @@
-import { Button, ProgressIndicator, ListView } from "std-widgets.slint";
+import { Button, ProgressIndicator, ListView, Palette } from "std-widgets.slint";
 import { Pal, Tips, TabInfo, Crumb, FileRow, ZoneView, MenuEntry, Toast, JobRow, ProfileRow } from "theme.slint";
 import { IconBtn } from "widgets.slint";
 import { Zone } from "zone.slint";
@@ -15,7 +15,7 @@ component FKey inherits Rectangle {
     min-width: 70px;
     horizontal-stretch: 1;
     height: 30px;
-    border-radius: 4px;
+    border-radius: 8px;
     border-width: 1px;
     border-color: Pal.sep;
     background: !root.enabled ? transparent : ta.pressed ? Pal.bg3 : ta.has-hover ? Pal.bg2 : transparent;
@@ -23,7 +23,7 @@ component FKey inherits Rectangle {
         alignment: center;
         spacing: 6px;
         Text { text: root.key; color: Pal.accent; font-weight: 700; font-size: 12px; vertical-alignment: center; }
-        Text { text: root.label; font-size: 12px; vertical-alignment: center; opacity: root.enabled ? 1.0 : 0.45; }
+        Text { text: root.label; color: Pal.fg; font-size: 12px; vertical-alignment: center; opacity: root.enabled ? 1.0 : 0.45; }
     }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
@@ -193,6 +193,10 @@ export component MainWindow inherits Window {
     callback menu-dismissed();
     in property <[Toast]> toasts;
 
+    init => {
+        Palette.color-scheme = Pal.is-light ? ColorScheme.light : ColorScheme.dark;
+    }
+
     public function focus-main() { fs.focus(); }
     public function edit-address(zone: int) {
         if (zone == 0) { left-zone.edit-address(); } else { right-zone.edit-address(); }
@@ -236,6 +240,12 @@ export component MainWindow inherits Window {
         }
         VerticalLayout {
             spacing: 0;
+            if Pal.is-vice : Rectangle {
+                height: 2px;
+                background: Pal.is-light
+                    ? @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)
+                    : @linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%);
+            }
             // панель инструментов
             Rectangle {
                 height: 46px;
@@ -247,7 +257,7 @@ export component MainWindow inherits Window {
                     padding-top: 7px;
                     padding-bottom: 7px;
                     spacing: 8px;
-                    Text { text: "Файлы"; font-size: 18px; font-weight: 600; vertical-alignment: center; }
+                    Text { text: "Файлы"; color: Pal.fg; font-size: 18px; font-weight: 600; vertical-alignment: center; }
                     Rectangle { width: 8px; }
                     Button { text: "Подключения"; icon: @image-url("icons/plug.svg"); colorize-icon: true; clicked => { root.open-connections(); } }
                     IconBtn { icon: @image-url("icons/compare.svg"); tip: "Сравнить панели: выделить различия (Ctrl+=)"; clicked => { root.compare-panes(); } }

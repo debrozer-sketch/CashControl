@@ -973,8 +973,9 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
       return;
     }
     if (action === "files") {
+      const theme = document.documentElement.getAttribute("data-theme") || "vice-light";
       if (invoke) {
-        invoke("launch_file_manager", { ip })
+        invoke("launch_file_manager", { ip, theme })
           .then((msg) => setStatus(msg))
           .catch((e) => setStatus(`Файлы: ${e}`));
       }

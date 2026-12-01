@@ -1637,7 +1637,12 @@ async fn detect_winscp_proto(ip: &str, data_dir: &Path) -> String {
     proto
 }
 
-pub async fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> Result<String, String> {
+pub async fn launch_file_manager(
+    ip: &str,
+    theme: Option<&str>,
+    app_root: &Path,
+    data_dir: &Path,
+) -> Result<String, String> {
     let prog = load_programs_cfg(data_dir);
     let ext = prog.winscp_path.trim();
     if !ext.is_empty() && Path::new(&ext).is_file() {
@@ -1693,6 +1698,7 @@ pub async fn launch_file_manager(ip: &str, app_root: &Path, data_dir: &Path) -> 
     let mut cmd = std::process::Command::new(&bin);
     cmd
         .env("CC_FILES_DATA_DIR", &files_data_dir)
+        .env("CC_FILES_THEME", theme.unwrap_or("vice-dark"))
         .env("CC_FILES_HOST", ip)
         .env("CC_FILES_PORT", cfg.ssh_port.to_string())
         .env("CC_FILES_LOGIN", &cfg.ssh_login)

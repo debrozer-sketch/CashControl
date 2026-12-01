@@ -38,6 +38,7 @@ impl FileManager {
             "DejaVu Sans Mono"
         };
         win.global::<Pal>().set_mono(mono.into());
+        win.global::<Pal>().set_theme_name(params.theme.clone().into());
         let app = App::new(&win, params);
         Ok(FileManager { win, app })
     }

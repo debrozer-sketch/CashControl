@@ -1,17 +1,41 @@
 import { Palette } from "std-widgets.slint";
 
 export global Pal {
-    out property <color> fg: Palette.foreground;
-    out property <color> bg: Palette.background;
-    out property <color> bg2: Palette.alternate-background;
-    out property <color> bg3: Palette.control-background;
-    out property <color> sub: Palette.foreground.with-alpha(0.6);
-    out property <color> sep: Palette.border;
-    out property <color> accent: Palette.accent-background;
-    out property <color> sel: Palette.accent-background.with-alpha(0.28);
-    out property <color> warn: #f7a800;
-    out property <color> success: #2e9e5b;
-    out property <color> danger: #d13438;
+    in-out property <string> theme-name: "vice-dark";
+    out property <bool> is-vice: root.theme-name == "vice-light" || root.theme-name == "vice-dark";
+    out property <bool> is-light: root.theme-name == "vice-light" || root.theme-name == "light";
+
+    out property <color> fg: root.theme-name == "vice-light" ? #382D43
+                           : root.theme-name == "vice-dark"  ? #F5F0FA
+                           : root.is-light                   ? #1F2937 : #E6EDF3;
+    out property <color> bg: root.theme-name == "vice-light" ? #FFF5EF
+                           : root.theme-name == "vice-dark"  ? #100D19
+                           : root.is-light                   ? #F9FAFB : #0D1117;
+    out property <color> bg2: root.theme-name == "vice-light" ? #FCECE8
+                            : root.theme-name == "vice-dark"  ? #191426
+                            : root.is-light                   ? #F3F4F6 : #161B22;
+    out property <color> bg3: root.theme-name == "vice-light" ? #FFFBF8
+                            : root.theme-name == "vice-dark"  ? #201A31
+                            : root.is-light                   ? #FFFFFF : #21262D;
+    out property <color> sub: root.theme-name == "vice-light" ? #77677D
+                            : root.theme-name == "vice-dark"  ? #AAA0BD
+                            : root.is-light                   ? #6B7280 : #8B949E;
+    out property <color> sep: root.theme-name == "vice-light" ? #EBD5D2
+                            : root.theme-name == "vice-dark"  ? #39304F
+                            : root.is-light                   ? #D1D5DB : #30363D;
+    out property <color> accent: root.theme-name == "vice-light" ? #E84E87
+                               : root.theme-name == "vice-dark"  ? #FF4D9D
+                               : root.is-light                   ? #2563EB : #1F6FEB;
+    out property <color> sel: root.accent.with-alpha(0.24);
+    out property <color> warn: root.is-vice
+                             ? (root.is-light ? #C85A32 : #FF9678)
+                             : #f7a800;
+    out property <color> success: root.is-vice
+                                ? (root.is-light ? #1E8E68 : #38E0A5)
+                                : #2e9e5b;
+    out property <color> danger: root.is-vice
+                               ? (root.is-light ? #D13B52 : #FF5C7C)
+                               : #d13438;
     in-out property <string> mono: "Consolas";
     out property <length> fs: 13px;
     out property <length> fs-hint: 12px;
