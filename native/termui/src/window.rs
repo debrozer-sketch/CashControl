@@ -71,8 +71,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 38);
     ui.window()
         .set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
-    let is_light = params.theme == "vice-light" || params.theme == "light";
-    ui.set_is_light(is_light);
+    ui.set_theme_name(params.theme.as_str().into());
 
     let shared = TerminalShared {
         kernels: Arc::new(Mutex::new(kernel)),

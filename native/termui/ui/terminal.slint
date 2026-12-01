@@ -23,21 +23,48 @@ export component TermWindow inherits Window {
     preferred-height: 580px;
     forward-focus: keys;
 
-    in property <bool> is-light: false;
+    in property <string> theme-name: "vice-dark";
 
-    // Токены CashControl (Vice City Sunset / Midnight)
-    property <color> c-bg-screen:  root.is-light ? #1A1426 : #0C0914;
-    property <color> c-bg-bar:     root.is-light ? #FCECE8 : #191426;
-    property <color> c-bg-panel:   root.is-light ? #FFFBF8 : #201A31;
-    property <color> c-bg-nested:  root.is-light ? #F8EAE8 : #29213D;
-    property <color> c-bg-hover:   root.is-light ? #F9D7D5 : #2E2447;
-    property <color> c-border:     root.is-light ? #EBD5D2 : #39304F;
-    property <color> c-text:       root.is-light ? #382D43 : #F5F0FA;
-    property <color> c-text-muted: root.is-light ? #77677D : #AAA0BD;
-    property <color> c-accent:     root.is-light ? #E84E87 : #FF4D9D;
-    property <color> c-accent-sec: root.is-light ? #269D9B : #45E5DC;
-    property <color> c-success:    root.is-light ? #1E8E68 : #38E0A5;
-    property <color> c-error:      root.is-light ? #D13B52 : #FF5C7C;
+    property <bool> is-vice:  root.theme-name == "vice-light" || root.theme-name == "vice-dark";
+    property <bool> is-light: root.theme-name == "vice-light" || root.theme-name == "light";
+
+    // Токены 4 тем CashControl (light, dark, vice-light, vice-dark)
+    property <color> c-bg-screen:  root.theme-name == "vice-light" ? #1A1426
+                                 : root.theme-name == "vice-dark"  ? #0C0914
+                                 : root.is-light                   ? #111827 : #0D1117;
+    property <color> c-bg-bar:     root.theme-name == "vice-light" ? #FCECE8
+                                 : root.theme-name == "vice-dark"  ? #191426
+                                 : root.is-light                   ? #F3F4F6 : #161B22;
+    property <color> c-bg-panel:   root.theme-name == "vice-light" ? #FFFBF8
+                                 : root.theme-name == "vice-dark"  ? #201A31
+                                 : root.is-light                   ? #FFFFFF : #1C2128;
+    property <color> c-bg-nested:  root.theme-name == "vice-light" ? #F8EAE8
+                                 : root.theme-name == "vice-dark"  ? #29213D
+                                 : root.is-light                   ? #E5E7EB : #21262D;
+    property <color> c-bg-hover:   root.theme-name == "vice-light" ? #F9D7D5
+                                 : root.theme-name == "vice-dark"  ? #2E2447
+                                 : root.is-light                   ? #D1D5DB : #30363D;
+    property <color> c-border:     root.theme-name == "vice-light" ? #EBD5D2
+                                 : root.theme-name == "vice-dark"  ? #39304F
+                                 : root.is-light                   ? #D1D5DB : #30363D;
+    property <color> c-text:       root.theme-name == "vice-light" ? #382D43
+                                 : root.theme-name == "vice-dark"  ? #F5F0FA
+                                 : root.is-light                   ? #1F2937 : #E6EDF3;
+    property <color> c-text-muted: root.theme-name == "vice-light" ? #77677D
+                                 : root.theme-name == "vice-dark"  ? #AAA0BD
+                                 : root.is-light                   ? #6B7280 : #8B949E;
+    property <color> c-accent:     root.theme-name == "vice-light" ? #E84E87
+                                 : root.theme-name == "vice-dark"  ? #FF4D9D
+                                 : root.is-light                   ? #2563EB : #1F6FEB;
+    property <color> c-accent-sec: root.theme-name == "vice-light" ? #269D9B
+                                 : root.theme-name == "vice-dark"  ? #45E5DC
+                                 : root.is-light                   ? #0284C7 : #58A6FF;
+    property <color> c-success:    root.is-vice
+                                 ? (root.is-light ? #1E8E68 : #38E0A5)
+                                 : (root.is-light ? #16A34A : #3FB950);
+    property <color> c-error:      root.is-vice
+                                 ? (root.is-light ? #D13B52 : #FF5C7C)
+                                 : (root.is-light ? #DC2626 : #F85149);
 
     in property <image> screen;
     in property <TermStatus> status;
@@ -103,7 +130,7 @@ export component TermWindow inherits Window {
         VerticalLayout {
             spacing: 0px;
             // Фирменная неоновая полоска CashControl
-            Rectangle {
+            if root.is-vice : Rectangle {
                 height: 2px;
                 background: root.is-light
                     ? @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)
