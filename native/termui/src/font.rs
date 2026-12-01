@@ -51,9 +51,12 @@ impl MonoFont {
         })
     }
 
+    pub fn size_px(&self) -> f32 {
+        self.size
+    }
+
     /// Поиск файла шрифта среди кандидатов Windows.
-    pub fn load_system(px: f32) -> Result<Self, String> {
-        let fonts_dir = std::env::var("WINDIR")
+    pub fn load_system(px: f32) -> Result<Self, String> {        let fonts_dir = std::env::var("WINDIR")
             .map(|w| format!("{w}\\Fonts"))
             .unwrap_or_else(|_| "C:\\Windows\\Fonts".into());
         for name in ["consola.ttf", "cour.ttf", "lucon.ttf", "vgafix.fon"] {

@@ -56,13 +56,14 @@ const ROWS: usize = 30;
 /// ссылку: окно удерживает само себя и живёт до закрытия пользователем.
 pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow>, String> {
     let font = MonoFont::load_system(16.0).map_err(|e| format!("шрифт: {e}"))?;
+    let start_font_px = font.size_px().round() as i32;
     let kernel = TermKernel::new(Size {
         columns: COLS,
         screen_lines: ROWS,
     });
 
     let ui = TermWindow::new().map_err(|e| format!("окно терминала: {e}"))?;
-    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 26);
+    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 34);
     ui.window()
         .set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
 
@@ -86,6 +87,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     ui.set_cols(COLS as i32);
     ui.set_rows(ROWS as i32);
     ui.set_ip(shared.connect.lock().unwrap().host.as_str().into());
+    ui.set_font_size_px(start_font_px);
 
     wire(&shared);
     connect(&shared);
@@ -180,6 +182,9 @@ fn apply_font_zoom(
     };
     if let Ok(new_font) = MonoFont::load_system(next_px) {
         *fonts.lock().unwrap() = new_font;
+        if let Some(ui) = weak.upgrade() {
+            ui.set_font_size_px(next_px.round() as i32);
+        }
         relayout_terminal(weak, fonts, kernels, pty_slot);
     }
 }
@@ -483,12 +488,12 @@ fn wire(shared: &TerminalShared) {
                 k.set_search_match(Some(m));
                 k.scroll_to_line(m.0);
                 if let Some(ui) = weak.upgrade() {
-                    ui.set_search_counter(format!("{} / {}", st.1 + 1, st.0.len()).into());
+                    ui.set_search_status(format!("{} / {}", st.1 + 1, st.0.len()).into());
                 }
             } else {
                 k.set_search_match(None);
                 if let Some(ui) = weak.upgrade() {
-                    ui.set_search_counter("0 / 0".into());
+                    ui.set_search_status("0 / 0".into());
                 }
             }
             drop(k);
@@ -542,7 +547,7 @@ fn wire(shared: &TerminalShared) {
             .weak
             .upgrade()
             .map(|ui| {
-                ui.on_scroll_bottom(move || {
+                ui.on_scroll_to_bottom(move || {
                     k.lock().unwrap().scroll_to_bottom();
                     draw(&w, &f, &k);
                 });
@@ -557,7 +562,7 @@ fn wire(shared: &TerminalShared) {
             .weak
             .upgrade()
             .map(|ui| {
-                ui.on_clear_buffer(move || {
+                ui.on_clear_scrollback(move || {
                     k.lock().unwrap().clear_scrollback();
                     draw(&w, &f, &k);
                 });
