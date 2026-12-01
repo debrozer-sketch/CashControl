@@ -2292,3 +2292,21 @@ html[data-theme^="vice"] .info-card h3 {
   width: auto;
   margin: 0;
 }
+/* ── Окно БД: переход по внешним ключам (FK peek) ───────── */
+.db-fk-btn {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-nested, var(--bg-secondary));
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+.db-fk-btn:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}

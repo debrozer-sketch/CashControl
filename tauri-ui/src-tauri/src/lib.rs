@@ -567,6 +567,16 @@ async fn db_table_meta(
 }
 
 #[tauri::command]
+async fn db_foreign_keys(
+    ip: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db_ops::DbForeignKeyDto>, String> {
+    db_ops::foreign_keys(&ip, &database, &schema, &table, &data_dir()).await
+}
+
+#[tauri::command]
 async fn db_insert_row(
     ip: String,
     database: String,
@@ -681,6 +691,7 @@ pub fn run() {
             db_update_cell,
             db_insert_row,
             db_table_meta,
+            db_foreign_keys,
             db_delete_rows,
             get_app_info
         ])

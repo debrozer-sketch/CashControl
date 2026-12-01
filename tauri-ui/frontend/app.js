@@ -1395,6 +1395,7 @@ function mountStandaloneDb(ip, theme) {
     renderDbTabs();
     renderTables();
     loadTableMeta(tab);
+    loadTableForeignKeys(tab);
     if (tab.lastResult) {
       renderGrid();
     } else {
@@ -1837,6 +1838,19 @@ function mountStandaloneDb(ip, theme) {
         } else {
           td.textContent = v;
           if (!stUpd) td.title = v;
+          const fk = tab.fkMap?.[cols[ci]];
+          if (fk && !stUpd) {
+            const fkBtn = document.createElement("button");
+            fkBtn.type = "button";
+            fkBtn.className = "db-fk-btn";
+            fkBtn.textContent = "↗";
+            fkBtn.title = `Перейти к ${fk.ref_table}.${fk.ref_column} = ${v}`;
+            fkBtn.onclick = (e) => {
+              e.stopPropagation();
+              jumpToForeignKey(tab, fk, v);
+            };
+            td.appendChild(fkBtn);
+          }
         }
         td.ondblclick = () => {
           const colName = cols[ci];
@@ -2499,6 +2513,72 @@ function mountStandaloneDb(ip, theme) {
       openOmnibar();
     }
   });
+
+  async function loadTableForeignKeys(tab) {
+    if (!tab || tab.isSql || tab.fkMap || !invoke) return;
+    try {
+      const list = await invoke("db_foreign_keys", {
+        ip,
+        database: tab.db,
+        schema: tab.schema,
+        table: tab.table,
+      });
+      const map = {};
+      for (const fk of list || []) {
+        map[fk.column_name] = fk;
+      }
+      tab.fkMap = map;
+      if (activeTabId === tab.id && Object.keys(map).length > 0) {
+        renderGrid();
+      }
+    } catch (_e) {}
+  }
+
+  function jumpToForeignKey(tab, fk, val) {
+    if (!fk || val === null || val === undefined) return;
+    const targetDb = tab.db;
+    if (dbSelect.value !== targetDb) {
+      dbSelect.value = targetDb;
+      loadTables();
+    }
+    const id = `${targetDb}:${fk.ref_schema}.${fk.ref_table}`;
+    let targetTab = dbTabs.find((t) => t.id === id);
+    const expr = `"${fk.ref_column}" = '${String(val).replace(/'/g, "''")}'`;
+    if (!targetTab) {
+      targetTab = {
+        id,
+        db: targetDb,
+        schema: fk.ref_schema,
+        table: fk.ref_table,
+        title: fk.ref_schema === "public" ? fk.ref_table : `${fk.ref_schema}.${fk.ref_table}`,
+        isSql: false,
+        page: 0,
+        limitMode: "200",
+        sortCol: -1,
+        sortAsc: true,
+        rowFilter: "",
+        whereSql: expr,
+        colWidths: {},
+        lastResult: null,
+        selectedRowPks: new Set(),
+        stagedUpdates: {},
+        stagedDeletes: new Set(),
+      };
+      dbTabs.push(targetTab);
+      loadTableMeta(targetTab);
+      loadTableForeignKeys(targetTab);
+    } else {
+      targetTab.whereSql = expr;
+      targetTab.page = 0;
+    }
+    activeTabId = targetTab.id;
+    dbWhereInput.value = expr;
+    dbRowFilter.value = targetTab.rowFilter || "";
+    dbLimitSelect.value = targetTab.limitMode || "200";
+    renderDbTabs();
+    renderTables();
+    loadTablePage(targetTab);
+  }
 
   const dbSafeModeChk = document.getElementById("dbSafeModeChk");
   const dbCommitBtn = document.getElementById("dbCommitBtn");

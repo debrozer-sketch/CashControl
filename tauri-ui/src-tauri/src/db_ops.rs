@@ -304,4 +304,55 @@ pub async fn table_meta(
             comment: String::new(),
         })
     }
+}#[derive(Serialize)]
+pub struct DbForeignKeyDto {
+    pub column_name: String,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub ref_column: String,
+}
+
+pub async fn foreign_keys(
+    ip: &str,
+    database: &str,
+    schema: &str,
+    table: &str,
+    data_dir: &Path,
+) -> Result<Vec<DbForeignKeyDto>, String> {
+    if !is_safe_ident(schema) || !is_safe_ident(table) {
+        return Err("Недопустимое имя таблицы".into());
+    }
+    let session = open_db(ip, database, data_dir).await?;
+    let params = [Some(schema.to_string()), Some(table.to_string())];
+    let res = session
+        .query_full(
+            "SELECT \
+               a.attname::text AS column_name, \
+               nf.nspname::text AS ref_schema, \
+               cf.relname::text AS ref_table, \
+               af.attname::text AS ref_column \
+             FROM pg_constraint con \
+             JOIN pg_class c ON c.oid = con.conrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1] \
+             JOIN pg_class cf ON cf.oid = con.confrelid \
+             JOIN pg_namespace nf ON nf.oid = cf.relnamespace \
+             JOIN pg_attribute af ON af.attrelid = cf.oid AND af.attnum = con.confkey[1] \
+             WHERE con.contype = 'f' AND n.nspname = $1::text AND c.relname = $2::text",
+            &params,
+        )
+        .await
+        .map_err(|e| format!("Внешние ключи: {e}"))?;
+
+    let mut out = Vec::new();
+    for r in res.rows {
+        let column_name = r.first().and_then(format_cell).unwrap_or_default();
+        let ref_schema = r.get(1).and_then(format_cell).unwrap_or_else(|| "public".into());
+        let ref_table = r.get(2).and_then(format_cell).unwrap_or_default();
+        let ref_column = r.get(3).and_then(format_cell).unwrap_or_default();
+        if !column_name.is_empty() && !ref_table.is_empty() && !ref_column.is_empty() {
+            out.push(DbForeignKeyDto { column_name, ref_schema, ref_table, ref_column });
+        }
+    }
+    Ok(out)
 }
