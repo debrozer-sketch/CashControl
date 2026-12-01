@@ -378,6 +378,11 @@ async fn open_keyboard_window(
 ) -> Result<(), String> {
     let label = format!("kb_{}", ip.replace('.', "_"));
     if let Some(win) = app.get_webview_window(&label) {
+        let t = theme.unwrap_or_else(|| "light".into());
+        let _ = win.eval(&format!(
+            "document.documentElement.setAttribute('data-theme', {});",
+            serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
+        ));
         let _ = win.set_focus();
         return Ok(());
     }
@@ -427,6 +432,11 @@ async fn launch_vnc(app: AppHandle, ip: String, theme: Option<String>) -> Result
 
     let label = format!("vnc_{}", ip.replace('.', "_"));
     if let Some(win) = app.get_webview_window(&label) {
+        let t = theme.unwrap_or_else(|| "light".into());
+        let _ = win.eval(&format!(
+            "document.documentElement.setAttribute('data-theme', {});",
+            serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
+        ));
         let _ = win.set_focus();
         return Ok(format!("{ip}: окно VNC активно"));
     }
@@ -547,6 +557,27 @@ async fn db_update_cell(
 
 
 #[tauri::command]
+async fn db_insert_row(
+    ip: String,
+    database: String,
+    schema: String,
+    table: String,
+    columns: Vec<String>,
+    values: Vec<Option<String>>,
+) -> Result<u64, String> {
+    db_ops::insert_row(
+        &ip,
+        &database,
+        &schema,
+        &table,
+        columns,
+        values,
+        &data_dir(),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn db_delete_rows(
     ip: String,
     database: String,
@@ -638,6 +669,7 @@ pub fn run() {
             db_list_tables,
             db_query,
             db_update_cell,
+            db_insert_row,
             db_delete_rows,
             get_app_info
         ])

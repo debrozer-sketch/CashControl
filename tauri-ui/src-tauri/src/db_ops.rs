@@ -179,3 +179,80 @@ pub async fn delete_rows(
     }
     Ok(total)
 }
+
+pub async fn insert_row(
+    ip: &str,
+    database: &str,
+    schema: &str,
+    table: &str,
+    columns: Vec<String>,
+    values: Vec<Option<String>>,
+    data_dir: &Path,
+) -> Result<u64, String> {
+    if !is_safe_ident(schema) || !is_safe_ident(table) {
+        return Err("Недопустимое имя таблицы".into());
+    }
+    if columns.len() != values.len() {
+        return Err("Несовпадение числа колонок и значений".into());
+    }
+    for col in &columns {
+        if !is_safe_ident(col) {
+            return Err(format!("Недопустимое имя колонки: {col}"));
+        }
+    }
+
+    let session = open_db(ip, database, data_dir).await?;
+    if columns.is_empty() {
+        let sql = format!("INSERT INTO \"{schema}\".\"{table}\" DEFAULT VALUES");
+        let res = session
+            .query_full(&sql, &[])
+            .await
+            .map_err(|e| format!("Ошибка вставки: {e}"))?;
+        return Ok(res.affected);
+    }
+
+    // Типы колонок из pg_attribute — для корректного приведения $i::type.
+    let type_params = [Some(schema.to_string()), Some(table.to_string())];
+    let mut type_map = std::collections::HashMap::<String, String>::new();
+    if let Ok(tres) = session
+        .query_full(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod) \
+             FROM pg_attribute a \
+             JOIN pg_class c ON c.oid = a.attrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1::text AND c.relname = $2::text AND a.attnum > 0 AND NOT a.attisdropped",
+            &type_params,
+        )
+        .await
+    {
+        for r in &tres.rows {
+            if let (Some(Some(cname)), Some(Some(ctype))) =
+                (r.first().map(format_cell), r.get(1).map(format_cell))
+            {
+                type_map.insert(cname, ctype);
+            }
+        }
+    }
+
+    let cols_sql = columns
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let vals_sql = columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match type_map.get(c) {
+            Some(t) if !t.is_empty() => format!("${}::{t}", i + 1),
+            _ => format!("${}::text", i + 1),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let sql = format!("INSERT INTO \"{schema}\".\"{table}\" ({cols_sql}) VALUES ({vals_sql})");
+    let res = session
+        .query_full(&sql, &values)
+        .await
+        .map_err(|e| format!("Ошибка вставки: {e}"))?;
+    Ok(res.affected)
+}

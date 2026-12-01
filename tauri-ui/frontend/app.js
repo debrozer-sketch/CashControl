@@ -1139,6 +1139,8 @@ function mountStandaloneDb(ip, theme) {
             <div class="db-grid-bar">
               <span id="dbGridTitle" style="font-weight:600;">—</span>
               <div style="display:flex;align-items:center;gap:6px;">
+                <button class="ui-btn" id="dbAddRowBtn" title="Добавить строку">+</button>
+                <button class="ui-btn" id="dbCloneRowBtn" title="Клонировать выделенную строку" disabled>❐</button>
                 <button class="ui-btn danger" id="dbDeleteRowsBtn" disabled>Удалить строки</button>
                 <input id="dbRowFilter" type="text" placeholder="Фильтр строк..." />
                 <select id="dbLimitSelect" title="Строк на странице" style="padding:4px 6px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
@@ -1184,12 +1186,28 @@ function mountStandaloneDb(ip, theme) {
           <h3 id="dbCellTitle">Редактирование ячейки</h3>
         </div>
         <textarea id="dbCellText" rows="7"></textarea>
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
-          <input type="checkbox" id="dbCellNull" style="width:auto;" /> Значение NULL
-        </label>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
+            <input type="checkbox" id="dbCellNull" style="width:auto;" /> Значение NULL
+          </label>
+          <button type="button" class="ui-btn" id="dbCellFmtBtn">Форматировать JSON / XML</button>
+        </div>
         <div class="modal-actions">
           <button class="ui-btn" id="dbCellCancel">Отмена</button>
           <button class="ui-btn primary" id="dbCellSave">Сохранить</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-backdrop hidden" id="dbRowModal">
+      <div class="modal-box modal-wide" style="max-height:85vh;display:flex;flex-direction:column;">
+        <div class="modal-head">
+          <h3 id="dbRowModalTitle">Новая строка</h3>
+        </div>
+        <div id="dbRowFields" style="overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;"></div>
+        <div class="settings-hint" id="dbRowModalErr" style="color:var(--error);margin-top:6px;"></div>
+        <div class="modal-actions">
+          <button type="button" class="ui-btn" id="dbRowCancelBtn">Отмена</button>
+          <button type="button" class="ui-btn primary" id="dbRowSaveBtn">Вставить</button>
         </div>
       </div>
     </div>
@@ -1344,6 +1362,129 @@ function mountStandaloneDb(ip, theme) {
       loadTablePage(tab);
     }
   }
+
+  function formatXmlString(xml) {
+    let formatted = "";
+    const reg = /(>)(<)(\/*)/g;
+    const lines = xml.replace(reg, "$1\n$2$3").split("\n");
+    let pad = 0;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.match(/^<\/\w/)) pad = Math.max(0, pad - 1);
+      formatted += "  ".repeat(pad) + line + "\n";
+      if (line.match(/^<\w[^>]*[^\/]>.*$/) && !line.includes("</")) pad += 1;
+    }
+    return formatted.trim();
+  }
+
+  document.getElementById("dbCellFmtBtn").onclick = () => {
+    if (dbCellNull.checked) return;
+    const raw = dbCellText.value.trim();
+    if (!raw) return;
+    if (raw.startsWith("{") || raw.startsWith("[")) {
+      try {
+        dbCellText.value = JSON.stringify(JSON.parse(raw), null, 2);
+        dbStatus.textContent = "JSON отформатирован";
+      } catch (e) {
+        dbStatus.textContent = `Некорректный JSON: ${e.message}`;
+      }
+    } else if (raw.startsWith("<")) {
+      dbCellText.value = formatXmlString(raw);
+      dbStatus.textContent = "XML отформатирован";
+    } else {
+      dbStatus.textContent = "Текст не похож на JSON или XML";
+    }
+  };
+
+  const dbAddRowBtn = document.getElementById("dbAddRowBtn");
+  const dbCloneRowBtn = document.getElementById("dbCloneRowBtn");
+  const dbRowModal = document.getElementById("dbRowModal");
+  const dbRowModalTitle = document.getElementById("dbRowModalTitle");
+  const dbRowFields = document.getElementById("dbRowFields");
+  const dbRowModalErr = document.getElementById("dbRowModalErr");
+
+  function openRowInsertModal(sourceRow = null) {
+    const tab = activeTab();
+    if (!tab || tab.isSql || !tab.lastResult) return;
+    const cols = tab.lastResult.columns;
+    dbRowModalTitle.textContent = sourceRow
+      ? `Клонировать строку — ${tab.title}`
+      : `Новая строка — ${tab.title}`;
+    dbRowModalErr.textContent = "";
+    dbRowFields.innerHTML = "";
+
+    cols.forEach((colName, idx) => {
+      const isId = colName === "id";
+      const val = sourceRow ? sourceRow[idx] : null;
+      const defaultChecked = isId || (!sourceRow && val === null);
+
+      const rowEl = document.createElement("div");
+      rowEl.className = "prog-row";
+      rowEl.innerHTML = `
+        <label style="width:150px;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(colName)}">${escapeHtml(colName)}</label>
+        <input type="text" class="db-ins-val" data-col="${escapeHtml(colName)}" value="${val !== null && !isId ? escapeHtml(val) : ""}" ${defaultChecked ? "disabled" : ""} />
+        <select class="db-ins-mode" style="width:105px;padding:5px;border-radius:6px;border:1px solid var(--border-primary);background:var(--bg-primary);color:var(--text-primary);font-size:12px;">
+          <option value="val" ${!defaultChecked && val !== null ? "selected" : ""}>Значение</option>
+          <option value="null" ${!isId && sourceRow && val === null ? "selected" : ""}>NULL</option>
+          <option value="def" ${defaultChecked ? "selected" : ""}>DEFAULT</option>
+        </select>
+      `;
+      const inp = rowEl.querySelector(".db-ins-val");
+      const modeSel = rowEl.querySelector(".db-ins-mode");
+      if (modeSel.value !== "val") inp.disabled = true;
+      modeSel.onchange = () => {
+        inp.disabled = modeSel.value !== "val";
+      };
+      dbRowFields.appendChild(rowEl);
+    });
+
+    dbRowModal.classList.remove("hidden");
+  }
+
+  dbAddRowBtn.onclick = () => openRowInsertModal(null);
+
+  dbCloneRowBtn.onclick = () => {
+    const tab = activeTab();
+    if (!tab || tab.isSql || !tab.lastResult || tab.selectedRowPks.size === 0) return;
+    const firstPk = Array.from(tab.selectedRowPks)[0];
+    const cols = tab.lastResult.columns;
+    const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
+    const found = tab.lastResult.rows.find((r) => r[pkIdx] !== null && String(r[pkIdx]) === firstPk);
+    if (found) openRowInsertModal(found);
+  };
+
+  document.getElementById("dbRowCancelBtn").onclick = () => dbRowModal.classList.add("hidden");
+
+  document.getElementById("dbRowSaveBtn").onclick = async () => {
+    const tab = activeTab();
+    if (!tab || tab.isSql || !invoke) return;
+    const cols = [];
+    const vals = [];
+    dbRowFields.querySelectorAll(".prog-row").forEach((rowEl) => {
+      const inp = rowEl.querySelector(".db-ins-val");
+      const mode = rowEl.querySelector(".db-ins-mode").value;
+      if (mode === "def") return;
+      cols.push(inp.dataset.col);
+      vals.push(mode === "null" ? null : inp.value);
+    });
+    dbRowModalErr.textContent = "";
+    try {
+      await invoke("db_insert_row", {
+        ip,
+        database: tab.db,
+        schema: tab.schema,
+        table: tab.table,
+        columns: cols,
+        values: vals,
+      });
+      dbRowModal.classList.add("hidden");
+      dbStatus.textContent = "Строка добавлена";
+      loadTablePage(tab);
+    } catch (e) {
+      dbRowModalErr.textContent = String(e);
+    }
+  };
 
   dbDeleteRowsBtn.onclick = async () => {
     const tab = activeTab();
@@ -1548,6 +1689,8 @@ function mountStandaloneDb(ip, theme) {
 
     const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
     dbDeleteRowsBtn.disabled = !(activeTable && selectedRowPks.size > 0);
+    if (dbAddRowBtn) dbAddRowBtn.disabled = Boolean(tab.isSql);
+    if (dbCloneRowBtn) dbCloneRowBtn.disabled = !(activeTable && tab.selectedRowPks.size === 1);
     dbTbody.innerHTML = "";
     for (const r of rows) {
       const tr = document.createElement("tr");

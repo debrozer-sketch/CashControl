@@ -2137,3 +2137,29 @@ html[data-theme^="vice"] .info-card h3 {
   white-space: nowrap;
   flex-shrink: 0;
 }
+/* ── Окно БД: вставка/клонирование строк и моно-ячейка ──── */
+#dbCellText {
+  font-family: Consolas, monospace;
+  font-size: 12.5px;
+}
+.prog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.prog-row > label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.prog-row .db-ins-val {
+  flex: 1;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  min-width: 0;
+}
