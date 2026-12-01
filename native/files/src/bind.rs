@@ -118,6 +118,9 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_copy, |a| a.view_copy());
     on!(on_view_edit, |a| a.view_edit());
     on!(on_view_close, |a| a.view_close());
+    on!(on_view_search_changed, |a, q| a
+        .view_search_changed(&q.to_string()));
+    on!(on_view_refresh, |a| a.view_refresh());
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

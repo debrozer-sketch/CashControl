@@ -220,9 +220,13 @@ export component ViewerDialog inherits Modal {
     in property <string> title;
     in property <string> notice;
     in property <string> text;
+    in-out property <string> search: "";
+    in property <string> search-info: "";
     callback copy();
     callback edit();
     callback close();
+    callback search-changed(string);
+    callback refresh();
     card-w: 860px;
     card-h: 600px;
     VerticalLayout {
@@ -230,6 +234,26 @@ export component ViewerDialog inherits Modal {
         spacing: 8px;
         Text { text: root.title; font-weight: 600; overflow: elide; }
         Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit {
+                text <=> root.search;
+                placeholder-text: "Поиск / фильтр строк в файле…";
+                font-size: Pal.fs-hint;
+                horizontal-stretch: 1;
+                edited(q) => { root.search-changed(q); }
+            }
+            if root.search-info != "" : Text {
+                text: root.search-info;
+                color: Pal.accent;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Button {
+                text: "Обновить";
+                clicked => { root.refresh(); }
+            }
+        }
         TextEdit {
             read-only: true;
             text: root.text;
@@ -411,44 +435,66 @@ export component MenuOverlay inherits Rectangle {
         x: max(4px, min(root.mx, root.width - self.width - 4px));
         y: max(4px, min(root.my, root.height - self.height - 4px));
         width: 300px;
-        height: min(root.items.length * 28px + 8px, root.height - 20px);
+        height: min(menu-col.preferred-height + 8px, root.height - 24px);
         background: Pal.bg;
         border-width: 1px;
         border-color: Pal.sep;
-        border-radius: 6px;
+        border-radius: 8px;
         drop-shadow-blur: 12px;
         drop-shadow-color: #00000050;
         clip: true;
-        ListView {
-            for it[i] in root.items: Rectangle {
-                height: it.separator ? 9px : 28px;
-                if it.separator: Rectangle {
-                    y: 4px;
-                    height: 1px;
-                    background: Pal.sep;
-                }
-                if !it.separator: Rectangle {
-                    background: (ta.has-hover && it.enabled) ? Pal.sel : transparent;
-                    Text {
-                        x: 10px;
-                        width: parent.width - 80px;
-                        text: it.text;
-                        overflow: elide;
-                        vertical-alignment: center;
-                        color: it.enabled ? Pal.fg : Pal.sub;
+
+        ScrollView {
+            menu-col := VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 0px;
+                alignment: start;
+
+                for it[i] in root.items: Rectangle {
+                    height: it.separator ? 9px : 28px;
+                    if it.separator: Rectangle {
+                        y: 4px;
+                        height: 1px;
+                        background: Pal.sep;
                     }
-                    Text {
-                        x: parent.width - 66px;
-                        width: 58px;
-                        text: it.hint;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        color: Pal.sub;
-                        font-size: 11px;
-                    }
-                    ta := TouchArea {
-                        enabled: it.enabled;
-                        clicked => { root.picked(i); }
+                    if !it.separator: Rectangle {
+                        background: (ta.has-hover && it.enabled) ? Pal.sel : transparent;
+                        if it.icon > 0: Image {
+                            x: 10px;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            source: it.icon == 1 ? @image-url("icons/pc.svg")
+                                  : it.icon == 2 ? @image-url("icons/folder.svg")
+                                  : it.icon == 3 ? @image-url("icons/server.svg")
+                                  : it.icon == 4 ? @image-url("icons/plug.svg")
+                                  : @image-url("icons/close.svg");
+                            colorize: it.icon == 2 ? Pal.warn
+                                    : it.icon == 3 ? Pal.accent
+                                    : it.enabled ? Pal.sub : Pal.sub.with-alpha(0.5);
+                        }
+                        Text {
+                            x: it.icon > 0 ? 32px : 10px;
+                            width: parent.width - (it.icon > 0 ? 102px : 80px);
+                            text: it.text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            color: it.enabled ? Pal.fg : Pal.sub;
+                        }
+                        Text {
+                            x: parent.width - 66px;
+                            width: 58px;
+                            text: it.hint;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: Pal.sub;
+                            font-size: 11px;
+                        }
+                        ta := TouchArea {
+                            enabled: it.enabled;
+                            clicked => { root.picked(i); }
+                        }
                     }
                 }
             }

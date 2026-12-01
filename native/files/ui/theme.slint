@@ -81,7 +81,8 @@ export struct ZoneView {
     cursor-row: int,
     filter-active: bool,
 }
-export struct MenuEntry { text: string, hint: string, enabled: bool, separator: bool }
+export struct MenuEntry { text: string, hint: string, enabled: bool, separator: bool, icon: int }
+// icon: 0 = нет, 1 = ПК, 2 = диск/папка, 3 = сервер, 4 = подключения, 5 = откл.
 export struct Toast { text: string, level: int }
 export struct JobRow {
     id: int,

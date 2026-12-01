@@ -296,12 +296,14 @@ impl App {
                     hint: h.into(),
                     enabled: true,
                     separator: false,
+                    ..Default::default()
                 },
                 None => MenuEntry {
                     text: "".into(),
                     hint: "".into(),
                     enabled: false,
                     separator: true,
+                    ..Default::default()
                 },
             })
             .collect();
@@ -317,12 +319,14 @@ impl App {
                     hint: "".into(),
                     enabled: true,
                     separator: false,
+                    ..Default::default()
                 },
                 None => MenuEntry {
                     text: "".into(),
                     hint: "".into(),
                     enabled: false,
                     separator: true,
+                    ..Default::default()
                 },
             })
             .collect();
@@ -1067,32 +1071,94 @@ impl App {
             move |app, r| match r {
                 Err(e) => app.notify(&e.msg, ERROR),
                 Ok((bytes, truncated)) => {
-                    let binary = bytes.iter().take(8192).any(|b| *b == 0);
-                    let (text, enc) = if binary {
-                        (
-                            hex_dump(&bytes[..bytes.len().min(4096)]),
-                            "двоичный файл — показан hex первых 4 КБ",
-                        )
-                    } else {
-                        let (t, e) = decode_text(&bytes);
-                        (t, e)
-                    };
-                    let notice = format!(
-                        "{} · {}{}",
-                        fmt::size(size),
-                        enc,
-                        if truncated {
-                            " · показан только первый 1 МБ"
-                        } else {
-                            ""
-                        }
-                    );
-                    app.st.borrow_mut().view_ctx = Some((src, p.clone(), name.clone()));
-                    let ui = app.ui();
-                    ui.set_view_title(format!("{name} — {p}").into());
-                    ui.set_view_notice(notice.into());
-                    ui.set_view_text(text.into());
-                    ui.set_view_open(true);
+                    app.ui().set_view_search("".into());
+                    app.apply_view_content(&bytes, truncated, size, &name, &p, src);
+                    app.ui().set_view_open(true);
+                    app.set_status("");
+                }
+            },
+        );
+    }
+
+    fn apply_view_content(
+        self: &Rc<Self>,
+        bytes: &[u8],
+        truncated: bool,
+        size: u64,
+        name: &str,
+        p: &str,
+        src: Source,
+    ) {
+        let binary = bytes.iter().take(8192).any(|b| *b == 0);
+        let (text, enc) = if binary {
+            (
+                hex_dump(&bytes[..bytes.len().min(4096)]),
+                "двоичный файл — показан hex первых 4 КБ",
+            )
+        } else {
+            decode_text(bytes)
+        };
+        let notice = format!(
+            "{} · {}{}",
+            fmt::size(size),
+            enc,
+            if truncated {
+                " · показан только первый 1 МБ"
+            } else {
+                ""
+            }
+        );
+        {
+            let mut s = self.st.borrow_mut();
+            s.view_ctx = Some((src, p.to_string(), name.to_string()));
+            s.view_full_text = text;
+            s.view_size = size;
+        }
+        let ui = self.ui();
+        ui.set_view_title(format!("{name} — {p}").into());
+        ui.set_view_notice(notice.into());
+        let q = ui.get_view_search().to_string();
+        self.apply_view_filter(&q);
+    }
+
+    fn apply_view_filter(self: &Rc<Self>, q: &str) {
+        let full = self.st.borrow().view_full_text.clone();
+        let ui = self.ui();
+        if q.trim().is_empty() {
+            ui.set_view_text(full.into());
+            ui.set_view_search_info("".into());
+        } else {
+            let low = q.to_lowercase();
+            let rows: Vec<&str> = full
+                .lines()
+                .filter(|l| l.to_lowercase().contains(&low))
+                .collect();
+            ui.set_view_search_info(format!("Строк: {}", rows.len()).into());
+            ui.set_view_text(rows.join("\n").into());
+        }
+    }
+
+    pub fn view_search_changed(self: &Rc<Self>, q: &str) {
+        self.apply_view_filter(q);
+    }
+
+    pub fn view_refresh(self: &Rc<Self>) {
+        let Some((src, p, name)) = self.st.borrow().view_ctx.clone() else {
+            return;
+        };
+        self.set_status(&format!("Обновление «{name}»…"));
+        let s2 = src.clone();
+        let p2 = p.clone();
+        self.spawn_ui(
+            async move { read_head(s2.as_ref(), &p2, 1024 * 1024).await },
+            move |app, r| match r {
+                Err(e) => {
+                    app.notify(&e.msg, ERROR);
+                    app.set_status("");
+                }
+                Ok((bytes, truncated)) => {
+                    let size = app.st.borrow().view_size;
+                    app.apply_view_content(&bytes, truncated, size, &name, &p, src);
                     app.set_status("");
                 }
             },

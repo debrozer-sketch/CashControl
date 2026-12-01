@@ -418,6 +418,7 @@ impl App {
             hint: "".into(),
             enabled: true,
             separator: false,
+            icon: 1,
         }];
         // Локальные диски (C:\, D:\, ...)
         for c in 'A'..='Z' {
@@ -430,6 +431,7 @@ impl App {
                     hint: "".into(),
                     enabled: true,
                     separator: false,
+                    icon: 2,
                 });
             }
         }
@@ -449,6 +451,7 @@ impl App {
                         hint: "".into(),
                         enabled: true,
                         separator: false,
+                        icon: 2,
                     });
                 }
             }
@@ -458,6 +461,7 @@ impl App {
             hint: "".into(),
             enabled: false,
             separator: true,
+            ..Default::default()
         });
         {
             let s = self.st.borrow();
@@ -473,6 +477,7 @@ impl App {
                     hint: tag.into(),
                     enabled: true,
                     separator: false,
+                    icon: 3,
                 });
             }
         }
@@ -481,6 +486,7 @@ impl App {
             hint: "".into(),
             enabled: false,
             separator: true,
+            ..Default::default()
         });
         items.push(ConnItem::Manage);
         entries.push(MenuEntry {
@@ -488,6 +494,7 @@ impl App {
             hint: "Ctrl+N".into(),
             enabled: true,
             separator: false,
+            icon: 4,
         });
         let remote = self.st.borrow().zones[zone]
             .current()
@@ -499,6 +506,7 @@ impl App {
             hint: "".into(),
             enabled: remote,
             separator: false,
+            icon: 5,
         });
         self.show_menu(MenuCtx::Conn { zone, items }, entries, x, y);
     }
@@ -579,6 +587,7 @@ impl App {
                 hint: "".into(),
                 enabled: true,
                 separator: false,
+                ..Default::default()
             })
             .collect();
         if entries.is_empty() {
@@ -587,6 +596,7 @@ impl App {
                 hint: "".into(),
                 enabled: false,
                 separator: false,
+                ..Default::default()
             });
         }
         entries.push(MenuEntry {
@@ -594,6 +604,7 @@ impl App {
             hint: "".into(),
             enabled: false,
             separator: true,
+            ..Default::default()
         });
         let has = paths.contains(&cur);
         entries.push(MenuEntry {
@@ -601,12 +612,14 @@ impl App {
             hint: "Ctrl+D".into(),
             enabled: !has,
             separator: false,
+            ..Default::default()
         });
         entries.push(MenuEntry {
             text: "Убрать текущую папку".into(),
             hint: "".into(),
             enabled: has,
             separator: false,
+            ..Default::default()
         });
         self.show_menu(MenuCtx::Fav { zone, paths }, entries, x, y);
     }
