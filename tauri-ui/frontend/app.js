@@ -1128,6 +1128,7 @@ function mountStandaloneDb(ip, theme) {
           <div class="db-table-info" id="dbTableInfo">выберите таблицу</div>
         </aside>
         <section class="db-main">
+          <div class="db-tabs-bar hidden" id="dbTabsBar"></div>
           <div class="db-empty-center" id="dbEmptyCenter">Выберите таблицу слева</div>
           <div class="db-grid-card hidden" id="dbGridCard">
             <div class="db-grid-bar">
@@ -1200,18 +1201,13 @@ function mountStandaloneDb(ip, theme) {
   const dbToggleSqlBtn = document.getElementById("dbToggleSqlBtn");
   const dbStatus = document.getElementById("dbStatus");
 
+  const dbTabsBar = document.getElementById("dbTabsBar");
   let allTables = [];
-  let activeTable = null;
-  let page = 0;
-  let limitMode = '200';
+  let dbTabs = []; // { id, db, schema, table, title, isSql, page, limitMode, sortCol, sortAsc, rowFilter, colWidths, lastResult, selectedRowPks }
+  let activeTabId = null;
   const dbLimitSelect = document.getElementById('dbLimitSelect');
   const dbPrevPage = document.getElementById('dbPrevPage');
   const dbNextPage = document.getElementById('dbNextPage');
-  let lastResult = null;
-  let sortCol = -1;
-  let sortAsc = true;
-  let colWidths = {};
-  let selectedRowPks = new Set();
   const dbDeleteRowsBtn = document.getElementById("dbDeleteRowsBtn");
 
   const dbCellModal = document.getElementById("dbCellModal");
@@ -1221,27 +1217,128 @@ function mountStandaloneDb(ip, theme) {
   const dbCellSave = document.getElementById("dbCellSave");
   let editCtx = null;
 
+  function activeTab() {
+    return dbTabs.find((t) => t.id === activeTabId) || null;
+  }
+
+  function renderDbTabs() {
+    if (!dbTabsBar) return;
+    if (dbTabs.length === 0) {
+      dbTabsBar.classList.add("hidden");
+      dbTabsBar.innerHTML = "";
+      return;
+    }
+    dbTabsBar.classList.remove("hidden");
+    dbTabsBar.innerHTML = "";
+    for (const tab of dbTabs) {
+      const el = document.createElement("div");
+      el.className = "db-tab-pill" + (tab.id === activeTabId ? " active" : "");
+      el.innerHTML = `<span class="db-tab-db">${escapeHtml(tab.db)}</span><span>${escapeHtml(tab.title)}</span><span class="db-tab-close" title="Закрыть">×</span>`;
+      el.onclick = () => switchDbTab(tab.id);
+      el.onauxclick = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          closeDbTab(tab.id);
+        }
+      };
+      el.querySelector(".db-tab-close").onclick = (e) => {
+        e.stopPropagation();
+        closeDbTab(tab.id);
+      };
+      dbTabsBar.appendChild(el);
+    }
+  }
+
+  function switchDbTab(id) {
+    const tab = dbTabs.find((t) => t.id === id);
+    if (!tab) return;
+    activeTabId = id;
+    dbRowFilter.value = tab.rowFilter || "";
+    dbLimitSelect.value = tab.limitMode || "200";
+    renderDbTabs();
+    renderTables();
+    if (tab.lastResult) {
+      renderGrid();
+    } else if (!tab.isSql) {
+      loadTablePage(tab);
+    }
+  }
+
+  function closeDbTab(id) {
+    const idx = dbTabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    dbTabs.splice(idx, 1);
+    if (activeTabId === id) {
+      const next = dbTabs[idx] || dbTabs[idx - 1] || null;
+      activeTabId = next ? next.id : null;
+    }
+    renderDbTabs();
+    renderTables();
+    const cur = activeTab();
+    if (!cur) {
+      dbGridCard.classList.add("hidden");
+      dbEmptyCenter.classList.remove("hidden");
+      dbTableInfo.textContent = "выберите таблицу";
+    } else {
+      switchDbTab(cur.id);
+    }
+  }
+
+  function openTableTab(schema, table) {
+    const db = dbSelect.value;
+    const id = `${db}:${schema}.${table}`;
+    let tab = dbTabs.find((t) => t.id === id);
+    if (!tab) {
+      tab = {
+        id,
+        db,
+        schema,
+        table,
+        title: schema === "public" ? table : `${schema}.${table}`,
+        isSql: false,
+        page: 0,
+        limitMode: "200",
+        sortCol: -1,
+        sortAsc: true,
+        rowFilter: "",
+        colWidths: {},
+        lastResult: null,
+        selectedRowPks: new Set(),
+      };
+      dbTabs.push(tab);
+    }
+    activeTabId = tab.id;
+    dbRowFilter.value = tab.rowFilter;
+    dbLimitSelect.value = tab.limitMode;
+    renderDbTabs();
+    renderTables();
+    if (tab.lastResult) {
+      renderGrid();
+    } else {
+      loadTablePage(tab);
+    }
+  }
 
   dbDeleteRowsBtn.onclick = async () => {
-    if (!activeTable || selectedRowPks.size === 0 || !invoke || !lastResult) return;
-    const count = selectedRowPks.size;
+    const tab = activeTab();
+    if (!tab || tab.selectedRowPks.size === 0 || !invoke || !tab.lastResult) return;
+    const count = tab.selectedRowPks.size;
     if (!confirm(`Удалить выбранные строки (${count} шт.)?`)) return;
-    const [schema, table] = activeTable.split(".");
-    const cols = lastResult.columns;
+    const cols = tab.lastResult.columns;
     const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
     const pkCol = cols[pkIdx];
     try {
       const deleted = await invoke("db_delete_rows", {
         ip,
-        database: dbSelect.value,
-        schema,
-        table,
+        database: tab.db,
+        schema: tab.schema,
+        table: tab.table,
         pkColumn: pkCol,
-        pkValues: Array.from(selectedRowPks),
+        pkValues: Array.from(tab.selectedRowPks),
       });
-      selectedRowPks.clear();
+      tab.selectedRowPks.clear();
       dbStatus.textContent = `Удалено строк: ${deleted}`;
-      loadTablePage(schema, table);
+      loadTablePage(tab);
     } catch (e) {
       dbStatus.textContent = `Ошибка удаления: ${e}`;
     }
@@ -1261,13 +1358,13 @@ function mountStandaloneDb(ip, theme) {
     try {
       await invoke("db_update_cell", {
         ip,
-        database: dbSelect.value,
-        schema,
-        table,
-        column: colName,
+        database: editCtx.db,
+        schema: editCtx.schema,
+        table: editCtx.table,
+        column: editCtx.colName,
         newValue: newVal,
-        pkColumn: pkCol,
-        pkValue: pkVal,
+        pkColumn: editCtx.pkCol,
+        pkValue: editCtx.pkVal,
       });
       rowRef[colIdx] = newVal;
       dbCellModal.classList.add("hidden");
@@ -1283,6 +1380,7 @@ function mountStandaloneDb(ip, theme) {
 
   function renderTables() {
     const q = dbTableFilter.value.trim().toLowerCase();
+    const cur = activeTab();
     dbTablesList.innerHTML = "";
     let shown = 0;
     for (const tbl of allTables) {
@@ -1290,18 +1388,13 @@ function mountStandaloneDb(ip, theme) {
       const shortName = tbl.schema === "public" ? tbl.name : full;
       if (q && !full.toLowerCase().includes(q)) continue;
       shown++;
+      const isAct = cur && !cur.isSql && cur.db === dbSelect.value && full === `${cur.schema}.${cur.table}`;
       const btn = document.createElement("button");
-      btn.className = "db-table-item" + (activeTable === full ? " active" : "");
+      btn.className = "db-table-item" + (isAct ? " active" : "");
       btn.innerHTML = `${tblIcon}<span>${escapeHtml(shortName)}</span>`;
       btn.title = full;
       btn.onclick = () => {
-        activeTable = full;
-        page = 0;
-        sortCol = -1;
-        colWidths = {};
-        selectedRowPks.clear();
-        renderTables();
-        loadTablePage(tbl.schema, tbl.name);
+        openTableTab(tbl.schema, tbl.name);
       };
       dbTablesList.appendChild(btn);
     }
@@ -1309,7 +1402,14 @@ function mountStandaloneDb(ip, theme) {
   }
 
   function renderGrid() {
-    if (!lastResult) return;
+    const tab = activeTab();
+    if (!tab || !tab.lastResult) return;
+    const lastResult = tab.lastResult;
+    const colWidths = tab.colWidths;
+    let sortCol = tab.sortCol;
+    let sortAsc = tab.sortAsc;
+    const selectedRowPks = tab.selectedRowPks;
+    const activeTable = tab.isSql ? null : `${tab.schema}.${tab.table}`;
     dbEmptyCenter.classList.add("hidden");
     dbGridCard.classList.remove("hidden");
 
@@ -1352,12 +1452,12 @@ function mountStandaloneDb(ip, theme) {
       th.innerHTML = `<span>${escapeHtml(c)}</span>${ind}<div class="col-resizer"></div>`;
       th.onclick = (e) => {
         if (e.target.classList.contains("col-resizer")) return;
-        if (sortCol === ci) {
-          if (sortAsc) sortAsc = false;
-          else sortCol = -1;
+        if (tab.sortCol === ci) {
+          if (tab.sortAsc) tab.sortAsc = false;
+          else tab.sortCol = -1;
         } else {
-          sortCol = ci;
-          sortAsc = true;
+          tab.sortCol = ci;
+          tab.sortAsc = true;
         }
         renderGrid();
       };
@@ -1459,6 +1559,7 @@ function mountStandaloneDb(ip, theme) {
             const [schema, table] = activeTable.split(".");
             const pkIdx = cols.indexOf("id") >= 0 ? cols.indexOf("id") : 0;
             editCtx = {
+              db: tab.db,
               schema,
               table,
               colName,
@@ -1489,14 +1590,17 @@ function mountStandaloneDb(ip, theme) {
       .replace(/"/g, "&quot;");
   }
 
-  async function execSql(sql, titleText) {
-    const db = dbSelect.value;
+  async function execSql(sql, tab, titleText) {
+    const db = tab ? tab.db : dbSelect.value;
     if (!db || !invoke) return;
     dbStatus.textContent = "Выполнение запроса...";
     try {
       const res = await invoke("db_query", { ip, database: db, sql });
-      lastResult = res;
+      if (tab) {
+        tab.lastResult = res;
+      }
       dbGridTitle.textContent = titleText || `${db} (${res.rows.length} строк, ${res.elapsed_ms} мс)`;
+      const page = tab ? tab.page : 0;
       dbPageInfo.textContent = `Стр. ${page + 1}`;
       if (titleText) {
         dbTableInfo.innerHTML = `<b>${escapeHtml(titleText)}</b><br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}`;
@@ -1508,8 +1612,12 @@ function mountStandaloneDb(ip, theme) {
     }
   }
 
-  function loadTablePage(schema, name) {
+  function loadTablePage(tab) {
+    if (!tab || tab.isSql) return;
+    const { schema, name } = { schema: tab.schema, name: tab.table };
     let sql;
+    const limitMode = tab.limitMode;
+    const page = tab.page;
     const paged = limitMode === "100" || limitMode === "200" || limitMode === "500";
     dbPrevPage.disabled = !paged || page === 0;
     dbNextPage.disabled = !paged;
@@ -1522,7 +1630,7 @@ function mountStandaloneDb(ip, theme) {
       const offset = page * sz;
       sql = `SELECT * FROM "${schema}"."${name}" LIMIT ${sz} OFFSET ${offset};`;
     }
-    execSql(sql, `${schema}.${name}`);
+    execSql(sql, tab, `${schema}.${name}`);
   }
 
   async function loadTables() {
@@ -1531,7 +1639,6 @@ function mountStandaloneDb(ip, theme) {
     dbStatus.textContent = `Загрузка таблиц ${db}...`;
     try {
       allTables = await invoke("db_list_tables", { ip, database: db });
-      activeTable = null;
       renderTables();
       dbStatus.textContent = `База ${db}: таблиц ${allTables.length}`;
     } catch (e) {
@@ -1553,40 +1660,75 @@ function mountStandaloneDb(ip, theme) {
 
   dbSelect.onchange = loadTables;
   dbLimitSelect.onchange = () => {
-    limitMode = dbLimitSelect.value;
-    page = 0;
-    if (activeTable) {
-      const [s, n] = activeTable.split('.');
-      loadTablePage(s, n);
-    }
+    const tab = activeTab();
+    if (!tab) return;
+    tab.limitMode = dbLimitSelect.value;
+    tab.page = 0;
+    loadTablePage(tab);
   };
   dbTableFilter.oninput = renderTables;
-  dbRowFilter.oninput = renderGrid;
+  dbRowFilter.oninput = () => {
+    const tab = activeTab();
+    if (!tab) return;
+    tab.rowFilter = dbRowFilter.value;
+    renderGrid();
+  };
   document.getElementById("dbRefreshBtn").onclick = loadTables;
   dbToggleSqlBtn.onclick = () => {
     dbSqlPanel.classList.toggle("hidden");
     dbToggleSqlBtn.classList.toggle("active");
   };
   document.getElementById("dbRunSqlBtn").onclick = () =>
-    execSql(dbSqlInput.value, "SQL результат");
+    runSqlFromConsole();
   dbSqlInput.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
-      execSql(dbSqlInput.value, "SQL результат");
+      runSqlFromConsole();
     }
   });
   document.getElementById("dbPrevPage").onclick = () => {
-    if (!activeTable || page === 0) return;
-    page -= 1;
-    const [s, n] = activeTable.split(".");
-    loadTablePage(s, n);
+    const tab = activeTab();
+    if (!tab || tab.isSql || tab.page === 0) return;
+    tab.page -= 1;
+    loadTablePage(tab);
   };
   document.getElementById("dbNextPage").onclick = () => {
-    if (!activeTable) return;
-    page += 1;
-    const [s, n] = activeTable.split(".");
-    loadTablePage(s, n);
+    const tab = activeTab();
+    if (!tab || tab.isSql) return;
+    tab.page += 1;
+    loadTablePage(tab);
   };
+
+  function runSqlFromConsole() {
+    const db = dbSelect.value;
+    const id = `sql:${db}`;
+    let tab = dbTabs.find((t) => t.id === id);
+    if (!tab) {
+      tab = {
+        id,
+        db,
+        schema: "",
+        table: "",
+        title: "SQL запрос",
+        isSql: true,
+        page: 0,
+        limitMode: "200",
+        sortCol: -1,
+        sortAsc: true,
+        rowFilter: "",
+        colWidths: {},
+        lastResult: null,
+        selectedRowPks: new Set(),
+      };
+      dbTabs.push(tab);
+    }
+    activeTabId = tab.id;
+    dbRowFilter.value = tab.rowFilter;
+    dbLimitSelect.value = tab.limitMode;
+    renderDbTabs();
+    renderTables();
+    execSql(dbSqlInput.value, tab);
+  }
 
   initDb();
 }
