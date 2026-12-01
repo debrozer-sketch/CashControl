@@ -2163,3 +2163,48 @@ html[data-theme^="vice"] .info-card h3 {
   font-size: 12px;
   min-width: 0;
 }
+/* ── Окно БД: закрепление таблиц (★ pinned) ─────────────── */
+.db-table-item {
+  justify-content: space-between;
+}
+.db-table-item-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.db-table-item-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-pin-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  flex-shrink: 0;
+}
+.db-table-item:hover .db-pin-btn,
+.db-pin-btn.pinned {
+  opacity: 1;
+}
+.db-pin-btn.pinned {
+  color: var(--accent-coral, #e77b62);
+}
+.db-pin-btn:hover {
+  transform: scale(1.15);
+  color: var(--accent);
+}
+.db-pin-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: linear-gradient(90deg, transparent, var(--border-primary) 20%, var(--border-primary) 80%, transparent);
+}

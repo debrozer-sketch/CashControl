@@ -1552,27 +1552,71 @@ function mountStandaloneDb(ip, theme) {
 
   const tblIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 10v10"/></svg>`;
 
+  const PINNED_KEY = "cc_db_pinned_tables";
+  function loadPinnedTables() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(PINNED_KEY) || "[]");
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      return new Set();
+    }
+  }
+  function savePinnedTables(set) {
+    localStorage.setItem(PINNED_KEY, JSON.stringify(Array.from(set)));
+  }
+  let pinnedTables = loadPinnedTables();
+
   function renderTables() {
     const q = dbTableFilter.value.trim().toLowerCase();
     const cur = activeTab();
+    const db = dbSelect.value;
     dbTablesList.innerHTML = "";
-    let shown = 0;
-    for (const tbl of allTables) {
+
+    const matched = allTables.filter((tbl) => {
       const full = `${tbl.schema}.${tbl.name}`;
+      return !q || full.toLowerCase().includes(q);
+    });
+
+    const pinned = [];
+    const regular = [];
+    for (const tbl of matched) {
+      const key = `${db}:${tbl.schema}.${tbl.name}`;
+      if (pinnedTables.has(key)) pinned.push(tbl);
+      else regular.push(tbl);
+    }
+
+    const appendItem = (tbl, isPinned) => {
+      const full = `${tbl.schema}.${tbl.name}`;
+      const key = `${db}:${full}`;
       const shortName = tbl.schema === "public" ? tbl.name : full;
-      if (q && !full.toLowerCase().includes(q)) continue;
-      shown++;
-      const isAct = cur && !cur.isSql && cur.db === dbSelect.value && full === `${cur.schema}.${cur.table}`;
-      const btn = document.createElement("button");
+      const isAct = cur && !cur.isSql && cur.db === db && `${cur.schema}.${cur.table}` === full;
+
+      const btn = document.createElement("div");
       btn.className = "db-table-item" + (isAct ? " active" : "");
-      btn.innerHTML = `${tblIcon}<span>${escapeHtml(shortName)}</span>`;
       btn.title = full;
-      btn.onclick = () => {
-        openTableTab(tbl.schema, tbl.name);
+      btn.innerHTML = `
+        <div class="db-table-item-main">${tblIcon}<span>${escapeHtml(shortName)}</span></div>
+        <button type="button" class="db-pin-btn ${isPinned ? "pinned" : ""}" title="${isPinned ? "Открепить" : "Закрепить вверху"}">${isPinned ? "★" : "☆"}</button>
+      `;
+      btn.onclick = () => openTableTab(tbl.schema, tbl.name);
+      btn.querySelector(".db-pin-btn").onclick = (e) => {
+        e.stopPropagation();
+        if (pinnedTables.has(key)) pinnedTables.delete(key);
+        else pinnedTables.add(key);
+        savePinnedTables(pinnedTables);
+        renderTables();
       };
       dbTablesList.appendChild(btn);
+    };
+
+    pinned.forEach((t) => appendItem(t, true));
+    if (pinned.length > 0 && regular.length > 0) {
+      const sep = document.createElement("div");
+      sep.className = "db-pin-sep";
+      dbTablesList.appendChild(sep);
     }
-    dbTablesCount.textContent = `Таблицы · ${shown}`;
+    regular.forEach((t) => appendItem(t, false));
+    dbTablesCount.textContent = `Таблицы · ${matched.length}${pinned.length ? ` (★ ${pinned.length})` : ""}`;
   }
 
   function renderGrid() {
