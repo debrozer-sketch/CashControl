@@ -39,6 +39,7 @@ impl FileManager {
         };
         win.global::<Pal>().set_mono(mono.into());
         win.global::<Pal>().set_theme_name(params.theme.clone().into());
+        win.invoke_apply_theme();
         let app = App::new(&win, params);
         Ok(FileManager { win, app })
     }

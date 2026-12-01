@@ -193,7 +193,7 @@ export component MainWindow inherits Window {
     callback menu-dismissed();
     in property <[Toast]> toasts;
 
-    init => {
+    public function apply-theme() {
         Palette.color-scheme = Pal.is-light ? ColorScheme.light : ColorScheme.dark;
     }
 
