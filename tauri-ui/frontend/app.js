@@ -1148,6 +1148,12 @@ function mountStandaloneDb(ip, theme) {
                 <button class="ui-btn" id="dbNextPage">&gt;</button>
               </div>
             </div>
+            <div class="db-where-bar">
+              <span class="db-where-lbl">WHERE</span>
+              <input id="dbWhereInput" type="text" placeholder="например: property_key LIKE '%server%' или id > 100" />
+              <button class="ui-btn" id="dbWhereApplyBtn">Применить</button>
+              <button class="ui-btn" id="dbWhereClearBtn">Сброс</button>
+            </div>
             <div class="db-table-wrap">
               <table class="db-table" id="dbTable">
                 <colgroup id="dbColgroup"></colgroup>
@@ -1182,6 +1188,15 @@ function mountStandaloneDb(ip, theme) {
         </div>
       </div>
     </div>
+    <div class="ctx-menu hidden" id="dbCellMenu">
+      <button class="ctx-item" id="dbCtxFilterVal">Фильтровать по значению</button>
+      <button class="ctx-item" id="dbCtxCopyVal">Копировать значение</button>
+      <button class="ctx-item" id="dbCtxCopyJson">Копировать строку (JSON)</button>
+      <button class="ctx-item" id="dbCtxCopyInsert">Копировать как SQL INSERT</button>
+      <div class="ctx-sep"></div>
+      <button class="ctx-item" id="dbCtxSetNull">Установить NULL</button>
+      <button class="ctx-item" id="dbCtxDeleteRow">Удалить строку</button>
+    </div>
   `;
 
   const dbSelect = document.getElementById("dbSelect");
@@ -1202,8 +1217,11 @@ function mountStandaloneDb(ip, theme) {
   const dbStatus = document.getElementById("dbStatus");
 
   const dbTabsBar = document.getElementById("dbTabsBar");
+  const dbWhereInput = document.getElementById("dbWhereInput");
+  const dbCellMenu = document.getElementById("dbCellMenu");
+  let ctxCell = null;
   let allTables = [];
-  let dbTabs = []; // { id, db, schema, table, title, isSql, page, limitMode, sortCol, sortAsc, rowFilter, colWidths, lastResult, selectedRowPks }
+  let dbTabs = []; // { id, db, schema, table, title, isSql, page, limitMode, sortCol, sortAsc, rowFilter, whereSql, colWidths, lastResult, selectedRowPks }
   let activeTabId = null;
   const dbLimitSelect = document.getElementById('dbLimitSelect');
   const dbPrevPage = document.getElementById('dbPrevPage');
@@ -1254,6 +1272,7 @@ function mountStandaloneDb(ip, theme) {
     if (!tab) return;
     activeTabId = id;
     dbRowFilter.value = tab.rowFilter || "";
+    dbWhereInput.value = tab.whereSql || "";
     dbLimitSelect.value = tab.limitMode || "200";
     renderDbTabs();
     renderTables();
@@ -1301,6 +1320,7 @@ function mountStandaloneDb(ip, theme) {
         sortCol: -1,
         sortAsc: true,
         rowFilter: "",
+        whereSql: "",
         colWidths: {},
         lastResult: null,
         selectedRowPks: new Set(),
@@ -1309,6 +1329,7 @@ function mountStandaloneDb(ip, theme) {
     }
     activeTabId = tab.id;
     dbRowFilter.value = tab.rowFilter;
+    dbWhereInput.value = tab.whereSql || "";
     dbLimitSelect.value = tab.limitMode;
     renderDbTabs();
     renderTables();
@@ -1404,6 +1425,10 @@ function mountStandaloneDb(ip, theme) {
   function renderGrid() {
     const tab = activeTab();
     if (!tab || !tab.lastResult) return;
+    const res = tab.lastResult;
+    dbGridTitle.textContent = `${tab.db} · ${tab.schema ? `${tab.schema}.${tab.table}` : tab.title}`;
+    dbPageInfo.textContent = `Стр. ${tab.page + 1}`;
+    dbTableInfo.innerHTML = `<b>${escapeHtml(tab.title)}</b><br/>База: ${escapeHtml(tab.db)}<br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}`;
     const lastResult = tab.lastResult;
     const colWidths = tab.colWidths;
     let sortCol = tab.sortCol;
@@ -1576,6 +1601,14 @@ function mountStandaloneDb(ip, theme) {
           dbCellModal.classList.remove("hidden");
           if (!dbCellText.disabled) dbCellText.focus();
         };
+        td.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          ctxCell = { tab, cols, row: r, colIdx: ci, colName: cols[ci], val: v, pkCol: cols[pkIdx], pkVal };
+          dbCellMenu.style.left = `${Math.min(e.clientX, window.innerWidth - 230)}px`;
+          dbCellMenu.style.top = `${Math.min(e.clientY, window.innerHeight - 220)}px`;
+          dbCellMenu.classList.remove("hidden");
+        };
         tr.appendChild(td);
       });
       dbTbody.appendChild(tr);
@@ -1590,23 +1623,16 @@ function mountStandaloneDb(ip, theme) {
       .replace(/"/g, "&quot;");
   }
 
-  async function execSql(sql, tab, titleText) {
-    const db = tab ? tab.db : dbSelect.value;
-    if (!db || !invoke) return;
+  async function execSql(sql, tab) {
+    if (!tab || !tab.db || !invoke) return;
     dbStatus.textContent = "Выполнение запроса...";
     try {
-      const res = await invoke("db_query", { ip, database: db, sql });
-      if (tab) {
-        tab.lastResult = res;
+      const res = await invoke("db_query", { ip, database: tab.db, sql });
+      tab.lastResult = res;
+      if (activeTabId === tab.id) {
+        renderGrid();
       }
-      dbGridTitle.textContent = titleText || `${db} (${res.rows.length} строк, ${res.elapsed_ms} мс)`;
-      const page = tab ? tab.page : 0;
-      dbPageInfo.textContent = `Стр. ${page + 1}`;
-      if (titleText) {
-        dbTableInfo.innerHTML = `<b>${escapeHtml(titleText)}</b><br/>Колонок: ${res.columns.length}<br/>Строк на стр.: ${res.rows.length}`;
-      }
-      renderGrid();
-      dbStatus.textContent = `Готово: ${res.rows.length} строк за ${res.elapsed_ms} мс`;
+      dbStatus.textContent = `Готово (${tab.title}): ${res.rows.length} строк за ${res.elapsed_ms} мс`;
     } catch (e) {
       dbStatus.textContent = `Ошибка: ${e}`;
     }
@@ -1615,22 +1641,20 @@ function mountStandaloneDb(ip, theme) {
   function loadTablePage(tab) {
     if (!tab || tab.isSql) return;
     const { schema, name } = { schema: tab.schema, name: tab.table };
-    let sql;
-    const limitMode = tab.limitMode;
-    const page = tab.page;
-    const paged = limitMode === "100" || limitMode === "200" || limitMode === "500";
-    dbPrevPage.disabled = !paged || page === 0;
+    const whereClause = tab.whereSql && tab.whereSql.trim() ? ` WHERE ${tab.whereSql.trim()}` : "";
+    const paged = tab.limitMode === "100" || tab.limitMode === "200" || tab.limitMode === "500";
+    dbPrevPage.disabled = !paged || tab.page === 0;
     dbNextPage.disabled = !paged;
-    if (limitMode === "all") {
-      sql = `SELECT * FROM "${schema}"."${name}";`;
-    } else if (limitMode === "last50") {
-      sql = `SELECT * FROM "${schema}"."${name}" ORDER BY 1 DESC LIMIT 50;`;
+    let sql;
+    if (tab.limitMode === "all") {
+      sql = `SELECT * FROM "${schema}"."${name}"${whereClause};`;
+    } else if (tab.limitMode === "last50") {
+      sql = `SELECT * FROM "${schema}"."${name}"${whereClause} ORDER BY 1 DESC LIMIT 50;`;
     } else {
-      const sz = Number(limitMode) || 200;
-      const offset = page * sz;
-      sql = `SELECT * FROM "${schema}"."${name}" LIMIT ${sz} OFFSET ${offset};`;
+      const sz = Number(tab.limitMode) || 200;
+      sql = `SELECT * FROM "${schema}"."${name}"${whereClause} LIMIT ${sz} OFFSET ${tab.page * sz};`;
     }
-    execSql(sql, tab, `${schema}.${name}`);
+    execSql(sql, tab);
   }
 
   async function loadTables() {
@@ -1699,6 +1723,92 @@ function mountStandaloneDb(ip, theme) {
     loadTablePage(tab);
   };
 
+  document.addEventListener("click", () => dbCellMenu.classList.add("hidden"));
+
+  const applyWhere = () => {
+    const tab = activeTab();
+    if (!tab || tab.isSql) return;
+    tab.whereSql = dbWhereInput.value.trim();
+    tab.page = 0;
+    loadTablePage(tab);
+  };
+  document.getElementById("dbWhereApplyBtn").onclick = applyWhere;
+  document.getElementById("dbWhereClearBtn").onclick = () => {
+    dbWhereInput.value = "";
+    applyWhere();
+  };
+  dbWhereInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") applyWhere();
+  });
+
+  document.getElementById("dbCtxFilterVal").onclick = () => {
+    if (!ctxCell || ctxCell.tab.isSql) return;
+    const expr = ctxCell.val === null
+      ? `"${ctxCell.colName}" IS NULL`
+      : `"${ctxCell.colName}" = '${String(ctxCell.val).replace(/'/g, "''")}'`;
+    dbWhereInput.value = expr;
+    ctxCell.tab.whereSql = expr;
+    ctxCell.tab.page = 0;
+    loadTablePage(ctxCell.tab);
+  };
+  document.getElementById("dbCtxCopyVal").onclick = () => {
+    if (!ctxCell) return;
+    navigator.clipboard?.writeText(ctxCell.val === null ? "NULL" : String(ctxCell.val));
+    dbStatus.textContent = "Значение скопировано";
+  };
+  document.getElementById("dbCtxCopyJson").onclick = () => {
+    if (!ctxCell) return;
+    const obj = {};
+    ctxCell.cols.forEach((c, i) => { obj[c] = ctxCell.row[i]; });
+    navigator.clipboard?.writeText(JSON.stringify(obj, null, 2));
+    dbStatus.textContent = "Строка скопирована как JSON";
+  };
+  document.getElementById("dbCtxCopyInsert").onclick = () => {
+    if (!ctxCell) return;
+    const tName = ctxCell.tab.schema ? `"${ctxCell.tab.schema}"."${ctxCell.tab.table}"` : "table_name";
+    const colList = ctxCell.cols.map((c) => `"${c}"`).join(", ");
+    const valList = ctxCell.row.map((v) => v === null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`).join(", ");
+    navigator.clipboard?.writeText(`INSERT INTO ${tName} (${colList}) VALUES (${valList});`);
+    dbStatus.textContent = "SQL INSERT скопирован";
+  };
+  document.getElementById("dbCtxSetNull").onclick = async () => {
+    if (!ctxCell || ctxCell.tab.isSql || ctxCell.pkVal === null || !invoke) return;
+    try {
+      await invoke("db_update_cell", {
+        ip,
+        database: ctxCell.tab.db,
+        schema: ctxCell.tab.schema,
+        table: ctxCell.tab.table,
+        column: ctxCell.colName,
+        newValue: null,
+        pkColumn: ctxCell.pkCol,
+        pkValue: ctxCell.pkVal,
+      });
+      ctxCell.row[ctxCell.colIdx] = null;
+      renderGrid();
+      dbStatus.textContent = `Установлен NULL для "${ctxCell.colName}"`;
+    } catch (e) {
+      dbStatus.textContent = `Ошибка: ${e}`;
+    }
+  };
+  document.getElementById("dbCtxDeleteRow").onclick = async () => {
+    if (!ctxCell || ctxCell.tab.isSql || ctxCell.pkVal === null || !invoke) return;
+    if (!confirm(`Удалить строку (${ctxCell.pkCol} = ${ctxCell.pkVal})?`)) return;
+    try {
+      await invoke("db_delete_rows", {
+        ip,
+        database: ctxCell.tab.db,
+        schema: ctxCell.tab.schema,
+        table: ctxCell.tab.table,
+        pkColumn: ctxCell.pkCol,
+        pkValues: [ctxCell.pkVal],
+      });
+      loadTablePage(ctxCell.tab);
+    } catch (e) {
+      dbStatus.textContent = `Ошибка удаления: ${e}`;
+    }
+  };
+
   function runSqlFromConsole() {
     const db = dbSelect.value;
     const id = `sql:${db}`;
@@ -1716,6 +1826,7 @@ function mountStandaloneDb(ip, theme) {
         sortCol: -1,
         sortAsc: true,
         rowFilter: "",
+        whereSql: "",
         colWidths: {},
         lastResult: null,
         selectedRowPks: new Set(),

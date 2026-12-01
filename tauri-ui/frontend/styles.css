@@ -1025,6 +1025,28 @@ html[data-theme^="vice"] .info-card h3 {
   color: var(--text-primary);
   font-size: 12px;
 }
+.db-where-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-primary);
+}
+.db-where-bar input {
+  flex: 1;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: Consolas, monospace;
+  font-size: 12px;
+}
+.db-where-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
 .db-table-wrap {
   flex: 1;
   overflow: auto;
