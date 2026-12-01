@@ -1871,7 +1871,7 @@ html[data-theme^="vice"] .info-card h3 {
 }
 .welcome-cols {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 28px;
 }
 .welcome-box {
