@@ -33,6 +33,7 @@ struct TerminalShared {
     pty_slot: Arc<Mutex<Option<Arc<PtySession>>>>,
     ssh_slot: Arc<Mutex<Option<Arc<SshSession>>>>,
     fonts: Arc<Mutex<MonoFont>>,
+    font_px: Arc<Mutex<f32>>,
     last_copied: Arc<Mutex<Option<String>>>,
     weak: slint::Weak<TermWindow>,
     connect: Mutex<ConnectParams>,
@@ -70,6 +71,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
         pty_slot: Arc::new(Mutex::new(None)),
         ssh_slot: Arc::new(Mutex::new(None)),
         fonts: Arc::new(Mutex::new(font)),
+        font_px: Arc::new(Mutex::new(16.0)),
         last_copied: Arc::new(Mutex::new(None)),
         weak: ui.as_weak(),
         connect: Mutex::new(ConnectParams {
@@ -115,15 +117,73 @@ fn connect(shared: &TerminalShared) {
     );
 }
 
+fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
+    let Some(ui) = weak.upgrade() else { return };
+    let model = kernels.lock().unwrap().render();
+    let buf = render_to_buffer(&model, &mut fonts.lock().unwrap());
+    ui.set_screen(slint::Image::from_rgb8(buf));
+}
+
+fn relayout_terminal(
+    weak: &slint::Weak<TermWindow>,
+    fonts: &Mutex<MonoFont>,
+    kernels: &Mutex<TermKernel>,
+    pty_slot: &Mutex<Option<Arc<PtySession>>>,
+) {
+    let Some(size) = weak.upgrade().map(|ui| ui.window().size()) else {
+        return;
+    };
+    let (cell_w, cell_h) = {
+        let font = fonts.lock().unwrap();
+        (font.cell_w.max(1) as u32, font.cell_h.max(1) as u32)
+    };
+    let cols = (size.width / cell_w).max(10) as usize;
+    let rows = (size.height.saturating_sub(26) / cell_h).max(5) as usize;
+    let target = Size { columns: cols, screen_lines: rows };
+    {
+        let mut kernel = kernels.lock().unwrap();
+        if kernel.size() == target {
+            return;
+        }
+        kernel.resize(target);
+    }
+    if let Some(pty) = pty_slot.lock().unwrap().clone() {
+        pty.resize(cols as u32, rows as u32);
+    }
+    if let Some(ui) = weak.upgrade() {
+        ui.set_cols(cols as i32);
+        ui.set_rows(rows as i32);
+    }
+    draw(weak, fonts, kernels);
+}
+
+fn apply_font_zoom(
+    delta: i32,
+    reset: bool,
+    font_px: &Mutex<f32>,
+    weak: &slint::Weak<TermWindow>,
+    fonts: &Mutex<MonoFont>,
+    kernels: &Mutex<TermKernel>,
+    pty_slot: &Mutex<Option<Arc<PtySession>>>,
+) {
+    let next_px = {
+        let mut px = font_px.lock().unwrap();
+        let target = if reset { 16.0 } else { (*px + delta as f32).clamp(10.0, 28.0) };
+        if (target - *px).abs() < 0.1 {
+            return;
+        }
+        *px = target;
+        target
+    };
+    if let Ok(new_font) = MonoFont::load_system(next_px) {
+        *fonts.lock().unwrap() = new_font;
+        relayout_terminal(weak, fonts, kernels, pty_slot);
+    }
+}
+
 fn wire(shared: &TerminalShared) {
     // --- Рисование: kernel → SharedPixelBuffer → Image.
     let weak = shared.weak.clone();
-    fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
-        let Some(ui) = weak.upgrade() else { return };
-        let model = kernels.lock().unwrap().render();
-        let buf = render_to_buffer(&model, &mut fonts.lock().unwrap());
-        ui.set_screen(slint::Image::from_rgb8(buf));
-    }
     draw(&weak, &shared.fonts, &shared.kernels);
 
     // --- Poll-таймер 16 мс: pty → kernel, события ядра → pty/UI.
@@ -210,11 +270,30 @@ fn wire(shared: &TerminalShared) {
         let last_copied = shared.last_copied.clone();
         let weak = shared.weak.clone();
         let fonts = shared.fonts.clone();
+        let font_px = shared.font_px.clone();
         if let Some(ui) = shared.weak.upgrade() {
             ui.on_key_input(move |e| {
                 use slint::platform::Key;
                 let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
                 let modifiers = e.modifiers;
+                // Ctrl+= / Ctrl+- / Ctrl+0 — зум шрифта терминала.
+                if modifiers.control && !modifiers.alt {
+                    match e.text.as_str() {
+                        "=" | "+" => {
+                            apply_font_zoom(1, false, &font_px, &weak, &fonts, &kernels, &pty_slot);
+                            return true;
+                        }
+                        "-" => {
+                            apply_font_zoom(-1, false, &font_px, &weak, &fonts, &kernels, &pty_slot);
+                            return true;
+                        }
+                        "0" => {
+                            apply_font_zoom(0, true, &font_px, &weak, &fonts, &kernels, &pty_slot);
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
                 if debug_keys {
                     log_key(&format!(
                         "key ctrl={} alt={} shift={} repeat={}",
@@ -368,34 +447,21 @@ fn wire(shared: &TerminalShared) {
         let pty_slot = shared.pty_slot.clone();
         if let Some(ui) = shared.weak.upgrade() {
             ui.on_size_changed(move || {
-                let Some(size) = weak.upgrade().map(|ui| ui.window().size()) else {
-                    return;
-                };
-                let (cell_w, cell_h) = {
-                    let font = fonts.lock().unwrap();
-                    (font.cell_w.max(1) as u32, font.cell_h.max(1) as u32)
-                };
-                let cols = (size.width / cell_w).max(10) as usize;
-                let rows = (size.height.saturating_sub(26) / cell_h).max(5) as usize;
-                let target = Size {
-                    columns: cols,
-                    screen_lines: rows,
-                };
-                {
-                    let mut kernel = kernels.lock().unwrap();
-                    if kernel.size() == target {
-                        return;
-                    }
-                    kernel.resize(target);
-                }
-                if let Some(pty) = pty_slot.lock().unwrap().clone() {
-                    pty.resize(cols as u32, rows as u32);
-                }
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_cols(cols as i32);
-                    ui.set_rows(rows as i32);
-                }
-                draw(&weak, &fonts, &kernels);
+                relayout_terminal(&weak, &fonts, &kernels, &pty_slot);
+            });
+        }
+    }
+
+    // --- Зум шрифта: Ctrl+Колесо / Ctrl+= / Ctrl+- / Ctrl+0.
+    {
+        let weak = shared.weak.clone();
+        let kernels = shared.kernels.clone();
+        let fonts = shared.fonts.clone();
+        let pty_slot = shared.pty_slot.clone();
+        let font_px = shared.font_px.clone();
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.on_zoom_font(move |delta| {
+                apply_font_zoom(delta, false, &font_px, &weak, &fonts, &kernels, &pty_slot);
             });
         }
     }
@@ -518,6 +584,9 @@ fn wire(shared: &TerminalShared) {
                     });
                 }
                 spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_focus_terminal();
+                }
             });
         }
         if let Some(ui) = shared.weak.upgrade() {
@@ -535,6 +604,9 @@ fn wire(shared: &TerminalShared) {
                     });
                 }
                 spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_focus_terminal();
+                }
             });
         }
     }

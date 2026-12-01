@@ -28,6 +28,9 @@ export component TermWindow inherits Window {
     callback mouse-paste();
     callback connect-to(string);
     callback reconnect();
+    callback zoom-font(int);
+
+    public function focus-terminal() { keys.focus(); }
 
     changed width => { root.size-changed(); }
     changed height => { root.size-changed(); }
@@ -51,6 +54,7 @@ export component TermWindow inherits Window {
                 TouchArea {
                     pointer-event(e) => {
                         if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            keys.focus();
                             root.mouse-press(
                                 (self.mouse-x / parent.cell-w),
                                 (self.mouse-y / parent.cell-h),
@@ -73,7 +77,11 @@ export component TermWindow inherits Window {
                         }
                     }
                     scroll-event(e) => {
-                        root.scroll-lines(e.delta-y > 0 ? 3 : -3);
+                        if (e.modifiers.control) {
+                            root.zoom-font(e.delta-y > 0 ? 1 : -1);
+                        } else {
+                            root.scroll-lines(e.delta-y > 0 ? 3 : -3);
+                        }
                         return accept;
                     }
                 }
@@ -100,7 +108,7 @@ export component TermWindow inherits Window {
                         font-size: 12px;
                         color: #e8e8e8;
                         text: root.ip;
-                        accepted() => { root.connect-to(self.text); }
+                        accepted() => { root.connect-to(self.text); keys.focus(); }
                         if self.text == "" : Text {
                             text: "IP кассы";
                             color: #777;
@@ -116,7 +124,7 @@ export component TermWindow inherits Window {
                         border-color: ip-input.text != "" ? #74c69d : #666;
                         TouchArea {
                             enabled: ip-input.text != "";
-                            clicked => { root.connect-to(ip-input.text); }
+                            clicked => { root.connect-to(ip-input.text); keys.focus(); }
                         }
                         Text {
                             text: "Подключить";
@@ -131,7 +139,7 @@ export component TermWindow inherits Window {
                         border-radius: 4px;
                         background: #3a5a8c;
                         TouchArea {
-                            clicked => { root.reconnect(); }
+                            clicked => { root.reconnect(); keys.focus(); }
                         }
                         Text {
                             text: "Переподключить";
