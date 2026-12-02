@@ -175,6 +175,12 @@ html, body {
   transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease;
 }
 .rail-btn svg { width: 18px; height: 18px; }
+.rail-btn.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface));
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
 .rail-btn:hover {
   background: var(--bg-hover);
   border-color: var(--accent);

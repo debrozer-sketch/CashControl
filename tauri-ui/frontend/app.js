@@ -865,18 +865,81 @@ document.getElementById("btnClearLogsDir").onclick = async () => {
   }
 };
 
+const btnQuickTheme = document.getElementById("btnQuickTheme");
+const themeQuickMenu = document.getElementById("themeQuickMenu");
+const themeIconSun = document.getElementById("themeIconSun");
+const themeIconMoon = document.getElementById("themeIconMoon");
+
+const THEME_LIST = [
+  { id: "light", label: "Светлая" },
+  { id: "dark", label: "Тёмная" },
+  { id: "vice-light", label: "Vice City Sunset" },
+  { id: "vice-dark", label: "Vice City Midnight" },
+];
+
+function updateQuickThemeIcon(theme) {
+  const isDark = theme === "dark" || theme === "vice-dark";
+  themeIconSun?.classList.toggle("hidden", isDark);
+  themeIconMoon?.classList.toggle("hidden", !isDark);
+}
+
 function updateAnimationsRowVisibility() {
   const row = document.getElementById("cfgAnimationsRow");
   if (!row) return;
   const theme = document.documentElement.getAttribute("data-theme") || "light";
   row.hidden = !theme.startsWith("vice");
 }
-themeSelect.onchange = () => {
-  document.documentElement.setAttribute("data-theme", themeSelect.value);
-  localStorage.setItem("cc_theme", themeSelect.value);
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("cc_theme", theme);
+  if (themeSelect) themeSelect.value = theme;
+  updateQuickThemeIcon(theme);
   updateAnimationsRowVisibility();
-  window.__TAURI__?.event?.emit?.("cc-theme-changed", { theme: themeSelect.value });
+  // Синхронизация дочерних окон (БД и др.), если используется Tauri event
+  try {
+    window.__TAURI__?.event?.emit?.("cc-theme-changed", { theme });
+  } catch {}
+}
+
+themeSelect.onchange = () => applyTheme(themeSelect.value);
+
+btnQuickTheme.onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "vice-light";
+  const next =
+    cur === "vice-light" ? "vice-dark"
+    : cur === "vice-dark" ? "vice-light"
+    : cur === "light" ? "dark"
+    : "light";
+  applyTheme(next);
 };
+
+btnQuickTheme.oncontextmenu = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const cur = document.documentElement.getAttribute("data-theme") || "vice-light";
+  themeQuickMenu.innerHTML = "";
+  for (const t of THEME_LIST) {
+    const item = document.createElement("button");
+    item.className = "ctx-item ctx-item-row";
+    item.innerHTML = `<span>${t.label}</span><span>${t.id === cur ? "●" : ""}</span>`;
+    item.onclick = (ev) => {
+      ev.stopPropagation();
+      themeQuickMenu.classList.add("hidden");
+      applyTheme(t.id);
+    };
+    themeQuickMenu.appendChild(item);
+  }
+  const rect = btnQuickTheme.getBoundingClientRect();
+  themeQuickMenu.style.left = `${rect.right + 6}px`;
+  themeQuickMenu.style.top = `${Math.max(8, rect.bottom - 128)}px`;
+  themeQuickMenu.classList.remove("hidden");
+};
+
+document.addEventListener("click", () => themeQuickMenu?.classList.add("hidden"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") themeQuickMenu?.classList.add("hidden");
+});
 
 // ── VNC: адаптивный поллинг буфера (патчи или полный кадр) ─
 function applyVncFrameBuffer(canvas, ctx, buf) {
@@ -1260,10 +1323,24 @@ document.getElementById("btnStatusCopy").onclick = async (e) => {
   }
 };
 
+function bindRailActive(btnId, modalId) {
+  const btn = document.getElementById(btnId);
+  const modal = document.getElementById(modalId);
+  if (!btn || !modal) return;
+  const sync = () => btn.classList.toggle("is-active", !modal.classList.contains("hidden"));
+  new MutationObserver(sync).observe(modal, { attributes: true, attributeFilter: ["class"] });
+  sync();
+}
+
+bindRailActive("btnSettings", "settingsModal");
+bindRailActive("btnCmdEditor", "cmdEditorModal");
+bindRailActive("btnHistory", "logsViewerModal");
+
 async function bootstrap() {
   const savedTheme = localStorage.getItem("cc_theme") || "light";
   document.documentElement.setAttribute("data-theme", savedTheme);
   themeSelect.value = savedTheme;
+  updateQuickThemeIcon(savedTheme);
   updateAnimationsRowVisibility();
 
   if (invoke) {
