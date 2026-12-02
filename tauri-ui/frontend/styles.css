@@ -202,15 +202,27 @@ html, body {
   overflow: hidden;
 }
 
-/* ── Вкладки (папочный стиль, перетекающий в тулбар) ──── */
+/* ── Вкладки (бесшовный папочный стиль) ─────────────────── */
+html[data-theme="vice-light"] {
+  --bg-topbar-solid: #FCECE8;
+}
+html[data-theme="vice-dark"] {
+  --bg-topbar-solid: #191426;
+}
+html[data-theme="light"],
+html[data-theme="dark"] {
+  --bg-topbar-solid: var(--bg-topbar);
+}
+
 .tab-strip {
   display: flex;
   align-items: flex-end;
   gap: 6px;
   padding: 6px 10px 0 10px;
   background: transparent;
-  border-bottom: 1px solid var(--border-primary);
+  border-bottom: none;
   position: relative;
+  z-index: 3;
 }
 
 .tabs-scroll {
@@ -218,8 +230,10 @@ html, body {
   align-items: flex-end;
   gap: 4px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
-  padding-top: 2px;
+  padding: 2px 10px 0 10px;
+  margin: 0 -10px -1px -10px;
 }
 .tabs-scroll::-webkit-scrollbar { display: none; }
 
@@ -229,7 +243,6 @@ html, body {
   align-items: center;
   gap: 7px;
   padding: 6px 12px 7px 12px;
-  margin-bottom: 0;
   border-radius: 10px 10px 0 0;
   background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
   border: 1px solid transparent;
@@ -248,16 +261,17 @@ html, body {
 }
 
 .tab-pill.active {
-  z-index: 2;
-  margin-bottom: -1px;
+  z-index: 4;
   padding-bottom: 8px;
-  background: var(--bg-topbar);
-  border-color: var(--border-primary);
+  background: var(--bg-topbar-solid);
+  border: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--bg-topbar-solid);
   color: var(--text-primary);
   font-weight: 600;
+  box-shadow: none !important;
 }
 
-/* Вогнутые "ушки", перетекающие в панель инструментов */
+/* Плавные вогнутые "ушки" с продолжением 1px рамки */
 .tab-pill.active::before,
 .tab-pill.active::after {
   content: "";
@@ -268,12 +282,18 @@ html, body {
   pointer-events: none;
 }
 .tab-pill.active::before {
-  left: -10px;
-  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--bg-topbar) 10px);
+  left: -11px;
+  border-bottom-right-radius: 10px;
+  border-right: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  box-shadow: 4px 4px 0 3px var(--bg-topbar-solid);
 }
 .tab-pill.active::after {
-  right: -10px;
-  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--bg-topbar) 10px);
+  right: -11px;
+  border-bottom-left-radius: 10px;
+  border-left: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  box-shadow: -4px 4px 0 3px var(--bg-topbar-solid);
 }
 
 .tab-pill.dragging {
@@ -368,8 +388,13 @@ html, body {
   max-height: 76px;
   opacity: 1;
   transform: translateY(0);
-  background: transparent;
-  border: none;
+  background: var(--bg-topbar-solid);
+  border-top: 1px solid var(--border-primary);
+  position: relative;
+  z-index: 2;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
   overflow-x: auto;
   overflow-y: hidden;
   transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1),
