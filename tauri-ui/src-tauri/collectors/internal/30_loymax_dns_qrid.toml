@@ -16,7 +16,7 @@ command = "grep -m1 '^loymax.login=' /home/tc/storage/crystal-cash/config/plugin
 key = "dns"
 label = "DNS"
 fallback = "не заданы"
-command = "grep '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{v = v (v ? \", \" : \"\") $2} END {print v}'"
+command = "grep '^nameserver' /etc/resolv.conf 2>/dev/null | sed 's/^nameserver[[:space:]]*//' | tr '\n' ',' | sed 's/,$//;s/,/, /g'"
 
 [[fields]]
 key = "db_dns"
