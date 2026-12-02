@@ -467,6 +467,56 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   color: var(--text-secondary);
 }
 
+.toolbar-sep {
+  width: 1px;
+  height: 34px;
+  margin: 0 2px;
+  background: linear-gradient(180deg, transparent 0%, var(--border-primary) 20%, var(--border-primary) 80%, transparent 100%);
+  flex-shrink: 0;
+}
+
+.tile-btn.tile-danger:hover:not(:disabled) svg {
+  border-color: var(--error);
+  color: var(--error);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--error) 28%, transparent);
+}
+.tile-btn.tile-danger:hover:not(:disabled) span {
+  color: var(--error);
+}
+
+/* Активная VNC-кнопка */
+.tile-btn.is-active svg {
+  background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 16%, var(--bg-surface));
+  border-color: var(--accent-secondary, var(--accent));
+  color: var(--accent-secondary, var(--accent));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent-secondary, var(--accent)) 28%, transparent);
+}
+.tile-btn.is-active span {
+  color: var(--accent-secondary, var(--accent));
+  font-weight: 600;
+}
+
+/* Анимация во время обновления / сбора логов */
+@keyframes tileSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes tilePulse {
+  0%, 100% { opacity: 1; transform: translateY(0); }
+  50% { opacity: 0.45; transform: translateY(2px); }
+}
+
+.tile-btn[data-action="refresh"].is-busy svg {
+  border-color: var(--accent);
+  color: var(--accent);
+  animation: tileSpin 1s linear infinite;
+}
+.tile-btn[data-action="logs"].is-busy svg {
+  border-color: var(--accent);
+  color: var(--accent);
+  animation: tilePulse 0.9s ease-in-out infinite;
+}
+
 .neon-strip {
   display: var(--neon-display);
   height: 3px;

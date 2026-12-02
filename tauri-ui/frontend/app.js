@@ -298,6 +298,13 @@ function renderWorkspace() {
   sessionSplit.classList.remove("hidden");
   const isVnc = Boolean(state.vncConnected[state.activeIp]);
   btnVncConnect.textContent = isVnc ? "Отключить" : "Подключить";
+
+  const vncTile = document.querySelector('.tile-btn[data-action="vnc"]');
+  if (vncTile) vncTile.classList.toggle("is-active", isVnc);
+
+  const refTile = document.querySelector('.tile-btn[data-action="refresh"]');
+  if (refTile) refTile.classList.toggle("is-busy", state.tabStatus[state.activeIp] === "connecting");
+
   if (isVnc) {
     vncCanvas.classList.remove("hidden");
     vncOverlayText.classList.add("hidden");
@@ -1092,12 +1099,15 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
     }
     if (action === "logs") {
       if (!invoke) return;
+      btn.classList.add("is-busy");
       setStatus(`${ip}: сбор и скачивание логов...`);
       try {
         const res = await invoke("collect_cash_logs", { ip });
         setStatus(res);
       } catch (e) {
         setStatus(`Логи: ${e}`);
+      } finally {
+        btn.classList.remove("is-busy");
       }
       return;
     }
