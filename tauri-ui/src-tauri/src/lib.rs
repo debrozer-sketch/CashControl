@@ -190,140 +190,19 @@ fn ensure_default_themes(dir: &Path) {
     let defaults: [(&str, &str); 4] = [
         (
             "light.json",
-            r##"{
-  "id": "light",
-  "name": "Светлая",
-  "base": "light",
-  "is_light": true,
-  "tokens": {
-    "--bg-primary": "#ffffff",
-    "--app-bg": "#f6f7fb",
-    "--bg-rail": "#f3f4f8",
-    "--bg-topbar": "#f3f4f8",
-    "--bg-topbar-solid": "#ffffff",
-    "--bg-secondary": "#f3f4f8",
-    "--bg-surface": "#ffffff",
-    "--bg-nested": "#eef0f6",
-    "--bg-hover": "#e5e8ef",
-    "--text-primary": "#1a1a2e",
-    "--text-secondary": "#555a6e",
-    "--border-primary": "#d5d9e2",
-    "--accent": "#0078d4",
-    "--accent-secondary": "#00998f",
-    "--accent-coral": "#d96b27",
-    "--accent-glow": "rgba(0, 120, 212, 0.20)",
-    "--info": "#2196f3",
-    "--warning": "#9a520b",
-    "--success": "#2e7d32",
-    "--error": "#c62828",
-    "--vnc-bg": "#141729",
-    "--depth-bg": "#3d4358"
-  }
-}"##,
+            r##"{  "id": "light",  "name": "Светлая",  "base": "light",  "is_light": true,  "tokens": {    "--bg-primary": "#ffffff",    "--app-bg": "#f6f7fb",    "--bg-rail": "#f3f4f8",    "--bg-topbar": "#f3f4f8",    "--bg-topbar-solid": "#ffffff",    "--bg-secondary": "#f3f4f8",    "--bg-surface": "#ffffff",    "--bg-nested": "#eef0f6",    "--bg-hover": "#e5e8ef",    "--text-primary": "#1a1a2e",    "--text-secondary": "#555a6e",    "--border-primary": "#d5d9e2",    "--accent": "#0078d4",    "--accent-secondary": "#00998f",    "--accent-coral": "#d96b27",    "--accent-glow": "rgba(0, 120, 212, 0.20)",    "--info": "#2196f3",    "--warning": "#9a520b",    "--success": "#2e7d32",    "--error": "#c62828",    "--vnc-bg": "#141729",    "--depth-bg": "#3d4358"  }}"##,
         ),
         (
             "dark.json",
-            r##"{
-  "id": "dark",
-  "name": "Тёмная",
-  "base": "dark",
-  "is_light": false,
-  "tokens": {
-    "--bg-primary": "#1e1e22",
-    "--app-bg": "#1b1b1f",
-    "--bg-rail": "#232328",
-    "--bg-topbar": "#25252b",
-    "--bg-topbar-solid": "#161B22",
-    "--bg-secondary": "#25252b",
-    "--bg-surface": "#2a2a31",
-    "--bg-nested": "#32323b",
-    "--bg-hover": "#3a3a45",
-    "--text-primary": "#e6e6eb",
-    "--text-secondary": "#a2a4b0",
-    "--border-primary": "#3d3e48",
-    "--accent": "#2b88d8",
-    "--accent-secondary": "#4db6ac",
-    "--accent-coral": "#ffa726",
-    "--accent-glow": "rgba(43, 136, 216, 0.30)",
-    "--warning": "#ffa726",
-    "--success": "#66bb6a",
-    "--error": "#ef5350",
-    "--vnc-bg": "#12131c",
-    "--depth-bg": "#2e303b"
-  }
-}"##,
+            r##"{  "id": "dark",  "name": "Тёмная",  "base": "dark",  "is_light": false,  "tokens": {    "--bg-primary": "#1e1e22",    "--app-bg": "#1b1b1f",    "--bg-rail": "#232328",    "--bg-topbar": "#25252b",    "--bg-topbar-solid": "#161B22",    "--bg-secondary": "#25252b",    "--bg-surface": "#2a2a31",    "--bg-nested": "#32323b",    "--bg-hover": "#3a3a45",    "--text-primary": "#e6e6eb",    "--text-secondary": "#a2a4b0",    "--border-primary": "#3d3e48",    "--accent": "#2b88d8",    "--accent-secondary": "#4db6ac",    "--accent-coral": "#ffa726",    "--accent-glow": "rgba(43, 136, 216, 0.30)",    "--warning": "#ffa726",    "--success": "#66bb6a",    "--error": "#ef5350",    "--vnc-bg": "#12131c",    "--depth-bg": "#2e303b"  }}"##,
         ),
         (
             "vice-light.json",
-            r##"{
-  "id": "vice-light",
-  "name": "Vice City Sunset",
-  "base": "vice-light",
-  "is_light": true,
-  "tokens": {
-    "--bg-primary": "#FFF5EF",
-    "--app-bg": "radial-gradient(circle at 86% 14%, rgba(255, 198, 128, 0.62) 0%, rgba(232, 78, 135, 0.22) 38%, transparent 68%), radial-gradient(circle at 12% 88%, rgba(38, 157, 155, 0.18) 0%, transparent 56%), linear-gradient(135deg, #DDE3F6 0%, #F5D5DC 46%, #FDE2C8 100%)",
-    "--shadow-card": "0 3px 12px rgba(88, 52, 74, 0.07)",
-    "--sunset-gradient": "linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)",
-    "--neon-display": "block",
-    "--bg-rail": "rgba(255, 249, 246, 0.92)",
-    "--bg-topbar": "rgba(252, 236, 232, 0.88)",
-    "--bg-topbar-solid": "#FCECE8",
-    "--bg-secondary": "#F8EAE8",
-    "--bg-surface": "rgba(255, 251, 248, 0.84)",
-    "--bg-nested": "#F8EAE8",
-    "--bg-hover": "#F9D7D5",
-    "--text-primary": "#382D43",
-    "--text-secondary": "#77677D",
-    "--border-primary": "#EBD5D2",
-    "--accent": "#E84E87",
-    "--accent-secondary": "#269D9B",
-    "--accent-coral": "#E77B62",
-    "--accent-glow": "rgba(232, 78, 135, 0.22)",
-    "--info": "#269D9B",
-    "--warning": "#C85A32",
-    "--success": "#1E8E68",
-    "--error": "#D13B52",
-    "--vnc-bg": "#1A1426",
-    "--depth-bg": "#3D2F4C"
-  }
-}"##,
+            r##"{  "id": "vice-light",  "name": "Vice City Sunset",  "base": "vice-light",  "is_light": true,  "tokens": {    "--bg-primary": "#FFF5EF",    "--app-bg": "radial-gradient(circle at 86% 14%, rgba(255, 198, 128, 0.62) 0%, rgba(232, 78, 135, 0.22) 38%, transparent 68%), radial-gradient(circle at 12% 88%, rgba(38, 157, 155, 0.18) 0%, transparent 56%), linear-gradient(135deg, #DDE3F6 0%, #F5D5DC 46%, #FDE2C8 100%)",    "--shadow-card": "0 3px 12px rgba(88, 52, 74, 0.07)",    "--sunset-gradient": "linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)",    "--neon-display": "block",    "--bg-rail": "rgba(255, 249, 246, 0.92)",    "--bg-topbar": "rgba(252, 236, 232, 0.88)",    "--bg-topbar-solid": "#FCECE8",    "--bg-secondary": "#F8EAE8",    "--bg-surface": "rgba(255, 251, 248, 0.84)",    "--bg-nested": "#F8EAE8",    "--bg-hover": "#F9D7D5",    "--text-primary": "#382D43",    "--text-secondary": "#77677D",    "--border-primary": "#EBD5D2",    "--accent": "#E84E87",    "--accent-secondary": "#269D9B",    "--accent-coral": "#E77B62",    "--accent-glow": "rgba(232, 78, 135, 0.22)",    "--info": "#269D9B",    "--warning": "#C85A32",    "--success": "#1E8E68",    "--error": "#D13B52",    "--vnc-bg": "#1A1426",    "--depth-bg": "#3D2F4C"  }}"##,
         ),
         (
             "vice-dark.json",
-            r##"{
-  "id": "vice-dark",
-  "name": "Vice City Midnight",
-  "base": "vice-dark",
-  "is_light": false,
-  "tokens": {
-    "--bg-primary": "#100D19",
-    "--app-bg": "radial-gradient(ellipse 62% 52% at 90% 10%, rgba(255, 77, 157, 0.09) 0%, transparent 64%), radial-gradient(ellipse 58% 48% at 10% 92%, rgba(69, 229, 220, 0.07) 0%, transparent 62%), #100D19",
-    "--shadow-card": "0 4px 16px rgba(6, 4, 14, 0.42)",
-    "--sunset-gradient": "linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%)",
-    "--neon-display": "block",
-    "--bg-rail": "#171323",
-    "--bg-topbar": "#191426",
-    "--bg-topbar-solid": "#191426",
-    "--bg-secondary": "#191426",
-    "--bg-surface": "#201A31",
-    "--bg-nested": "#29213D",
-    "--bg-hover": "#2E2447",
-    "--text-primary": "#F5F0FA",
-    "--text-secondary": "#AAA0BD",
-    "--border-primary": "#39304F",
-    "--accent": "#FF4D9D",
-    "--accent-secondary": "#45E5DC",
-    "--accent-coral": "#FF9678",
-    "--accent-glow": "rgba(255, 77, 157, 0.28)",
-    "--info": "#45E5DC",
-    "--warning": "#FF9678",
-    "--success": "#38E0A5",
-    "--error": "#FF5C7C",
-    "--vnc-bg": "#0C0914",
-    "--depth-bg": "#29213D"
-  }
-}"##,
+            r##"{  "id": "vice-dark",  "name": "Vice City Midnight",  "base": "vice-dark",  "is_light": false,  "tokens": {    "--bg-primary": "#100D19",    "--app-bg": "radial-gradient(ellipse 62% 52% at 90% 10%, rgba(255, 77, 157, 0.09) 0%, transparent 64%), radial-gradient(ellipse 58% 48% at 10% 92%, rgba(69, 229, 220, 0.07) 0%, transparent 62%), #100D19",    "--shadow-card": "0 4px 16px rgba(6, 4, 14, 0.42)",    "--sunset-gradient": "linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%)",    "--neon-display": "block",    "--bg-rail": "#171323",    "--bg-topbar": "#191426",    "--bg-topbar-solid": "#191426",    "--bg-secondary": "#191426",    "--bg-surface": "#201A31",    "--bg-nested": "#29213D",    "--bg-hover": "#2E2447",    "--text-primary": "#F5F0FA",    "--text-secondary": "#AAA0BD",    "--border-primary": "#39304F",    "--accent": "#FF4D9D",    "--accent-secondary": "#45E5DC",    "--accent-coral": "#FF9678",    "--accent-glow": "rgba(255, 77, 157, 0.28)",    "--info": "#45E5DC",    "--warning": "#FF9678",    "--success": "#38E0A5",    "--error": "#FF5C7C",    "--vnc-bg": "#0C0914",    "--depth-bg": "#29213D"  }}"##,
         ),
     ];
 
@@ -457,25 +336,6 @@ async fn collect_cash_logs(app: AppHandle, ip: String) -> Result<String, String>
     cash_ops::collect_cash_logs(&app, &ip, &data_dir()).await
 }
 
-#[tauri::command]
-fn kb_get_layouts(model_hint: Option<String>) -> cash_ops::KbLayoutDto {
-    cash_ops::kb_get_layouts(&data_dir(), model_hint.as_deref())
-}
-
-#[tauri::command]
-fn kb_load_layout(stem: String) -> cash_ops::KbLayoutDto {
-    cash_ops::kb_load_layout(&data_dir(), &stem)
-}
-
-#[tauri::command]
-fn kb_save_layout(stem: String, buttons: Vec<cash_ops::KeyBtnDto>) -> Result<(), String> {
-    cash_ops::kb_save_layout(&data_dir(), &stem, buttons)
-}
-
-#[tauri::command]
-async fn kb_send_key(ip: String, action: String) -> Result<String, String> {
-    cash_ops::kb_send_key(&ip, &action, &data_dir()).await
-}
 
 #[tauri::command]
 fn cmd_list_files() -> Vec<cash_ops::CommandEditorItemDto> {
@@ -600,41 +460,6 @@ async fn vnc_set_depth(ip: String, depth: u8) {
     vnc_ops::set_depth(&ip, depth).await;
 }
 
-
-#[tauri::command]
-async fn open_keyboard_window(
-    app: AppHandle,
-    ip: String,
-    theme: Option<String>,
-    model_hint: Option<String>,
-) -> Result<(), String> {
-    let label = format!("kb_{}", ip.replace('.', "_"));
-    if let Some(win) = app.get_webview_window(&label) {
-        let t = theme.unwrap_or_else(|| "light".into());
-        let _ = win.eval(&format!(
-            "document.documentElement.setAttribute('data-theme', {});",
-            serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
-        ));
-        let _ = win.set_focus();
-        return Ok(());
-    }
-    let init_json = serde_json::json!({
-        "view": "keyboard",
-        "ip": ip,
-        "theme": theme.unwrap_or_else(|| "light".into()),
-        "modelHint": model_hint
-    })
-    .to_string();
-    let init_script = format!("window.__CC_INIT__ = {init_json};");
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title(format!("Клавиатура POS — {ip}"))
-        .inner_size(980.0, 540.0)
-        .min_inner_size(680.0, 400.0)
-        .initialization_script(&init_script)
-        .build()
-        .map_err(|e| format!("Окно клавиатуры: {e}"))?;
-    Ok(())
-}
 
 #[tauri::command]
 async fn launch_vnc(app: AppHandle, ip: String, theme: Option<String>) -> Result<String, String> {
@@ -895,10 +720,6 @@ pub fn run() {
             launch_terminal,
             launch_file_manager,
             collect_cash_logs,
-            kb_get_layouts,
-            kb_load_layout,
-            kb_save_layout,
-            kb_send_key,
             cmd_list_files,
             cmd_save_file,
             cmd_delete_file,
@@ -923,7 +744,6 @@ pub fn run() {
             vnc_pointer,
             vnc_key,
             vnc_set_depth,
-            open_keyboard_window,
             open_db_window,
             db_list_databases,
             db_list_tables,
