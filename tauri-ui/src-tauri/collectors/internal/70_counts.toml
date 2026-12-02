@@ -1,0 +1,18 @@
+# Коллектор: количество кассиров и товаров на кассе (из БД).
+[collector]
+id = "internal_counts"
+section = "Прочее"
+order = 35
+cash_types = []
+
+[[fields]]
+key = "cashiers"
+label = "Кассиров"
+fallback = "—"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d user -t -A -c \"SELECT count(*) FROM us_user;\" 2>/dev/null"
+
+[[fields]]
+key = "products"
+label = "Товаров"
+fallback = "—"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT count(*) FROM cg_product;\" 2>/dev/null"
