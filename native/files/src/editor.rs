@@ -123,6 +123,7 @@ pub struct CodeEditorState {
     pub font: Option<EditorFont>,
     pub undo: Vec<(Vec<String>, usize, usize)>,
     pub redo: Vec<(Vec<String>, usize, usize)>,
+    pub sel_anchor: Option<(usize, usize)>,
 }
 
 impl CodeEditorState {
@@ -140,6 +141,7 @@ impl CodeEditorState {
             font: font,
             undo: vec![],
             redo: vec![],
+            sel_anchor: None,
         }
     }
 
@@ -155,6 +157,7 @@ impl CodeEditorState {
         self.syntax = SyntaxKind::from_filename(filename);
         self.undo.clear();
         self.redo.clear();
+        self.sel_anchor = None;
     }
 
     pub fn get_text(&self) -> String {
@@ -278,6 +281,76 @@ impl CodeEditorState {
         } else if self.cursor_line >= self.scroll_line + vis_rows.max(1) {
             self.scroll_line = self.cursor_line + 1 - vis_rows.max(1);
         }
+    }
+
+    pub fn ordered_selection(&self) -> Option<((usize, usize), (usize, usize))> {
+        let a = self.sel_anchor?;
+        let b = (self.cursor_line, self.cursor_col);
+        if a == b {
+            return None;
+        }
+        Some(if a <= b { (a, b) } else { (b, a) })
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let ((l1, c1), (l2, c2)) = self.ordered_selection()?;
+        if l1 == l2 {
+            let line = &self.lines[l1];
+            let b1 = Self::byte_idx(line, c1);
+            let b2 = Self::byte_idx(line, c2);
+            return Some(line[b1..b2].to_string());
+        }
+        let mut out = String::new();
+        let b1 = Self::byte_idx(&self.lines[l1], c1);
+        out.push_str(&self.lines[l1][b1..]);
+        for l in (l1 + 1)..l2 {
+            out.push('\n');
+            out.push_str(&self.lines[l]);
+        }
+        out.push('\n');
+        let b2 = Self::byte_idx(&self.lines[l2], c2);
+        out.push_str(&self.lines[l2][..b2]);
+        Some(out)
+    }
+
+    pub fn delete_selection(&mut self) -> bool {
+        let Some(((l1, c1), (l2, c2))) = self.ordered_selection() else {
+            return false;
+        };
+        self.push_undo();
+        if l1 == l2 {
+            let line = &mut self.lines[l1];
+            let b1 = Self::byte_idx(line, c1);
+            let b2 = Self::byte_idx(line, c2);
+            line.replace_range(b1..b2, "");
+        } else {
+            let b1 = Self::byte_idx(&self.lines[l1], c1);
+            let b2 = Self::byte_idx(&self.lines[l2], c2);
+            let tail = self.lines[l2][b2..].to_string();
+            self.lines[l1].truncate(b1);
+            self.lines[l1].push_str(&tail);
+            self.lines.drain((l1 + 1)..=l2);
+        }
+        self.cursor_line = l1;
+        self.cursor_col = c1;
+        self.sel_anchor = None;
+        true
+    }
+
+    pub fn px_to_cell(&self, x_px: f32, y_px: f32, scale: f32) -> (usize, usize) {
+        let Some(font) = self.font.as_ref() else {
+            return (0, 0);
+        };
+        let cw = font.cell_w as f32;
+        let ch = font.cell_h as f32;
+        let digits = self.lines.len().max(1).to_string().len().max(3);
+        let text_x0 = ((digits + 3) * font.cell_w) as f32;
+
+        let line = (self.scroll_line + ((y_px * scale).max(0.0) / ch) as usize)
+            .min(self.lines.len().saturating_sub(1));
+        let raw_col = (((x_px * scale - text_x0).max(0.0)) / cw).round() as usize;
+        let col = (self.scroll_col + raw_col).min(self.lines[line].chars().count());
+        (line, col)
     }
 }
 
@@ -404,6 +477,7 @@ pub fn render_editor(
     let gutter_bg = if dark { [22u8, 27, 34] } else { [246, 248, 250] };
     let gutter_fg = if dark { [110u8, 118, 129] } else { [140, 149, 159] };
     let cur_line_bg = if dark { [28u8, 33, 40] } else { [243, 246, 252] };
+    let sel_bg = if dark { [38u8, 79, 120] } else { [180, 213, 254] };
     let find_bg = if dark { [99u8, 70, 20] } else { [255, 235, 130] };
     let sep = if dark { [48u8, 54, 61] } else { [208, 215, 222] };
 
@@ -412,6 +486,7 @@ pub fn render_editor(
         *p = Rgb8Pixel::new(bg[0], bg[1], bg[2]);
     }
 
+    let sel = state.ordered_selection();
     let Some(font) = state.font.as_mut() else {
         return buf;
     };
@@ -495,6 +570,30 @@ pub fn render_editor(
                     }
                 }
                 pos = abs + q_low.len().max(1);
+            }
+        }
+
+        // Подсветка выделения
+        if let Some(((l1, c1), (l2, c2))) = sel {
+            if li >= l1 && li <= l2 {
+                let s0 = if li == l1 { c1 } else { 0 };
+                let s1 = if li == l2 { c2 } else { cells.len() };
+                for sc in s0..s1 {
+                    if sc >= state.scroll_col {
+                        let x0 = text_x0 + (sc - state.scroll_col) * cw;
+                        if x0 + cw <= w {
+                            for dy in 0..ch.min(h - y0) {
+                                let row_off = (y0 + dy) * w;
+                                for dx in 0..cw {
+                                    let p = &mut pixels[row_off + x0 + dx];
+                                    p.r = ((p.r as u16 + sel_bg[0] as u16) / 2) as u8;
+                                    p.g = ((p.g as u16 + sel_bg[1] as u16) / 2) as u8;
+                                    p.b = ((p.b as u16 + sel_bg[2] as u16) / 2) as u8;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -1253,5 +1253,16 @@ pub fn tab_title(t: &TabState) -> String {
     }
 }
 
+pub fn set_clipboard(text: &str) -> bool {
+    match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
+        Ok(()) => true,
+        Err(_) => false,
+    }
+}
+
+pub fn get_clipboard() -> Option<String> {
+    arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
+}
+
 #[allow(dead_code)]
 fn _unused(_: &Mutex<()>, _: &MenuEntry, _: &JobRow) {}

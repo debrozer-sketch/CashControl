@@ -1335,74 +1335,105 @@ impl App {
         self.show_menu(MenuCtx::EditorFont, entries, x, y);
     }
 
-    pub fn view_editor_key(self: &Rc<Self>, t: &str, ctrl: bool) -> bool {
+    pub fn view_editor_key(&self, text: &str, ctrl: bool, shift: bool) -> bool {
+        use slint::platform::Key;
         let ui = self.ui();
-        let vis_rows = {
-            let st = self.st.borrow();
-            let ch = st.editor.font.as_ref().map(|f| f.cell_h).unwrap_or(17);
-            (ui.get_view_ed_h().max(100) as usize / ch).max(1)
-        };
-        let mut edited = false;
+        let editable = ui.get_view_editable();
+        let is_k = |k: Key| text.chars().next() == Some(char::from(k)) && text.chars().count() == 1;
+
+        let mut modified = false;
+        let mut handled = true;
         {
             let mut s = self.st.borrow_mut();
-            let e = &mut s.editor;
+            let ed = &mut s.editor;
             if ctrl {
-                let low = t.to_ascii_lowercase();
-                match low.as_str() {
-                    "z" => edited |= e.undo(),
-                    "y" => edited |= e.redo(),
-                    "v" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                        Ok(txt) => {
-                            e.insert_str(&txt);
-                            edited = true;
+                let low = text.to_lowercase();
+                if low == "a" || low == "ф" || text == "\u{0001}" {
+                    ed.sel_anchor = Some((0, 0));
+                    ed.cursor_line = ed.lines.len().saturating_sub(1);
+                    ed.cursor_col = ed.lines[ed.cursor_line].chars().count();
+                } else if low == "c" || low == "с" || text == "\u{0003}" {
+                    if let Some(sel) = ed.selected_text() {
+                        crate::app::set_clipboard(&sel);
+                    }
+                } else if low == "x" || low == "ч" || text == "\u{0018}" {
+                    if let Some(sel) = ed.selected_text() {
+                        crate::app::set_clipboard(&sel);
+                        if editable {
+                            modified = ed.delete_selection();
                         }
-                        Err(_) => return false,
-                    },
-                    _ => return false,
+                    }
+                } else if low == "v" || low == "м" || text == "\u{0016}" {
+                    if editable {
+                        if let Some(clip) = crate::app::get_clipboard() {
+                            ed.delete_selection();
+                            ed.insert_str(&clip);
+                            modified = true;
+                        }
+                    }
+                } else if low == "z" || low == "я" || text == "\u{001a}" {
+                    if editable {
+                        modified = ed.undo();
+                    }
+                } else if low == "y" || low == "н" || text == "\u{0019}" {
+                    if editable {
+                        modified = ed.redo();
+                    }
+                } else {
+                    handled = false;
+                }
+            } else if is_k(Key::LeftArrow) || is_k(Key::RightArrow) || is_k(Key::UpArrow) || is_k(Key::DownArrow) || is_k(Key::Home) || is_k(Key::End) {
+                if shift && ed.sel_anchor.is_none() {
+                    ed.sel_anchor = Some((ed.cursor_line, ed.cursor_col));
+                } else if !shift {
+                    ed.sel_anchor = None;
+                }
+                let dl = if is_k(Key::UpArrow) { -1 } else if is_k(Key::DownArrow) { 1 } else { 0 };
+                let dc = if is_k(Key::LeftArrow) { -1 } else if is_k(Key::RightArrow) { 1 } else { 0 };
+                ed.move_cursor(dl, dc, is_k(Key::Home), is_k(Key::End), 25);
+            } else if editable && is_k(Key::Return) {
+                ed.delete_selection();
+                ed.insert_str("\n");
+                modified = true;
+            } else if editable && is_k(Key::Tab) {
+                ed.delete_selection();
+                ed.insert_str("    ");
+                modified = true;
+            } else if editable && is_k(Key::Backspace) {
+                modified = ed.delete_selection() || ed.backspace();
+            } else if editable && is_k(Key::Delete) {
+                modified = ed.delete_selection() || ed.delete();
+            } else if editable {
+                let mut chs = text.chars();
+                if let (Some(c), None) = (chs.next(), chs.next()) {
+                    if !c.is_control() {
+                        ed.delete_selection();
+                        ed.insert_str(&c.to_string());
+                        modified = true;
+                    } else {
+                        handled = false;
+                    }
+                } else {
+                    handled = false;
                 }
             } else {
-                match t {
-                    "\u{f700}" => e.move_cursor(-1, 0, false, false, vis_rows),
-                    "\u{f701}" => e.move_cursor(1, 0, false, false, vis_rows),
-                    "\u{f702}" => e.move_cursor(0, -1, false, false, vis_rows),
-                    "\u{f703}" => e.move_cursor(0, 1, false, false, vis_rows),
-                    "\u{f729}" => e.move_cursor(0, 0, true, false, vis_rows),
-                    "\u{f72b}" => e.move_cursor(0, 0, false, true, vis_rows),
-                    "\u{f72c}" => e.move_cursor(-(vis_rows as isize), 0, false, false, vis_rows),
-                    "\u{f72d}" => e.move_cursor(vis_rows as isize, 0, false, false, vis_rows),
-                    "\u{f728}" => edited |= e.backspace(),
-                    "\u{f727}" => edited |= e.delete(),
-                    "\r" | "\n" => {
-                        e.insert_str("\n");
-                        edited = true;
-                    }
-                    "\t" => {
-                        e.insert_str("    ");
-                        edited = true;
-                    }
-                    _ => {
-                        if !t.is_empty() && !t.chars().any(|c| c.is_control()) {
-                            e.insert_str(t);
-                            edited = true;
-                        } else {
-                            return false;
-                        }
-                    }
-                }
+                handled = false;
             }
         }
-        let text = self.st.borrow().editor.get_text();
-        {
-            let mut s = self.st.borrow_mut();
-            s.view_full_text = text.clone();
-        }
-        ui.set_view_text(text.clone().into());
-        if edited {
+        if modified {
+            let txt = self.st.borrow().editor.get_text();
+            {
+                let mut s = self.st.borrow_mut();
+                s.view_full_text = txt.clone();
+            }
+            ui.set_view_text(txt.clone().into());
             ui.set_view_dirty(true);
-            self.view_update_stats(&text);
+            self.view_update_stats(&txt);
         }
-        self.redraw_editor();
-        true
+        if handled {
+            self.redraw_editor();
+        }
+        handled
     }
 
     pub fn view_font_delta(&self, d: i32) {

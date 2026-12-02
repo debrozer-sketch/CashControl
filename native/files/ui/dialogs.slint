@@ -299,19 +299,22 @@ export component ViewerDialog inherits Modal {
     callback font-reset();
     callback editor-wheel(length);
     callback editor-click(length, length);
+    callback editor-mouse-down(float, float, bool);
+    callback editor-mouse-drag(float, float);
     card-w: 960px;
     card-h: 660px;
-    FocusScope {
+    ed-fs := FocusScope {
+        init => { self.focus(); }
         key-pressed(e) => {
-            if (e.modifiers.control && (e.text == "s" || e.text == "ы")) {
+            if (e.modifiers.control && (e.text == "s" || e.text == "S" || e.text == "ы" || e.text == "Ы")) {
                 if (root.editable && root.dirty) { root.save(); }
                 return accept;
             }
-            if (e.modifiers.control && (e.text == "f" || e.text == "а" || e.text == "h" || e.text == "р")) {
+            if (e.modifiers.control && (e.text == "f" || e.text == "F" || e.text == "а" || e.text == "А")) {
                 root.replace-open = true;
                 return accept;
             }
-            if (e.text == "\u{1b}") {
+            if (e.text == Key.Escape) {
                 if (root.replace-open) {
                     root.replace-open = false;
                     root.find-text = "";
@@ -321,10 +324,7 @@ export component ViewerDialog inherits Modal {
                 }
                 return accept;
             }
-            if (root.editable && root.editor-key(e.text, e.modifiers.control, e.modifiers.shift)) {
-                return accept;
-            }
-            return reject;
+            return root.editor-key(e.text, e.modifiers.control, e.modifiers.shift) ? accept : reject;
         }
         VerticalLayout {
             padding: 12px;
@@ -544,14 +544,20 @@ export component ViewerDialog inherits Modal {
                     source: root.editor-screen;
                 }
                 ta := TouchArea {
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            ed-fs.focus();
+                            root.editor-mouse-down(self.mouse-x / 1px, self.mouse-y / 1px, e.modifiers.shift);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.editor-mouse-drag(self.mouse-x / 1px, self.mouse-y / 1px);
+                        }
+                    }
                     scroll-event(e) => {
                         root.editor-wheel(e.delta-y);
                         return accept;
-                    }
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.up) {
-                            root.editor-click(ta.mouse-x, ta.mouse-y);
-                        }
                     }
                 }
             }

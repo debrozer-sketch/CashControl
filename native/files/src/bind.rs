@@ -141,9 +141,32 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_open_font_menu, |a, x, y| a.view_open_font_menu(x, y));
     {
         let a = app.clone();
-        ui.on_view_editor_key(move |t: SharedString, ctrl: bool, _shift: bool| a
-            .view_editor_key(&t, ctrl));
+        ui.on_view_editor_key(move |t: SharedString, ctrl: bool, shift: bool| a
+            .view_editor_key(t.as_str(), ctrl, shift));
     }
+    on!(on_view_editor_mouse_down, |a, x, y, sh| {
+        let sf = a.ui().window().scale_factor().max(1.0);
+        {
+            let mut s = a.st.borrow_mut();
+            let (l, c) = s.editor.px_to_cell(x, y, sf);
+            if !sh {
+                s.editor.sel_anchor = Some((l, c));
+            }
+            s.editor.cursor_line = l;
+            s.editor.cursor_col = c;
+        }
+        a.redraw_editor();
+    });
+    on!(on_view_editor_mouse_drag, |a, x, y| {
+        let sf = a.ui().window().scale_factor().max(1.0);
+        {
+            let mut s = a.st.borrow_mut();
+            let (l, c) = s.editor.px_to_cell(x, y, sf);
+            s.editor.cursor_line = l;
+            s.editor.cursor_col = c;
+        }
+        a.redraw_editor();
+    });
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

@@ -196,6 +196,8 @@ export component MainWindow inherits Window {
     callback view-editor-resized(int, int);
     callback view-open-font-menu(length, length);
     callback view-editor-key(string, bool, bool) -> bool;
+    callback view-editor-mouse-down(float, float, bool);
+    callback view-editor-mouse-drag(float, float);
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -623,15 +625,6 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.menu-open: MenuOverlay {
-        width: root.width;
-        height: root.height;
-        items: root.menu-items;
-        mx: root.menu-x;
-        my: root.menu-y;
-        picked(i) => { root.menu-picked(i); }
-        dismissed => { root.menu-dismissed(); }
-    }
     if root.conn-open: ConnectDialog {
         width: root.width;
         height: root.height;
@@ -718,6 +711,8 @@ export component MainWindow inherits Window {
         editor-resized(w, h) => { root.view-editor-resized(w, h); }
         open-font-menu(x, y) => { root.view-open-font-menu(x, y); }
         editor-key(t, c, s) => { root.view-editor-key(t, c, s) }
+        editor-mouse-down(x, y, sh) => { root.view-editor-mouse-down(x, y, sh); }
+        editor-mouse-drag(x, y) => { root.view-editor-mouse-drag(x, y); }
     }
     if root.copy-open: CopyDialog {
         width: root.width;
@@ -776,6 +771,15 @@ export component MainWindow inherits Window {
         yes: root.confirm-yes;
         destructive: root.confirm-destructive;
         result(ok) => { root.confirm-result(ok); }
+    }
+    if root.menu-open: MenuOverlay {
+        width: root.width;
+        height: root.height;
+        items: root.menu-items;
+        mx: root.menu-x;
+        my: root.menu-y;
+        picked(i) => { root.menu-picked(i); }
+        dismissed => { root.menu-dismissed(); }
     }
     ToastStack {
         x: root.width - 400px;
