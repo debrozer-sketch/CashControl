@@ -159,6 +159,7 @@ html[data-theme^="vice"] .main-column {
   flex: 1;
   min-height: 0;
   height: auto !important;
+  background: transparent;
 }
 
 .custom-titlebar {
