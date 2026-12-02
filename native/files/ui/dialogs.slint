@@ -273,7 +273,11 @@ export component ViewerDialog inherits Modal {
     in-out property <int> editor-font-px: 13;
     in property <string> find-status: "";
     in property <string> editor-stats: "";
-    callback copy();
+    in property <image> editor-screen;
+    in property <string> font-label: "Courier New";
+    callback canvas-resized(length, length);
+    in-out property <length> canvas-w;
+    in-out property <length> canvas-h;    callback copy();
     callback edit();
     callback close();
     callback search-changed(string);
@@ -287,6 +291,12 @@ export component ViewerDialog inherits Modal {
     callback replace-all();
     callback format-json();
     callback trim-trailing();
+    callback cycle-font();
+    callback font-minus();
+    callback font-plus();
+    callback font-reset();
+    callback editor-wheel(length);
+    callback editor-click(length, length);
     card-w: 960px;
     card-h: 660px;
     FocusScope {
@@ -391,17 +401,22 @@ export component ViewerDialog inherits Modal {
                     EdChip {
                         label: "A-";
                         tip: "Уменьшить шрифт";
-                        clicked => { root.editor-font-px = max(10, root.editor-font-px - 1); }
+                        clicked => { root.font-minus(); }
                     }
                     EdChip {
                         label: root.editor-font-px + "px";
                         tip: "Сбросить размер шрифта (13px)";
-                        clicked => { root.editor-font-px = 13; }
+                        clicked => { root.editor-font-px = 13; root.font-reset(); }
                     }
                     EdChip {
                         label: "A+";
                         tip: "Увеличить шрифт";
-                        clicked => { root.editor-font-px = min(24, root.editor-font-px + 1); }
+                        clicked => { root.font-plus(); }
+                    }
+                    EdChip {
+                        label: root.font-label;
+                        tip: "Сменить шрифт (Courier New / Consolas / Lucida)";
+                        clicked => { root.cycle-font(); }
                     }
 
                     Rectangle { width: 1px; height: 18px; y: 4px; background: Pal.sep; }
@@ -496,15 +511,33 @@ export component ViewerDialog inherits Modal {
                     }
                 }
             }
-            TextEdit {
-                read-only: !root.editable;
-                text <=> root.text;
-                wrap: root.word-wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
-                font-size: root.editor-font-px * 1px;
+            Rectangle {
+                clip: true;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Pal.sep;
                 vertical-stretch: 1;
-                edited(t) => {
-                    root.dirty = true;
-                    root.text-edited(t);
+                changed width => {
+                    root.canvas-resized(self.width, self.height);
+                }
+                changed height => {
+                    root.canvas-resized(self.width, self.height);
+                }
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.editor-screen;
+                }
+                ta := TouchArea {
+                    scroll-event(e) => {
+                        root.editor-wheel(e.delta-y);
+                        return accept;
+                    }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.up) {
+                            root.editor-click(ta.mouse-x, ta.mouse-y);
+                        }
+                    }
                 }
             }
             HorizontalLayout {

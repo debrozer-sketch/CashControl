@@ -23,6 +23,7 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "a
 arboard = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 encoding_rs = "0.8"
+fontdue = "0.9"
 cc-ssh = { path = "../ssh" }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 

@@ -2,6 +2,7 @@ pub mod app;
 pub mod bind;
 pub mod conn;
 pub mod demo;
+pub mod editor;
 pub mod fmt;
 pub mod keys;
 pub mod local;

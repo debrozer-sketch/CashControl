@@ -168,6 +168,11 @@ export component MainWindow inherits Window {
     in-out property <bool> view-match-case: false;
     in property <string> view-find-status;
     in property <string> view-editor-stats;
+    in property <image> view-editor-screen;
+    in property <string> view-font-label;
+    in-out property <int> view-editor-font-px: 14;
+    in-out property <length> view-canvas-w;
+    in-out property <length> view-canvas-h;
     callback view-copy();
     callback view-edit();
     callback view-close();
@@ -182,6 +187,13 @@ export component MainWindow inherits Window {
     callback view-replace-all();
     callback view-format-json();
     callback view-trim-trailing();
+    callback view-cycle-font();
+    callback view-font-minus();
+    callback view-font-plus();
+    callback view-font-reset();
+    callback view-editor-wheel(length);
+    callback view-editor-click(length, length);
+    callback view-canvas-resized(length, length);
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -676,6 +688,11 @@ export component MainWindow inherits Window {
         match-case <=> root.view-match-case;
         find-status: root.view-find-status;
         editor-stats: root.view-editor-stats;
+        editor-screen: root.view-editor-screen;
+        font-label: root.view-font-label;
+        editor-font-px <=> root.view-editor-font-px;
+        canvas-w <=> root.view-canvas-w;
+        canvas-h <=> root.view-canvas-h;
         copy => { root.view-copy(); }
         edit => { root.view-edit(); }
         close => { root.view-close(); }
@@ -690,6 +707,13 @@ export component MainWindow inherits Window {
         replace-all => { root.view-replace-all(); }
         format-json => { root.view-format-json(); }
         trim-trailing => { root.view-trim-trailing(); }
+        cycle-font => { root.view-cycle-font(); }
+        font-minus => { root.view-font-minus(); }
+        font-plus => { root.view-font-plus(); }
+        font-reset => { root.view-font-reset(); }
+        editor-wheel(d) => { root.view-editor-wheel(d); }
+        editor-click(x, y) => { root.view-editor-click(x, y); }
+        canvas-resized(w, h) => { root.view-canvas-resized(w, h); }
     }
     if root.copy-open: CopyDialog {
         width: root.width;
