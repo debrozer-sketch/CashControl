@@ -179,10 +179,156 @@ struct CustomThemeDto {
     tokens: std::collections::HashMap<String, String>,
 }
 
+fn ensure_default_themes(dir: &Path) {
+    let is_empty = std::fs::read_dir(dir)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(true);
+    if !is_empty {
+        return;
+    }
+
+    let defaults: [(&str, &str); 4] = [
+        (
+            "light.json",
+            r##"{
+  "id": "light",
+  "name": "Светлая",
+  "base": "light",
+  "is_light": true,
+  "tokens": {
+    "--bg-primary": "#ffffff",
+    "--app-bg": "#f6f7fb",
+    "--bg-rail": "#f3f4f8",
+    "--bg-topbar": "#f3f4f8",
+    "--bg-topbar-solid": "#ffffff",
+    "--bg-secondary": "#f3f4f8",
+    "--bg-surface": "#ffffff",
+    "--bg-nested": "#eef0f6",
+    "--bg-hover": "#e5e8ef",
+    "--text-primary": "#1a1a2e",
+    "--text-secondary": "#555a6e",
+    "--border-primary": "#d5d9e2",
+    "--accent": "#0078d4",
+    "--accent-secondary": "#00998f",
+    "--accent-coral": "#d96b27",
+    "--accent-glow": "rgba(0, 120, 212, 0.20)",
+    "--info": "#2196f3",
+    "--warning": "#9a520b",
+    "--success": "#2e7d32",
+    "--error": "#c62828",
+    "--vnc-bg": "#141729",
+    "--depth-bg": "#3d4358"
+  }
+}"##,
+        ),
+        (
+            "dark.json",
+            r##"{
+  "id": "dark",
+  "name": "Тёмная",
+  "base": "dark",
+  "is_light": false,
+  "tokens": {
+    "--bg-primary": "#1e1e22",
+    "--app-bg": "#1b1b1f",
+    "--bg-rail": "#232328",
+    "--bg-topbar": "#25252b",
+    "--bg-topbar-solid": "#161B22",
+    "--bg-secondary": "#25252b",
+    "--bg-surface": "#2a2a31",
+    "--bg-nested": "#32323b",
+    "--bg-hover": "#3a3a45",
+    "--text-primary": "#e6e6eb",
+    "--text-secondary": "#a2a4b0",
+    "--border-primary": "#3d3e48",
+    "--accent": "#2b88d8",
+    "--accent-secondary": "#4db6ac",
+    "--accent-coral": "#ffa726",
+    "--accent-glow": "rgba(43, 136, 216, 0.30)",
+    "--warning": "#ffa726",
+    "--success": "#66bb6a",
+    "--error": "#ef5350",
+    "--vnc-bg": "#12131c",
+    "--depth-bg": "#2e303b"
+  }
+}"##,
+        ),
+        (
+            "vice-light.json",
+            r##"{
+  "id": "vice-light",
+  "name": "Vice City Sunset",
+  "base": "vice-light",
+  "is_light": true,
+  "tokens": {
+    "--bg-primary": "#FFF5EF",
+    "--bg-rail": "rgba(255, 249, 246, 0.92)",
+    "--bg-topbar": "rgba(252, 236, 232, 0.88)",
+    "--bg-topbar-solid": "#FCECE8",
+    "--bg-secondary": "#F8EAE8",
+    "--bg-surface": "rgba(255, 251, 248, 0.84)",
+    "--bg-nested": "#F8EAE8",
+    "--bg-hover": "#F9D7D5",
+    "--text-primary": "#382D43",
+    "--text-secondary": "#77677D",
+    "--border-primary": "#EBD5D2",
+    "--accent": "#E84E87",
+    "--accent-secondary": "#269D9B",
+    "--accent-coral": "#E77B62",
+    "--accent-glow": "rgba(232, 78, 135, 0.22)",
+    "--info": "#269D9B",
+    "--warning": "#C85A32",
+    "--success": "#1E8E68",
+    "--error": "#D13B52",
+    "--vnc-bg": "#1A1426",
+    "--depth-bg": "#3D2F4C"
+  }
+}"##,
+        ),
+        (
+            "vice-dark.json",
+            r##"{
+  "id": "vice-dark",
+  "name": "Vice City Midnight",
+  "base": "vice-dark",
+  "is_light": false,
+  "tokens": {
+    "--bg-primary": "#100D19",
+    "--bg-rail": "#171323",
+    "--bg-topbar": "#191426",
+    "--bg-topbar-solid": "#191426",
+    "--bg-secondary": "#191426",
+    "--bg-surface": "#201A31",
+    "--bg-nested": "#29213D",
+    "--bg-hover": "#2E2447",
+    "--text-primary": "#F5F0FA",
+    "--text-secondary": "#AAA0BD",
+    "--border-primary": "#39304F",
+    "--accent": "#FF4D9D",
+    "--accent-secondary": "#45E5DC",
+    "--accent-coral": "#FF9678",
+    "--accent-glow": "rgba(255, 77, 157, 0.28)",
+    "--info": "#45E5DC",
+    "--warning": "#FF9678",
+    "--success": "#38E0A5",
+    "--error": "#FF5C7C",
+    "--vnc-bg": "#0C0914",
+    "--depth-bg": "#29213D"
+  }
+}"##,
+        ),
+    ];
+
+    for (fname, body) in defaults {
+        let _ = std::fs::write(dir.join(fname), body);
+    }
+}
+
 #[tauri::command]
 fn list_custom_themes() -> Vec<CustomThemeDto> {
     let dir = data_dir().join("themes");
     let _ = std::fs::create_dir_all(&dir);
+    ensure_default_themes(&dir);
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return out;
