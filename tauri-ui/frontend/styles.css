@@ -203,8 +203,8 @@ html, body {
 }
 
 /* ── Вкладки (бесшовный папочный стиль) ─────────────────── */
-html[data-theme="light"]      { --bg-topbar-solid: #f3f4f8; }
-html[data-theme="dark"]       { --bg-topbar-solid: #25252b; }
+html[data-theme="light"]      { --bg-topbar-solid: #FFFFFF; }
+html[data-theme="dark"]       { --bg-topbar-solid: #161B22; }
 html[data-theme="vice-light"] { --bg-topbar-solid: #FCECE8; }
 html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
@@ -226,8 +226,8 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding: 2px 12px 1px 12px;
-  margin: 0 -12px -1px -12px;
+  padding: 2px 12px 0 12px; /* 0 снизу, чтобы активная вкладка доходила до края */
+  margin: 0 -12px -1px -12px; /* наезжает на border-bottom у .tab-strip на 1px */
   position: relative;
   z-index: 4;
 }
@@ -239,6 +239,7 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   align-items: center;
   gap: 7px;
   padding: 6px 12px 7px 12px;
+  margin-bottom: 1px; /* неактивные стоят НАД полосой, не закрывая её */
   border-radius: 10px 10px 0 0;
   background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
   border: 1px solid transparent;
@@ -258,11 +259,11 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
 .tab-pill.active {
   z-index: 5;
-  margin-bottom: 0;
+  margin-bottom: 0; /* активная опускается на 1px и закрашивает полосу */
   padding-bottom: 8px;
   background: var(--bg-topbar-solid);
   border: 1px solid var(--border-primary);
-  border-bottom: 1px solid var(--bg-topbar-solid);
+  border-bottom: none;
   color: var(--text-primary);
   font-weight: 600;
   box-shadow: none !important;

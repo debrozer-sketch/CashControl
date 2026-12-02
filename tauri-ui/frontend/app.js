@@ -203,12 +203,13 @@ function renderTabs() {
 
     // Индикатор проблем (если в секции "Проблемы" есть строки)
     const probSec = secs.find((s) => (s.title || "").toLowerCase().includes("проблем"));
-    const probCount = probSec?.rows?.length || 0;
-    if (probCount > 0) {
+    const errCount = (probSec?.rows || []).filter((r) => r.cls === "error").length;
+    if (errCount > 0) {
       const probBadge = document.createElement("span");
       probBadge.className = "tab-prob-badge";
-      probBadge.textContent = String(probCount);
+      probBadge.textContent = String(errCount);
       probBadge.title = probSec.rows
+        .filter((r) => r.cls === "error")
         .map((r) => (r.k ? `${r.k}: ${r.v}` : r.v))
         .join("\n");
       pill.appendChild(probBadge);
