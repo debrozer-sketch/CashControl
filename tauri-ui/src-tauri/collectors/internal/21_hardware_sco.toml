@@ -1,0 +1,84 @@
+# Внутренний коллектор: оборудование касс самообслуживания (sco/sco3).
+# ФР и банк — те же ini-файлы; сканеры и весы:
+#   sco  — из XML-конфигов,
+#   sco3 — из БД PostgreSQL (public.hw_property).
+# Клавиатура и дисплей покупателя на SCO отсутствуют.
+[collector]
+id = "hardware_sco"
+section = "Оборудование"
+order = 20
+cash_types = ["sco", "sco3"]
+
+[[fields]]
+key = "fr"
+label = "ФР подключён"
+fallback = ""
+hide_if_empty = true
+command = "P=$(grep -im1 '^physical_port=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); M=$(grep -im1 '^model=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 ))\";; /dev/usbPIRIT*|*PIRIT*) echo \"USB (PIRIT)\";; /dev/usb*|/dev/ttyUSB*) echo \"USB\";; *) echo \"$P\";; esac"
+
+[[fields]]
+key = "bank"
+label = "Банк"
+fallback = ""
+hide_if_empty = true
+command = "P=$(cat /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null); C=$(echo \"$P\" | grep -m1 '^ComPort=' | cut -d= -f2 | xargs); U=$(echo \"$P\" | grep -im1 '^EnableUSB=' | cut -d= -f2 | xargs); [ -z \"$C\" ] && exit 0; if [ \"$C\" = \"86\" ] && [ \"$U\" = \"1\" ]; then echo \"USB (EnableUSB)\"; elif echo \"$U\" | grep -qiE '^(1|true)$'; then echo \"COM$C (EnableUSB)\"; else echo \"COM$C\"; fi"
+
+# ── sco: сканеры и весы из XML ──
+
+[[fields]]
+key = "scanner_1"
+label = "Сканер N1"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco"]
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/barcodeScanner-serial-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done | sed -n '1p'"
+
+[[fields]]
+key = "scanner_2"
+label = "Сканер N2"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco"]
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/barcodeScanner-serial-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done | sed -n '2p'"
+
+[[fields]]
+key = "scales"
+label = "Весы"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco"]
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/scales-shtrih-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-massa-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done"
+
+# ── sco3: сканеры и весы из БД (public.hw_property) ──
+
+[[fields]]
+key = "scanner_db_1"
+label = "Сканер N1"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco3"]
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT value FROM public.hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '1p'"
+
+[[fields]]
+key = "scanner_db_2"
+label = "Сканер N2"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco3"]
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT value FROM public.hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '2p'"
+
+[[fields]]
+key = "scales_db"
+label = "Весы"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco3"]
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT DISTINCT value FROM public.hw_property WHERE module = 'HARDWARE_SCALES' AND key LIKE 'scales_%';\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//'"
+
+[[fields]]
+key = "enable_usb"
+label = "EnableUSB"
+fallback = ""
+hide_if_empty = true
+hidden = true
+command = "cat /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null | grep -im1 '^EnableUSB=' | cut -d= -f2 | xargs"

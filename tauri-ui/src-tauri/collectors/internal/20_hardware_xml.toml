@@ -1,16 +1,16 @@
-# Внутренний коллектор: оборудование
+# Внутренний коллектор: оборудование касс с XML-конфигами (pos/touch)
 [collector]
-id = "internal_hw"
+id = "hardware_xml"
 section = "Оборудование"
 order = 20
-cash_types = []
+cash_types = ["pos", "touch"]
 
 [[fields]]
 key = "fr"
 label = "ФР подключён"
 fallback = ""
 hide_if_empty = true
-command = "P=$(grep -im1 '^physical_port=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); M=$(grep -im1 '^model=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 ))\";; *) if echo \"$P $M\" | grep -q PIRIT; then echo \"USB (PIRIT)\"; else echo \"$P\"; fi;; esac"
+command = "P=$(grep -im1 '^physical_port=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); M=$(grep -im1 '^model=' /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null | cut -d= -f2 | xargs); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 ))\";; /dev/usbPIRIT*|*PIRIT*) echo \"USB (PIRIT)\";; /dev/usb*|/dev/ttyUSB*) echo \"USB\";; *) echo \"$P\";; esac"
 
 [[fields]]
 key = "bank"
@@ -45,6 +45,7 @@ key = "display"
 label = "Дисплей покупателя"
 fallback = ""
 hide_if_empty = true
+cash_types = ["pos"]
 command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/customerDisplay-firich-config.xml 2>/dev/null); P=$(echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 )) (Штрих-Т)\";; *usb*) echo \"USB (Штрих-Т)\";; *) echo \"$P\";; esac"
 
 [[fields]]
@@ -52,6 +53,7 @@ key = "keyboard"
 label = "Клавиатура"
 fallback = ""
 hide_if_empty = true
+cash_types = ["pos"]
 command = "cat /home/tc/storage/crystal-cash/config/modules/keyboard-config.xml 2>/dev/null | grep -o 'key=\"localizedName\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'"
 
 [[fields]]

@@ -880,8 +880,8 @@ html[data-theme^="vice"] .info-card h3 {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  padding: 1.5px 0 1.5px 6px;
-  margin: 0 -5px 0 -1px;
+  padding: 3px 6px;
+  margin: 0;
   font-size: 12.5px;
   cursor: pointer;
   border-radius: 5px;
@@ -889,11 +889,17 @@ html[data-theme^="vice"] .info-card h3 {
 }
 
 .info-line-text, .info-card h3 { user-select: text; cursor: text; }
+.info-line-text {
+  min-width: 0;
+  flex: 1;
+  word-break: break-word;
+}
 .info-line-text b { font-weight: 600; }
 .info-line-text.warning { color: var(--warning); font-weight: 500; }
 .info-line-text.muted { color: var(--text-secondary); }
 
 .fix-btn {
+  flex-shrink: 0;
   padding: 3px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-primary);
