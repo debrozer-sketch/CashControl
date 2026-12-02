@@ -870,12 +870,82 @@ const themeQuickMenu = document.getElementById("themeQuickMenu");
 const themeIconSun = document.getElementById("themeIconSun");
 const themeIconMoon = document.getElementById("themeIconMoon");
 
-const THEME_LIST = [
-  { id: "light", label: "Светлая" },
-  { id: "dark", label: "Тёмная" },
-  { id: "vice-light", label: "Vice City Sunset" },
-  { id: "vice-dark", label: "Vice City Midnight" },
+const BUILTIN_THEMES = [
+  { id: "light", label: "Светлая", base: "light", is_light: true, tokens: {} },
+  { id: "dark", label: "Тёмная", base: "dark", is_light: false, tokens: {} },
+  { id: "vice-light", label: "Vice City Sunset", base: "vice-light", is_light: true, tokens: {} },
+  { id: "vice-dark", label: "Vice City Midnight", base: "vice-dark", is_light: false, tokens: {} },
 ];
+
+let allThemes = [...BUILTIN_THEMES];
+let appliedTokenKeys = [];
+
+function rebuildThemeSelect() {
+  if (!themeSelect) return;
+  const prev = localStorage.getItem("cc_theme") || themeSelect.value || "vice-light";
+  themeSelect.innerHTML = "";
+  for (const t of allThemes) {
+    const opt = document.createElement("option");
+    opt.value = t.id;
+    opt.textContent = t.label;
+    themeSelect.appendChild(opt);
+  }
+  themeSelect.value = allThemes.some((t) => t.id === prev) ? prev : "vice-light";
+}
+
+function applyTheme(themeId) {
+  const rootStyle = document.documentElement.style;
+  for (const k of appliedTokenKeys) {
+    rootStyle.removeProperty(k);
+  }
+  appliedTokenKeys = [];
+
+  const found = allThemes.find((t) => t.id === themeId) || allThemes[0];
+  const base = found.base || (found.is_light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme", base);
+
+  for (const [k, v] of Object.entries(found.tokens || {})) {
+    if (k.startsWith("--") && typeof v === "string") {
+      rootStyle.setProperty(k, v);
+      appliedTokenKeys.push(k);
+    }
+  }
+
+  localStorage.setItem("cc_theme", found.id);
+  if (themeSelect) themeSelect.value = found.id;
+  updateQuickThemeIcon(found.is_light ? "light" : "dark");
+  updateAnimationsRowVisibility();
+  try {
+    window.__TAURI__?.event?.emit?.("cc-theme-changed", {
+      theme: found.id,
+      base,
+      tokens: found.tokens || {},
+    });
+  } catch {}
+}
+
+async function loadAllThemes() {
+  const map = new Map(BUILTIN_THEMES.map((t) => [t.id, { ...t }]));
+  if (invoke) {
+    try {
+      const custom = await invoke("list_custom_themes");
+      if (Array.isArray(custom)) {
+        for (const ct of custom) {
+          const prev = map.get(ct.id);
+          map.set(ct.id, {
+            id: ct.id,
+            label: ct.name,
+            base: ct.base || prev?.base || (ct.is_light ? "light" : "dark"),
+            is_light: Boolean(ct.is_light),
+            tokens: { ...(prev?.tokens || {}), ...(ct.tokens || {}) },
+          });
+        }
+      }
+    } catch {}
+  }
+  allThemes = Array.from(map.values());
+  rebuildThemeSelect();
+}
 
 function updateQuickThemeIcon(theme) {
   const isDark = theme === "dark" || theme === "vice-dark";
@@ -890,27 +960,16 @@ function updateAnimationsRowVisibility() {
   row.hidden = !theme.startsWith("vice");
 }
 
-function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem("cc_theme", theme);
-  if (themeSelect) themeSelect.value = theme;
-  updateQuickThemeIcon(theme);
-  updateAnimationsRowVisibility();
-  // Синхронизация дочерних окон (БД и др.), если используется Tauri event
-  try {
-    window.__TAURI__?.event?.emit?.("cc-theme-changed", { theme });
-  } catch {}
-}
-
 themeSelect.onchange = () => applyTheme(themeSelect.value);
 
 btnQuickTheme.onclick = () => {
-  const cur = document.documentElement.getAttribute("data-theme") || "vice-light";
+  const cur = localStorage.getItem("cc_theme") || "vice-light";
   const next =
     cur === "vice-light" ? "vice-dark"
     : cur === "vice-dark" ? "vice-light"
     : cur === "light" ? "dark"
-    : "light";
+    : cur === "dark" ? "light"
+    : allThemes.find((t) => t.id === cur)?.is_light ? "dark" : "light";
   applyTheme(next);
 };
 
@@ -919,7 +978,7 @@ btnQuickTheme.oncontextmenu = (e) => {
   e.stopPropagation();
   const cur = document.documentElement.getAttribute("data-theme") || "vice-light";
   themeQuickMenu.innerHTML = "";
-  for (const t of THEME_LIST) {
+  for (const t of allThemes) {
     const item = document.createElement("button");
     item.className = "ctx-item ctx-item-row";
     item.innerHTML = `<span>${t.label}</span><span>${t.id === cur ? "●" : ""}</span>`;
@@ -1327,6 +1386,10 @@ document.getElementById("btnOpenDataDir")?.addEventListener("click", () => {
   if (invoke) invoke("open_data_folder").catch((e) => setStatus(String(e)));
 });
 
+document.getElementById("btnOpenThemesDir")?.addEventListener("click", () => {
+  if (invoke) invoke("open_themes_folder").catch((e) => setStatus(String(e)));
+});
+
 function bindRailActive(btnId, modalId) {
   const btn = document.getElementById(btnId);
   const modal = document.getElementById(modalId);
@@ -1357,10 +1420,8 @@ document.querySelectorAll(".prog-clear").forEach((btn) => {
 });
 
 async function bootstrap() {
-  const savedTheme = localStorage.getItem("cc_theme") || "light";
-  document.documentElement.setAttribute("data-theme", savedTheme);
-  themeSelect.value = savedTheme;
-  updateQuickThemeIcon(savedTheme);
+  await loadAllThemes();
+  applyTheme(localStorage.getItem("cc_theme") || "vice-light");
   updateAnimationsRowVisibility();
 
   if (invoke) {

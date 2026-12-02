@@ -170,6 +170,48 @@ fn load_theme_tokens() -> Result<serde_json::Value, String> {
     Err("Файл темы не найден".to_string())
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct CustomThemeDto {
+    id: String,
+    name: String,
+    base: String,
+    is_light: bool,
+    tokens: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+fn list_custom_themes() -> Vec<CustomThemeDto> {
+    let dir = data_dir().join("themes");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(t) = serde_json::from_str::<CustomThemeDto>(&raw) {
+                if !t.id.trim().is_empty() && !t.name.trim().is_empty() {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[tauri::command]
+fn open_themes_folder() -> Result<String, String> {
+    let dir = data_dir().join("themes");
+    let _ = std::fs::create_dir_all(&dir);
+    cash_ops::open_folder_in_explorer(&dir);
+    Ok("Открыта папка themes".into())
+}
+
 #[tauri::command]
 async fn check_tcp_port(host: String, port: u16, timeout_ms: u64) -> bool {
     let addr = format!("{host}:{port}");
@@ -662,6 +704,8 @@ pub fn run() {
             clear_logs_dir,
             save_ssh_settings,
             load_theme_tokens,
+            list_custom_themes,
+            open_themes_folder,
             check_tcp_port,
             collect_cash_info,
             exec_cash_action,
