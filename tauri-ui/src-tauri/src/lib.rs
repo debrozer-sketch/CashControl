@@ -281,6 +281,13 @@ fn open_commands_folder() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn open_data_folder() -> Result<String, String> {
+    let dir = data_dir();
+    cash_ops::open_folder_in_explorer(&dir);
+    Ok("Открыта папка data".into())
+}
+
+#[tauri::command]
 async fn open_terminal_window(app: AppHandle, ip: String) -> Result<(), String> {
     let label = format!("term_{}", ip.replace('.', "_"));
     if let Some(win) = app.get_webview_window(&label) {
@@ -674,6 +681,7 @@ pub fn run() {
             cmd_save_file,
             cmd_delete_file,
             open_commands_folder,
+            open_data_folder,
             open_terminal_window,
             term_open,
             term_poll,

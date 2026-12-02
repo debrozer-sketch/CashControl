@@ -839,6 +839,43 @@ html[data-theme^="vice"] .info-card h3 {
 }
 
 /* ── Статус-бар снизу ──────────────────────────────────── */
+textarea.pw-masked {
+  -webkit-text-security: disc;
+}
+
+.settings-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-card h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.settings-page {
+  gap: 10px;
+}
+.prog-row {
+  gap: 6px;
+}
+.prog-row label {
+  width: 96px;
+  font-size: 12px;
+}
+.prog-clear {
+  padding: 5px 8px !important;
+  color: var(--text-secondary);
+}
+.prog-clear:hover {
+  color: var(--error);
+  border-color: var(--error);
+}
+
 .status-drawer {
   background: var(--bg-topbar);
   border: 1px solid var(--border-primary);

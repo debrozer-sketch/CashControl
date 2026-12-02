@@ -220,7 +220,6 @@
           <button type="button" class="settings-nav-btn active" data-stab="conn">Подключение</button>
           <button type="button" class="settings-nav-btn" data-stab="prog">Программы</button>
           <button type="button" class="settings-nav-btn" data-stab="gen">Общие</button>
-          <button type="button" class="settings-nav-btn" data-stab="logs">Логи</button>
         </aside>
         <div class="settings-pages">
           <!-- 1. Подключение -->
@@ -235,8 +234,15 @@
                   <input id="cfgSshPort" type="number" value="22" />
                 </label>
               </div>
-              <label class="field-label"><span style="display:flex;justify-content:space-between;align-items:center;">Пароли SSH (по одному в строке): <button type="button" class="fix-btn" id="btnClearSshPw">Очистить</button></span>
-                <textarea id="cfgSshPasswords" rows="3" placeholder="Введите пароли кассы..."></textarea>
+              <label class="field-label">
+                <span style="display:flex;justify-content:space-between;align-items:center;">
+                  <span>Пароли SSH (по одному в строке):</span>
+                  <span style="display:flex;gap:6px;">
+                    <button type="button" class="fix-btn toggle-pw-btn" data-target="cfgSshPasswords">Показать</button>
+                    <button type="button" class="fix-btn" id="btnClearSshPw">Очистить</button>
+                  </span>
+                </span>
+                <textarea id="cfgSshPasswords" class="pw-masked" rows="2" placeholder="Введите пароли кассы..."></textarea>
               </label>
               <div class="field-row">
                 <label class="field-label">Таймаут команды (сек):
@@ -257,8 +263,15 @@
                   <input id="cfgDbPort" type="number" value="5432" />
                 </label>
               </div>
-              <label class="field-label"><span style="display:flex;justify-content:space-between;align-items:center;">Пароли БД (если пусто — используются SSH-пароли): <button type="button" class="fix-btn" id="btnClearDbPw">Очистить</button></span>
-                <textarea id="cfgDbPasswords" rows="2" placeholder="Оставьте пустым для использования паролей SSH"></textarea>
+              <label class="field-label">
+                <span style="display:flex;justify-content:space-between;align-items:center;">
+                  <span>Пароли БД (если пусто — используются SSH-пароли):</span>
+                  <span style="display:flex;gap:6px;">
+                    <button type="button" class="fix-btn toggle-pw-btn" data-target="cfgDbPasswords">Показать</button>
+                    <button type="button" class="fix-btn" id="btnClearDbPw">Очистить</button>
+                  </span>
+                </span>
+                <textarea id="cfgDbPasswords" class="pw-masked" rows="2" placeholder="Оставьте пустым для использования паролей SSH"></textarea>
               </label>
             </div>
           </section>
@@ -271,21 +284,25 @@
                 <label>SSH-клиент</label>
                 <input id="cfgSshClientPath" type="text" placeholder="Пусто = встроенный cc-termui" />
                 <button type="button" class="ui-btn prog-browse" data-target="cfgSshClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgSshClientPath" title="Сбросить (использовать встроенный)">×</button>
               </div>
               <div class="prog-row">
                 <label>VNC-клиент</label>
                 <input id="cfgVncClientPath" type="text" placeholder="Пусто = встроенный VNC" />
                 <button type="button" class="ui-btn prog-browse" data-target="cfgVncClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgVncClientPath" title="Сбросить (использовать встроенный)">×</button>
               </div>
               <div class="prog-row">
-                <label>WinSCP</label>
+                <label>Файлы</label>
                 <input id="cfgWinscpPath" type="text" placeholder="Пусто = встроенный cc-files" />
                 <button type="button" class="ui-btn prog-browse" data-target="cfgWinscpPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgWinscpPath" title="Сбросить (использовать встроенный)">×</button>
               </div>
               <div class="prog-row">
                 <label>PostgreSQL</label>
                 <input id="cfgDbClientPath" type="text" placeholder="Пусто = встроенный DB Viewer" />
                 <button type="button" class="ui-btn prog-browse" data-target="cfgDbClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgDbClientPath" title="Сбросить (использовать встроенный)">×</button>
               </div>
               <div class="prog-row">
                 <label>Аргументы БД</label>
@@ -341,13 +358,11 @@
               </label>
               <div class="settings-hint">Каталог данных: <code id="cfgDataDirLabel">—</code></div>
               <div class="prog-actions">
+                <button type="button" class="ui-btn" id="btnOpenDataDir">Открыть папку data/</button>
                 <button type="button" class="ui-btn" id="btnRunWizard">Запустить мастер настройки</button>
               </div>
             </div>
-          </section>
 
-          <!-- 4. Логи -->
-          <section class="settings-page hidden" data-spage="logs">
             <div class="settings-card">
               <h4>Управление логами</h4>
               <div class="prog-actions">

@@ -1323,6 +1323,10 @@ document.getElementById("btnStatusCopy").onclick = async (e) => {
   }
 };
 
+document.getElementById("btnOpenDataDir")?.addEventListener("click", () => {
+  if (invoke) invoke("open_data_folder").catch((e) => setStatus(String(e)));
+});
+
 function bindRailActive(btnId, modalId) {
   const btn = document.getElementById(btnId);
   const modal = document.getElementById(modalId);
@@ -1335,6 +1339,22 @@ function bindRailActive(btnId, modalId) {
 bindRailActive("btnSettings", "settingsModal");
 bindRailActive("btnCmdEditor", "cmdEditorModal");
 bindRailActive("btnHistory", "logsViewerModal");
+
+document.querySelectorAll(".toggle-pw-btn").forEach((btn) => {
+  btn.onclick = () => {
+    const el = document.getElementById(btn.dataset.target);
+    if (!el) return;
+    const masked = el.classList.toggle("pw-masked");
+    btn.textContent = masked ? "Показать" : "Скрыть";
+  };
+});
+
+document.querySelectorAll(".prog-clear").forEach((btn) => {
+  btn.onclick = () => {
+    const el = document.getElementById(btn.dataset.target);
+    if (el) el.value = "";
+  };
+});
 
 async function bootstrap() {
   const savedTheme = localStorage.getItem("cc_theme") || "light";
