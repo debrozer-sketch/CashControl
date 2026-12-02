@@ -137,7 +137,7 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_font_reset, |a| a.view_font_reset());
     on!(on_view_editor_wheel, |a, d| a.view_wheel(d));
     on!(on_view_editor_click, |a, x, y| a.view_click(x, y));
-    on!(on_view_canvas_resized, |a, w, h| a.view_canvas_resized(w, h));
+    on!(on_view_editor_resized, |a, _w, _h| a.redraw_editor());
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

@@ -1207,7 +1207,7 @@ impl App {
         ui.set_view_font_label(kind.label().into());
         let px = self.st.borrow().editor.font_px;
         ui.set_view_editor_font_px(px as i32);
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     fn apply_view_filter(self: &Rc<Self>, _q: &str) {
@@ -1219,7 +1219,7 @@ impl App {
 
     pub fn view_search_changed(self: &Rc<Self>, q: &str) {
         self.view_count_matches(q);
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     pub fn view_update_stats(&self, text: &str) {
@@ -1245,17 +1245,32 @@ impl App {
         ui.set_view_find_status(format!("Найдено: {count}").into());
     }
 
-    fn view_render_editor(&self) {
+    pub fn redraw_editor(&self) {
         let ui = self.ui();
-        let w = ui.get_view_canvas_w().max(64.0) as usize;
-        let h = ui.get_view_canvas_h().max(64.0) as usize;
-        let dark = ui.global::<crate::Pal>().get_theme_name().contains("dark");
-        let editable = ui.get_view_editable();
-        let find = ui.get_view_find_text().to_string();
-        let mc = ui.get_view_match_case();
+        let sf = ui.window().scale_factor().max(1.0);
+        let w = ((ui.get_view_ed_w().max(100) as f32) * sf).round() as usize;
+        let h = ((ui.get_view_ed_h().max(100) as f32) * sf).round() as usize;
+        let dark = !ui.global::<crate::Pal>().get_is_light();
+        let find_q = ui.get_view_find_text().to_string();
+        let match_case = ui.get_view_match_case();
+        let show_cursor = ui.get_view_editable();
+
+        let target_px = (ui.get_view_editor_font_px().max(10) as f32) * sf;
         let buf = {
             let mut s = self.st.borrow_mut();
-            crate::editor::render_editor(&mut s.editor, w, h, dark, editable, &find, mc)
+            if (s.editor.font_px - target_px).abs() > 0.2 {
+                s.editor.font_px = target_px;
+                s.editor.reload_font();
+            }
+            crate::editor::render_editor(
+                &mut s.editor,
+                w,
+                h,
+                dark,
+                show_cursor,
+                &find_q,
+                match_case,
+            )
         };
         ui.set_view_editor_screen(slint::Image::from_rgb8(buf));
     }
@@ -1281,38 +1296,18 @@ impl App {
             s.editor.font_kind.label().to_string()
         };
         self.ui().set_view_font_label(label.into());
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     pub fn view_font_delta(&self, d: i32) {
-        let px = {
-            let mut s = self.st.borrow_mut();
-            s.editor.font_px = (s.editor.font_px + d as f32).clamp(10.0, 24.0);
-            s.editor.reload_font();
-            s.editor.font_px
-        };
-        self.ui().set_view_editor_font_px(px as i32);
-        self.view_render_editor();
+        let ui = self.ui();
+        ui.set_view_editor_font_px((ui.get_view_editor_font_px() + d).clamp(10, 24));
+        self.redraw_editor();
     }
 
     pub fn view_font_reset(&self) {
-        let px = {
-            let mut s = self.st.borrow_mut();
-            s.editor.font_px = 13.0;
-            s.editor.reload_font();
-            s.editor.font_px
-        };
-        self.ui().set_view_editor_font_px(px as i32);
-        self.view_render_editor();
-    }
-
-    pub fn view_canvas_resized(&self, w: f32, h: f32) {
-        let ui = self.ui();
-        ui.set_view_canvas_w(w);
-        ui.set_view_canvas_h(h);
-        if ui.get_view_open() {
-            self.view_render_editor();
-        }
+        self.ui().set_view_editor_font_px(13);
+        self.redraw_editor();
     }
 
     pub fn view_wheel(&self, d: f32) {
@@ -1326,7 +1321,7 @@ impl App {
                 s.editor.scroll_line = nl.clamp(0, max) as usize;
             }
         }
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     pub fn view_click(&self, x: f32, y: f32) {
@@ -1348,7 +1343,7 @@ impl App {
             e.cursor_line = cur_line;
             e.cursor_col = col.clamp(0, line_len) as usize;
         }
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     pub fn view_replace(&self, all: bool) {
@@ -1404,7 +1399,7 @@ impl App {
             self.editor_set_lines(&new_text);
             self.view_update_stats(&new_text);
             self.view_count_matches(&find);
-            self.view_render_editor();
+            self.redraw_editor();
             self.notify(&format!("Заменено: {replaced}"), INFO);
         } else {
             self.notify("Совпадений не найдено", INFO);
@@ -1421,7 +1416,7 @@ impl App {
                     ui.set_view_dirty(true);
                     self.editor_set_lines(&pretty);
                     self.view_update_stats(&pretty);
-                    self.view_render_editor();
+                    self.redraw_editor();
                 }
             }
             Err(e) => self.notify(&format!("Невалидный JSON: {e}"), ERROR),
@@ -1441,7 +1436,7 @@ impl App {
             ui.set_view_dirty(true);
             self.editor_set_lines(&out);
             self.view_update_stats(&out);
-            self.view_render_editor();
+            self.redraw_editor();
             self.notify("Хвостовые пробелы удалены", INFO);
         }
     }
@@ -1481,7 +1476,7 @@ impl App {
         let ui = self.ui();
         ui.set_view_editable(true);
         ui.set_view_dirty(false);
-        self.view_render_editor();
+        self.redraw_editor();
     }
 
     pub fn view_text_edited(self: &Rc<Self>, t: &str) {
@@ -1509,7 +1504,7 @@ impl App {
             self.editor_set_lines(&self.st.borrow().view_full_text.clone());
             let find = ui.get_view_find_text().to_string();
             self.view_count_matches(&find);
-            self.view_render_editor();
+            self.redraw_editor();
         } else {
             self.ui().set_view_enc_idx(enc as i32);
         }

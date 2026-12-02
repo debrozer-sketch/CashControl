@@ -171,8 +171,8 @@ export component MainWindow inherits Window {
     in property <image> view-editor-screen;
     in property <string> view-font-label;
     in-out property <int> view-editor-font-px: 14;
-    in-out property <length> view-canvas-w;
-    in-out property <length> view-canvas-h;
+    in-out property <int> view-ed-w: 930;
+    in-out property <int> view-ed-h: 510;
     callback view-copy();
     callback view-edit();
     callback view-close();
@@ -193,7 +193,7 @@ export component MainWindow inherits Window {
     callback view-font-reset();
     callback view-editor-wheel(length);
     callback view-editor-click(length, length);
-    callback view-canvas-resized(length, length);
+    callback view-editor-resized(int, int);
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -691,8 +691,8 @@ export component MainWindow inherits Window {
         editor-screen: root.view-editor-screen;
         font-label: root.view-font-label;
         editor-font-px <=> root.view-editor-font-px;
-        canvas-w <=> root.view-canvas-w;
-        canvas-h <=> root.view-canvas-h;
+        ed-w <=> root.view-ed-w;
+        ed-h <=> root.view-ed-h;
         copy => { root.view-copy(); }
         edit => { root.view-edit(); }
         close => { root.view-close(); }
@@ -713,7 +713,7 @@ export component MainWindow inherits Window {
         font-reset => { root.view-font-reset(); }
         editor-wheel(d) => { root.view-editor-wheel(d); }
         editor-click(x, y) => { root.view-editor-click(x, y); }
-        canvas-resized(w, h) => { root.view-canvas-resized(w, h); }
+        editor-resized(w, h) => { root.view-editor-resized(w, h); }
     }
     if root.copy-open: CopyDialog {
         width: root.width;

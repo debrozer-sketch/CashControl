@@ -275,9 +275,9 @@ export component ViewerDialog inherits Modal {
     in property <string> editor-stats: "";
     in property <image> editor-screen;
     in property <string> font-label: "Courier New";
-    callback canvas-resized(length, length);
-    in-out property <length> canvas-w;
-    in-out property <length> canvas-h;    callback copy();
+    in-out property <int> ed-w: 930;
+    in-out property <int> ed-h: 510;
+    callback editor-resized(int, int);    callback copy();
     callback edit();
     callback close();
     callback search-changed(string);
@@ -511,21 +511,28 @@ export component ViewerDialog inherits Modal {
                     }
                 }
             }
-            Rectangle {
-                clip: true;
+            ed-box := Rectangle {
+                vertical-stretch: 1;
                 border-radius: 8px;
                 border-width: 1px;
                 border-color: Pal.sep;
-                vertical-stretch: 1;
+                clip: true;
+
                 changed width => {
-                    root.canvas-resized(self.width, self.height);
+                    root.ed-w = max(100, Math.round(self.width / 1px));
+                    root.ed-h = max(100, Math.round(self.height / 1px));
+                    root.editor-resized(root.ed-w, root.ed-h);
                 }
                 changed height => {
-                    root.canvas-resized(self.width, self.height);
+                    root.ed-w = max(100, Math.round(self.width / 1px));
+                    root.ed-h = max(100, Math.round(self.height / 1px));
+                    root.editor-resized(root.ed-w, root.ed-h);
                 }
+
                 Image {
                     width: 100%;
                     height: 100%;
+                    image-fit: fill;
                     source: root.editor-screen;
                 }
                 ta := TouchArea {

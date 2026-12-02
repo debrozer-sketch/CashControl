@@ -276,8 +276,8 @@ pub fn render_editor(
     find_query: &str,
     match_case: bool,
 ) -> SharedPixelBuffer<Rgb8Pixel> {
-    let w = w_px.max(64);
-    let h = h_px.max(64);
+    let w = if w_px < 100 { 930 } else { w_px };
+    let h = if h_px < 100 { 510 } else { h_px };
     let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(w as u32, h as u32);
     let bg = if dark { [13u8, 17, 23] } else { [255, 255, 255] };
     let gutter_bg = if dark { [22u8, 27, 34] } else { [246, 248, 250] };
