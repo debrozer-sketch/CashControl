@@ -220,9 +220,18 @@ html[data-theme="dark"] {
   gap: 6px;
   padding: 6px 10px 0 10px;
   background: transparent;
-  border-bottom: none;
   position: relative;
-  z-index: 3;
+}
+.tab-strip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border-primary);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .tabs-scroll {
@@ -232,8 +241,10 @@ html[data-theme="dark"] {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding: 2px 10px 0 10px;
-  margin: 0 -10px -1px -10px;
+  padding: 2px 12px 0 12px;
+  margin: 0 -12px;
+  position: relative;
+  z-index: 2;
 }
 .tabs-scroll::-webkit-scrollbar { display: none; }
 
@@ -261,7 +272,7 @@ html[data-theme="dark"] {
 }
 
 .tab-pill.active {
-  z-index: 4;
+  z-index: 3;
   padding-bottom: 8px;
   background: var(--bg-topbar-solid);
   border: 1px solid var(--border-primary);
@@ -389,7 +400,6 @@ html[data-theme="dark"] {
   opacity: 1;
   transform: translateY(0);
   background: var(--bg-topbar-solid);
-  border-top: 1px solid var(--border-primary);
   position: relative;
   z-index: 2;
   border-left: none;
