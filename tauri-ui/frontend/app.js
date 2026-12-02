@@ -87,6 +87,38 @@ const cfgSshLogin = document.getElementById("cfgSshLogin");
 const cfgSshPort = document.getElementById("cfgSshPort");
 const cfgSshPasswords = document.getElementById("cfgSshPasswords");
 
+const statusLogWrap = document.getElementById("statusLogWrap");
+const statusCountBadge = document.getElementById("statusCountBadge");
+
+function detectStatusLevel(msg) {
+  const low = String(msg || "").toLowerCase();
+  if (low.includes("ошибка") || low.includes("не удалось") || low.includes("error") || low.includes("отклон")) {
+    return "is-error";
+  }
+  if (low.includes("предупрежд") || low.includes("отключ") || low.includes("warn") || low.includes("ожидает")) {
+    return "is-warn";
+  }
+  return "";
+}
+
+function renderStatusLog() {
+  statusLog.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  for (const entry of state.logs) {
+    const div = document.createElement("div");
+    div.className = "status-log-line" + (entry.lvl ? ` ${entry.lvl}` : "");
+    div.textContent = entry.line;
+    frag.appendChild(div);
+  }
+  statusLog.appendChild(frag);
+  if (state.logs.length > 0) {
+    statusCountBadge.textContent = String(state.logs.length);
+    statusCountBadge.classList.remove("hidden");
+  } else {
+    statusCountBadge.classList.add("hidden");
+  }
+}
+
 function setStatus(msg) {
   if (invoke && msg) {
     const low = String(msg).toLowerCase();
@@ -94,11 +126,13 @@ function setStatus(msg) {
       : low.includes("предуп") || low.includes("warn") ? "WARNING" : "INFO";
     invoke("app_log_write", { kind: "app", level: lvl, msg: String(msg) }).catch(() => {});
   }
+  const lvl = detectStatusLevel(msg);
   statusMessage.textContent = msg;
+  statusMessage.className = "status-text" + (lvl ? ` ${lvl}` : "");
   const ts = new Date().toLocaleTimeString();
-  state.logs.unshift(`[${ts}] ${msg}`);
+  state.logs.unshift({ line: `[${ts}] ${msg}`, lvl });
   if (state.logs.length > 50) state.logs.pop();
-  statusLog.innerHTML = state.logs.map((l) => `<div>${l}</div>`).join("");
+  renderStatusLog();
 }
 
 async function persistSessions() {
@@ -1204,9 +1238,27 @@ document.getElementById("btnHistory").onclick = () => openLogsViewer();
 document.getElementById("statusToggle").onclick = () => toggleStatusDrawer();
 
 function toggleStatusDrawer() {
-  const hidden = statusLog.classList.toggle("hidden");
+  const hidden = statusLogWrap.classList.toggle("hidden");
   statusArrow.textContent = hidden ? "▲" : "▼";
 }
+
+document.getElementById("btnStatusClear").onclick = (e) => {
+  e.stopPropagation();
+  state.logs = [];
+  renderStatusLog();
+};
+
+document.getElementById("btnStatusCopy").onclick = async (e) => {
+  e.stopPropagation();
+  const text = state.logs.map((x) => x.line).join("\n");
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus("Журнал сессии скопирован в буфер обмена");
+  } catch (err) {
+    setStatus(`Ошибка копирования: ${err}`);
+  }
+};
 
 async function bootstrap() {
   const savedTheme = localStorage.getItem("cc_theme") || "light";
@@ -4116,6 +4168,17 @@ lvFileSelect.onchange = () => loadSelectedLogFile();
 lvLevelSelect.onchange = () => renderLogsContent();
 lvSearchInput.oninput = () => renderLogsContent();
 document.getElementById("lvRefreshBtn").onclick = () => loadSelectedLogFile();
+
+document.getElementById("lvCopyBtn").onclick = async () => {
+  const lines = Array.from(lvContent.querySelectorAll(".lv-line")).map((el) => el.textContent);
+  if (lines.length === 0) return;
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    setStatus(`Скопировано строк лога: ${lines.length}`);
+  } catch (e) {
+    setStatus(`Ошибка копирования лога: ${e}`);
+  }
+};
 document.getElementById("lvOpenDirBtn").onclick = () => {
   if (invoke) invoke("open_app_logs_folder").catch((e) => setStatus(String(e)));
 };

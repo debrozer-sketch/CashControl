@@ -176,8 +176,18 @@
             <div class="status-progress-fill" id="statusProgressFill"></div>
           </div>
           <span class="status-pct hidden" id="statusPct">0%</span>
+          <span class="status-count-badge hidden" id="statusCountBadge" title="Событий за сессию">0</span>
         </div>
-        <div class="status-log hidden" id="statusLog"></div>
+        <div class="status-log-wrap hidden" id="statusLogWrap">
+          <div class="status-log-head">
+            <span>Журнал текущей сессии</span>
+            <div class="status-log-actions">
+              <button type="button" class="ui-btn mini-btn" id="btnStatusCopy">Копировать</button>
+              <button type="button" class="ui-btn mini-btn" id="btnStatusClear">Очистить</button>
+            </div>
+          </div>
+          <div class="status-log" id="statusLog"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -491,6 +501,7 @@
           </select>
         </label>
         <input id="lvSearchInput" type="text" placeholder="Поиск по логу..." />
+        <button type="button" class="ui-btn" id="lvCopyBtn">Копировать</button>
         <button type="button" class="ui-btn" id="lvRefreshBtn">Обновить</button>
         <button type="button" class="ui-btn" id="lvOpenDirBtn">Открыть папку</button>
       </div>

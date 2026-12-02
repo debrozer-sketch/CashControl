@@ -844,11 +844,59 @@ html[data-theme^="vice"] .info-card h3 {
   max-height: 140px;
   overflow-y: auto;
   padding: 6px 12px;
-  border-top: 1px solid var(--border-primary);
   background: var(--bg-secondary);
   font-size: 11px;
   color: var(--text-secondary);
 }
+
+.status-text.is-error { color: var(--error); }
+.status-text.is-warn  { color: var(--warning); }
+
+.status-count-badge {
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-nested);
+  border: 1px solid var(--border-primary);
+  color: var(--text-secondary);
+}
+
+.status-log-wrap {
+  border-top: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
+.status-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-primary);
+}
+.status-log-actions {
+  display: flex;
+  gap: 6px;
+}
+.mini-btn {
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+}
+
+.status-log-line {
+  padding: 1px 0;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+}
+.status-log-line.is-error { color: var(--error); }
+.status-log-line.is-warn  { color: var(--warning); }
 
 /* ── Модальные окна ────────────────────────────────────── */
 .modal-backdrop {
