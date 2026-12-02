@@ -648,6 +648,35 @@ html[data-theme^="vice"] .vnc-screen {
   padding-top: 8px;
 }
 
+/* Клик-копирование в карточках */
+.info-line:hover {
+  background: var(--bg-hover);
+}
+.info-line.copied {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+.card-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  height: 17px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+
+.ui-btn.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface));
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .ui-btn {
   padding: 6px 14px;
   border-radius: var(--radius-control);
@@ -719,7 +748,11 @@ html[data-theme^="vice"] .info-card h3 {
   align-items: center;
   gap: 10px;
   padding: 1.5px 0 1.5px 6px;
+  margin: 0 -5px 0 -1px;
   font-size: 12.5px;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: background 0.14s ease;
 }
 
 .info-line-text, .info-card h3 { user-select: text; cursor: text; }

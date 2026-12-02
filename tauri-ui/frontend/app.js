@@ -1,4 +1,4 @@
-﻿const invoke = window.__TAURI__?.core?.invoke;
+const invoke = window.__TAURI__?.core?.invoke;
 
 // Отключаем стандартное контекстное меню браузера по ПКМ
 document.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -11,6 +11,7 @@ const state = {
   tabStatus: {}, // ip -> "online" | "offline" | "connecting"
   tabSections: {}, // ip -> UiSectionDto[]
   vncConnected: {}, // ip -> boolean
+  vncViewOnly: {}, // ip -> boolean
 };
 
 const tabsList = document.getElementById("tabsList");
@@ -305,6 +306,11 @@ function renderWorkspace() {
   const refTile = document.querySelector('.tile-btn[data-action="refresh"]');
   if (refTile) refTile.classList.toggle("is-busy", state.tabStatus[state.activeIp] === "connecting");
 
+  const btnShot = document.getElementById("btnVncScreenshot");
+  const btnViewOnly = document.getElementById("btnVncViewOnly");
+  if (btnShot) btnShot.disabled = !isVnc;
+  if (btnViewOnly) btnViewOnly.classList.toggle("is-active", Boolean(state.vncViewOnly[state.activeIp]));
+
   if (isVnc) {
     vncCanvas.classList.remove("hidden");
     vncOverlayText.classList.add("hidden");
@@ -370,10 +376,14 @@ function renderCards(ip) {
     .map(
       (sec) => {
         const isCollapsed = Boolean(collapsedMap[sec.title]);
+        const isProb = (sec.title || "").toLowerCase().includes("проблем");
+        const badge = isProb && sec.rows?.length
+          ? `<span class="card-count-badge">${sec.rows.length}</span>`
+          : "";
         return `
       <div class="info-card ${isCollapsed ? "collapsed" : ""}" data-card-title="${String(sec.title).replace(/"/g, "&quot;")}">
         <div class="info-card-head" title="Свернуть/развернуть раздел">
-          <h3>${sec.title}</h3>
+          <h3>${sec.title}${badge}</h3>
           <svg class="info-card-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
         </div>
         <div class="info-card-body">
@@ -381,7 +391,7 @@ function renderCards(ip) {
             ${sec.rows
               .map(
                 (r) => `
-              <div class="info-line">
+              <div class="info-line" data-copy="${String(r.v ?? "").replace(/"/g, "&quot;")}">
                 <span class="info-line-text ${r.cls || ""}"><b>${r.k}:</b> ${r.v}</span>
                 <span style="display:flex;gap:4px;">
                   ${r.alias_key ? `<button class="fix-btn alias-btn" data-akey="${r.alias_key}" data-cur="${String(r.v).replace(/"/g, "&quot;")}" title="Переименовать устройство (алиас)">✎</button>` : ""}
@@ -396,6 +406,23 @@ function renderCards(ip) {
       }
     )
     .join("");
+
+  infoCards.querySelectorAll(".info-line").forEach((line) => {
+    line.title = "Нажмите, чтобы скопировать значение";
+    line.onclick = async (e) => {
+      if (e.target.closest(".fix-btn")) return;
+      const val = line.dataset.copy;
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        line.classList.add("copied");
+        setTimeout(() => line.classList.remove("copied"), 550);
+        setStatus(`Скопировано: ${val}`);
+      } catch (err) {
+        setStatus(`Ошибка копирования: ${err}`);
+      }
+    };
+  });
 
   infoCards.querySelectorAll(".info-card-head").forEach((head) => {
     head.onclick = () => {
@@ -509,6 +536,7 @@ function removeTab(ip) {
   delete state.tabSections[ip];
   delete state.tabStatus[ip];
   delete state.vncConnected[ip];
+  delete state.vncViewOnly[ip];
   if (state.activeIp === ip) {
     state.activeIp = state.tabs[0] ?? null;
   }
@@ -594,6 +622,7 @@ function renameTab(oldIp, rawNew) {
   delete state.tabSections[oldIp];
   delete state.tabStatus[oldIp];
   delete state.vncConnected[oldIp];
+    delete state.vncViewOnly[oldIp];
   if (state.activeIp === oldIp) state.activeIp = newIp;
   persistSessions();
   renderTabs();
@@ -923,6 +952,7 @@ function canvasToFbCoords(e) {
 let pointerMask = 0;
 function emitPointer(e) {
   if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  if (state.vncViewOnly[state.activeIp]) return;
   const { x, y } = canvasToFbCoords(e);
   invoke("vnc_pointer", { ip: state.activeIp, x, y, mask: pointerMask });
 }
@@ -952,6 +982,7 @@ vncCanvas.addEventListener("mousemove", (e) => {
 
 vncCanvas.addEventListener("wheel", (e) => {
   if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  if (state.vncViewOnly[state.activeIp]) return;
   e.preventDefault();
   boostVncPoll();
   const { x, y } = canvasToFbCoords(e);
@@ -986,6 +1017,7 @@ function keyToKeysym(e) {
 
 vncCanvas.addEventListener("keydown", (e) => {
   if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  if (state.vncViewOnly[state.activeIp]) return;
   boostVncPoll();
   const ks = keyToKeysym(e);
   if (ks) {
@@ -995,6 +1027,7 @@ vncCanvas.addEventListener("keydown", (e) => {
 });
 vncCanvas.addEventListener("keyup", (e) => {
   if (!invoke || !state.activeIp || !state.vncConnected[state.activeIp]) return;
+  if (state.vncViewOnly[state.activeIp]) return;
   const ks = keyToKeysym(e);
   if (ks) {
     e.preventDefault();
@@ -1041,6 +1074,33 @@ document.getElementById("btnVncFullscreen").onclick = () => {
   } else {
     document.exitFullscreen?.();
   }
+};
+
+document.getElementById("btnVncViewOnly").onclick = () => {
+  const ip = state.activeIp;
+  if (!ip) return;
+  state.vncViewOnly[ip] = !state.vncViewOnly[ip];
+  renderWorkspace();
+  setStatus(state.vncViewOnly[ip] ? `${ip}: VNC в режиме «Только просмотр»` : `${ip}: управление VNC включено`);
+};
+
+document.getElementById("btnVncScreenshot").onclick = async () => {
+  const ip = state.activeIp;
+  if (!ip || !state.vncConnected[ip]) return;
+  vncCanvas.toBlob(async (blob) => {
+    if (!blob) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      setStatus(`${ip}: скриншот VNC скопирован в буфер обмена`);
+    } catch {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `vnc_${ip}_${Date.now()}.png`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setStatus(`${ip}: скриншот VNC сохранён как PNG`);
+    }
+  }, "image/png");
 };
 
 // ── Тулбар и левый сайдбар ───────────────────────────────
