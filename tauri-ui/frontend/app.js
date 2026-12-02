@@ -1409,6 +1409,15 @@ document.getElementById("tbMin")?.addEventListener("click", () => invoke?.("win_
 document.getElementById("tbMax")?.addEventListener("click", () => invoke?.("win_toggle_maximize"));
 document.getElementById("tbClose")?.addEventListener("click", () => invoke?.("win_close"));
 
+(async () => {
+  const el = document.getElementById("titlebarText");
+  if (!el) return;
+  try {
+    const v = await window.__TAURI__?.app?.getVersion?.();
+    if (v) el.textContent = `CashControl ${v}`;
+  } catch {}
+})();
+
 bindRailActive("btnSettings", "settingsModal");
 bindRailActive("btnCmdEditor", "cmdEditorModal");
 bindRailActive("btnHistory", "logsViewerModal");
