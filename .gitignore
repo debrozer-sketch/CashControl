@@ -82,3 +82,6 @@ tauri-ui/src-tauri/gen/
 # Runtime junk
 tauri-ui/src-tauri/*.log
 *.tmp
+
+# Rust build artifacts (any crate)
+**/target/
