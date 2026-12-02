@@ -2762,3 +2762,23 @@ textarea.pw-masked {
   image-rendering: auto;
   will-change: contents;
 }
+html, body {
+  background: transparent !important;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--app-bg) !important;
+}
+
+.custom-titlebar,
+.window-frame,
+.main-column {
+  background: transparent !important;
+  border-top: none !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
+}
