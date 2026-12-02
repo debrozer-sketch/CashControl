@@ -644,6 +644,8 @@ html[data-theme^="vice"] .vnc-screen {
 
 .vnc-actions {
   display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 8px;
 }
