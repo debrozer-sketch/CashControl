@@ -73,7 +73,7 @@ label = "Весы"
 fallback = ""
 hide_if_empty = true
 cash_types = ["sco3"]
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d sco_v3 -t -A -c \"SELECT DISTINCT value FROM hw_property WHERE module = 'HARDWARE_SCALES' AND key LIKE 'scales_%';\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//'"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d sco_v3 -t -A -c \"SELECT DISTINCT value FROM hw_property WHERE module = 'HARDWARE_SCALES';\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//'"
 
 [[fields]]
 key = "enable_usb"
