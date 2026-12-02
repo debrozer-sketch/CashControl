@@ -561,6 +561,7 @@ impl AsyncRead for RemoteReader {
                         if chunk.is_empty() {
                             return Poll::Ready(Ok(())); // EOF
                         }
+                        this.offset += chunk.len() as u64;
                         this.buf = chunk;
                         this.pos = 0;
                         continue;
