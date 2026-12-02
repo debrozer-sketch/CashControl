@@ -1399,6 +1399,16 @@ function bindRailActive(btnId, modalId) {
   sync();
 }
 
+document.getElementById("titlebarDrag")?.addEventListener("mousedown", (e) => {
+  if (e.button === 0 && invoke) invoke("win_start_drag").catch(() => {});
+});
+document.getElementById("titlebarDrag")?.addEventListener("dblclick", () => {
+  if (invoke) invoke("win_toggle_maximize").catch(() => {});
+});
+document.getElementById("tbMin")?.addEventListener("click", () => invoke?.("win_minimize"));
+document.getElementById("tbMax")?.addEventListener("click", () => invoke?.("win_toggle_maximize"));
+document.getElementById("tbClose")?.addEventListener("click", () => invoke?.("win_close"));
+
 bindRailActive("btnSettings", "settingsModal");
 bindRailActive("btnCmdEditor", "cmdEditorModal");
 bindRailActive("btnHistory", "logsViewerModal");

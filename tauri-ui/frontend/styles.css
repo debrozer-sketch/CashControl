@@ -142,6 +142,87 @@ html, body {
   background: var(--app-bg);
 }
 
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+.app-shell .window-frame {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
+}
+
+.custom-titlebar {
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border-primary);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.titlebar-drag {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-left: 10px;
+}
+
+.titlebar-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  -webkit-mask-image: radial-gradient(circle, #000 54%, transparent 96%);
+  mask-image: radial-gradient(circle, #000 54%, transparent 96%);
+  filter: drop-shadow(0 0 6px var(--accent-glow));
+}
+
+.titlebar-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.2px;
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.tb-btn {
+  width: 42px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.tb-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.tb-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tb-btn.tb-close:hover {
+  background: var(--error);
+  color: #ffffff;
+}
+
 /* ── Левый сайдбар ─────────────────────────────────────── */
 .sidebar-rail {
   width: 54px;

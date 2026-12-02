@@ -333,6 +333,30 @@ fn ensure_default_themes(dir: &Path) {
 }
 
 #[tauri::command]
+fn win_minimize(window: tauri::Window) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: tauri::Window) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+}
+
+#[tauri::command]
+fn win_close(window: tauri::Window) {
+    let _ = window.close();
+}
+
+#[tauri::command]
+fn win_start_drag(window: tauri::Window) {
+    let _ = window.start_dragging();
+}
+
+#[tauri::command]
 fn list_custom_themes() -> Vec<CustomThemeDto> {
     let dir = data_dir().join("themes");
     let _ = std::fs::create_dir_all(&dir);
@@ -880,6 +904,10 @@ pub fn run() {
             cmd_delete_file,
             open_commands_folder,
             open_data_folder,
+            win_minimize,
+            win_toggle_maximize,
+            win_close,
+            win_start_drag,
             open_terminal_window,
             term_open,
             term_poll,
