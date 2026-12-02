@@ -128,7 +128,7 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: var(--bg-primary);
+  background: transparent;
   color: var(--text-primary);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 13px;
@@ -168,8 +168,8 @@ html[data-theme^="vice"] .main-column {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: transparent;
-  border-bottom: none;
+  background: transparent !important;
+  border-bottom: none !important;
   color: var(--text-primary);
   user-select: none;
 }
@@ -238,7 +238,8 @@ html[data-theme^="vice"] .main-column {
   width: 54px;
   background: var(--bg-rail);
   border: 1px solid var(--border-primary);
-  border-radius: var(--radius-panel);
+  border-radius: 12px;
+  margin: 0 0 8px 8px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
@@ -287,7 +288,7 @@ html[data-theme^="vice"] .main-column {
   flex-direction: column;
   min-width: 0;
   gap: 8px;
-  background: transparent;
+  background: transparent !important;
 }
 
 /* ── Верхняя панель: вкладки + тулбар ──────────────────── */
