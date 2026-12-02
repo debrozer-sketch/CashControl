@@ -185,10 +185,6 @@ pub fn alias_delete(data_dir: &Path, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn apply_alias(aliases: &HashMap<String, String>, key: &str, default_val: String) -> String {
-    aliases.get(key).cloned().unwrap_or(default_val)
-}
-
 #[derive(Serialize)]
 pub struct UiSectionDto {
     pub title: String,
@@ -208,69 +204,6 @@ pub struct SshSettingsDto {
     pub ssh_port: u16,
     pub ssh_passwords: Vec<String>,
     pub data_dir: String,
-}
-
-#[derive(Default)]
-struct UsbMap {
-    by_path: HashMap<String, String>,
-    by_id: HashMap<String, String>,
-}
-
-fn load_usb_map(data_dir: &Path) -> UsbMap {
-    let mut map = UsbMap::default();
-    let path = data_dir.join("usb_id_mapping.json");
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return map;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return map;
-    };
-    let Some(obj) = val.as_object() else {
-        return map;
-    };
-    for (name, entry) in obj {
-        if name.starts_with('_') {
-            continue;
-        }
-        if let Some(paths) = entry.get("device_paths").and_then(|v| v.as_array()) {
-            for p in paths {
-                if let Some(s) = p.as_str() {
-                    map.by_path.insert(s.to_string(), name.clone());
-                }
-            }
-        }
-        if let Some(ids) = entry.get("usb_ids").and_then(|v| v.as_array()) {
-            for id in ids {
-                if let Some(s) = id.as_str() {
-                    map.by_id.insert(s.to_ascii_lowercase(), name.clone());
-                }
-            }
-        }
-    }
-    map
-}
-
-fn lookup_usb(port: &str, map: &UsbMap) -> (String, Option<Vec<String>>) {
-    if let Some(name) = map.by_path.get(port) {
-        let ids: Vec<String> = map
-            .by_id
-            .iter()
-            .filter(|(_, n)| *n == name)
-            .map(|(id, _)| id.clone())
-            .collect();
-        return (name.clone(), Some(ids));
-    }
-    if let Some(rest) = port.strip_prefix("/dev/ttyS") {
-        if let Ok(n) = rest.parse::<u32>() {
-            return (format!("COM{}", n + 1), None);
-        }
-    }
-    if let Some(rest) = port.strip_prefix("/dev/ttyUSB") {
-        if let Ok(n) = rest.parse::<u32>() {
-            return (format!("USB{n}"), None);
-        }
-    }
-    (port.to_string(), None)
 }
 
 fn load_conn_cfg(data_dir: &Path) -> (ConnCfg, Vec<String>) {
@@ -477,61 +410,6 @@ fn resolve_cash_type_dynamic(app_root: &Path, modules_xml: &str) -> String {
     resolve_cash_type(modules_xml).to_string()
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct CollectorTomlFile {
-    collector: Option<CollectorMeta>,
-    fields: Vec<CollectorField>,
-    rule: Vec<DiagnosticRule>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct CollectorMeta {
-    name: String,
-    label: String,
-    group: String,
-    cash_types: Vec<String>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct CollectorField {
-    key: String,
-    label: String,
-    command: String,
-    fallback: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct DiagnosticRule {
-    section: String,
-    key: String,
-    op: String,
-    value: String,
-    message: String,
-    label: String,
-    severity: String,
-    cash_types: Vec<String>,
-}
-
-fn eval_rule_op(op: &str, actual: Option<&str>, expected: &str) -> bool {
-    let val = actual.unwrap_or("").trim();
-    match op.trim() {
-        "==" => val == expected.trim(),
-        "!=" => !val.is_empty() && val != expected.trim(),
-        "contains" => val.to_ascii_lowercase().contains(&expected.trim().to_ascii_lowercase()),
-        "is_null" => val.is_empty(),
-        "not_null" => !val.is_empty(),
-        ">" => val.parse::<f64>().ok().zip(expected.trim().parse::<f64>().ok()).is_some_and(|(a, b)| a > b),
-        "<" => val.parse::<f64>().ok().zip(expected.trim().parse::<f64>().ok()).is_some_and(|(a, b)| a < b),
-        ">=" => val.parse::<f64>().ok().zip(expected.trim().parse::<f64>().ok()).is_some_and(|(a, b)| a >= b),
-        "<=" => val.parse::<f64>().ok().zip(expected.trim().parse::<f64>().ok()).is_some_and(|(a, b)| a <= b),
-        _ => false,
-    }
-}
-
 // ── Универсальный конструктор коллекторов (collectors/*.toml, новый формат) ──
 
 #[derive(serde::Deserialize, Default, Clone)]
@@ -543,9 +421,6 @@ struct CustomCollectorMeta {
     cash_types: Vec<String>,
 }
 
-fn custom_default_order() -> i32 {
-    50
-}
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
@@ -555,6 +430,7 @@ struct CustomFieldDef {
     command: String,
     fallback: String,
     hide_if_empty: bool,
+    cash_types: Vec<String>,
     map: std::collections::HashMap<String, String>,
 }
 
@@ -687,126 +563,6 @@ fn extract_sw_version(modules_xml: &str) -> Option<String> {
     if ver.is_empty() { None } else { Some(ver.to_string()) }
 }
 
-fn xml_prop(xml: &str, wanted: &str) -> Option<String> {
-    let needle = format!("key=\"{wanted}\"");
-    let pos = xml.find(&needle)?;
-    let tail = &xml[pos + needle.len()..];
-    let vpos = tail.find("value=\"")?;
-    let rest = &tail[vpos + 7..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
-}
-
-fn xml_props_all(xml: &str, wanted: &str) -> Vec<String> {
-    let needle = format!("key=\"{wanted}\"");
-    let mut out = Vec::new();
-    let mut idx = 0;
-    while let Some(pos) = xml[idx..].find(&needle) {
-        let start = idx + pos + needle.len();
-        if let Some(vpos) = xml[start..].find("value=\"") {
-            let vstart = start + vpos + 7;
-            if let Some(end) = xml[vstart..].find('"') {
-                out.push(xml[vstart..vstart + end].to_string());
-                idx = vstart + end + 1;
-                continue;
-            }
-        }
-        break;
-    }
-    out
-}
-
-fn parse_fr(ini: &str) -> Option<String> {
-    let mut port: Option<String> = None;
-    let mut model: Option<String> = None;
-    for line in ini.lines() {
-        let Some((k, v)) = line.trim().split_once('=') else {
-            continue;
-        };
-        let key = k.trim();
-        let val = v.trim();
-        if key.eq_ignore_ascii_case("physical_port") {
-            port = Some(val.to_string());
-        } else if key.eq_ignore_ascii_case("model") {
-            model = Some(val.to_string());
-        }
-    }
-    let raw = port?;
-    if raw.is_empty() {
-        return None;
-    }
-    if let Some(rest) = raw.strip_prefix("/dev/ttyS") {
-        if let Ok(n) = rest.parse::<u32>() {
-            return Some(format!("COM{}", n + 1));
-        }
-    }
-    if raw.contains("PIRIT") || model.as_deref().unwrap_or("").contains("PIRIT") {
-        return Some("USB (PIRIT)".to_string());
-    }
-    if raw.contains("usb") || raw.contains("ttyACM") || raw.contains("ttyUSB") {
-        return Some("USB".to_string());
-    }
-    Some(raw)
-}
-
-fn parse_pinpad(ini: &str) -> Option<(String, bool)> {
-    let mut com_port: Option<String> = None;
-    let mut enable_usb = false;
-    for line in ini.lines() {
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let k = k.trim();
-        let v = v.trim();
-        if k == "ComPort" {
-            com_port = Some(v.to_string());
-        } else if k == "EnableUSB" && (v == "1" || v.eq_ignore_ascii_case("true")) {
-            enable_usb = true;
-        }
-    }
-    let cp = com_port?;
-    let val = if cp == "86" && enable_usb {
-        "USB (EnableUSB)".to_string()
-    } else if let Ok(n) = cp.parse::<u32>() {
-        if enable_usb {
-            format!("COM{n} (EnableUSB)")
-        } else {
-            format!("COM{n}")
-        }
-    } else if enable_usb {
-        format!("COM{cp} (EnableUSB)")
-    } else {
-        format!("COM{cp}")
-    };
-    Some((val, enable_usb))
-}
-
-fn parse_display(xml: &str) -> Option<String> {
-    let raw = xml_prop(xml, "port")?;
-    if raw.is_empty() {
-        return None;
-    }
-    if let Some(rest) = raw.strip_prefix("/dev/ttyS") {
-        if let Ok(n) = rest.parse::<u32>() {
-            return Some(format!("COM{} (Штрих-Т)", n + 1));
-        }
-    }
-    if raw.contains("usb") {
-        return Some("USB (Штрих-Т)".to_string());
-    }
-    Some(raw)
-}
-
-fn section_between<'a>(text: &'a str, start_marker: &str, end_marker: Option<&str>) -> &'a str {
-    let Some(s) = text.split(start_marker).nth(1) else {
-        return "";
-    };
-    match end_marker {
-        Some(em) => s.split(em).next().unwrap_or(""),
-        None => s,
-    }
-}
-
 pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> CashInfoResponse {
     let session = match connect_ssh(ip, data_dir).await {
         Ok(s) => s,
@@ -821,42 +577,120 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                         v: err,
                         cls: "warning".into(),
                         fix: None,
-                        alias_key: None, fix_label: None, fix_confirm: None,
+                        alias_key: None,
+                        fix_label: None,
+                        fix_confirm: None,
                     }],
                 }],
             };
         }
     };
 
-    let probe_res = session.exec(&cc_info::probe::script(), Some(Duration::from_secs(10))).await;
-    let hw_res = session.exec(&cc_info::batch::hw_script(), Some(Duration::from_secs(10))).await;
-    let extra_script = concat!(
-        "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); ",
-        "echo '===MOD==='; cat /home/tc/storage/crystal-cash/config/register-modules.xml 2>/dev/null; ",
-        "echo '===DNS==='; cat /etc/resolv.conf 2>/dev/null; ",
-        "echo '===LOY==='; cat /home/tc/storage/crystal-cash/config/plugins/loymax.properties 2>/dev/null; ",
-        "echo '===QRID==='; cat /home/tc/storage/crystal-cash/config/plugins/bank-gazprom_sbp-config.xml 2>/dev/null; ",
-        "echo '===FR==='; cat /home/tc/storage/comproxy/ComProxy.ini 2>/dev/null; ",
-        "echo '===PINPAD==='; cat /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null; ",
-        "echo '===DBDNS==='; [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_key || '=' || property_value FROM sales_management_properties WHERE property_key IN ('DNS1','DNS2');\" 2>/dev/null; ",
-        "echo '===DRAWER==='; [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'retailOnlyDrawerClose';\" 2>/dev/null; ",
-        "echo '===RANKS==='; [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'paymentTypeRanks';\" 2>/dev/null"
-    );
-    let extra_res = session.exec(extra_script, Some(Duration::from_secs(12))).await;
-
-    let extra_text = extra_res
+    // Определение типа кассы: register-modules.xml -> cash_types/*.toml
+    let mod_res = session
+        .exec(
+            "cat /home/tc/storage/crystal-cash/config/register-modules.xml 2>/dev/null",
+            Some(Duration::from_secs(10)),
+        )
+        .await;
+    let mod_part = mod_res
         .as_ref()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
-    let mod_part = section_between(&extra_text, "===MOD===", Some("===DNS==="));
-    let cash_type = resolve_cash_type_dynamic(app_root, mod_part);
+    let cash_type = resolve_cash_type_dynamic(app_root, &mod_part);
+    let used_pw = session
+        .successful_password_async()
+        .await
+        .unwrap_or_default();
 
-    let mut facts: HashMap<(String, String), String> = HashMap::new();
-    let used_pw = session.successful_password_async().await.unwrap_or_default();
-    facts.insert(("connection".into(), "ssh_password_used".into()), used_pw.clone());
-    facts.insert(("cash".into(), "type".into()), cash_type.clone());
+    let engine_sections =
+        collect_custom_collectors(&session, ip, &cash_type, &used_pw, app_root).await;
+    session.disconnect().await;
 
-    // ── Новый универсальный движок: батч всех полей одним SSH-запросом ──
+    let mut kassa_rows = vec![
+        UiRowDto {
+            k: "IP".into(),
+            v: ip.to_string(),
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        },
+        UiRowDto {
+            k: "Тип кассы".into(),
+            v: cash_type.clone(),
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        },
+    ];
+    if let Some(ver) = extract_sw_version(&mod_part) {
+        kassa_rows.push(UiRowDto {
+            k: "Версия ПО".into(),
+            v: ver,
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        });
+    }
+
+    let mut sections: Vec<UiSectionDto> = Vec::new();
+    let mut problems: Vec<UiRowDto> = Vec::new();
+    for sec in engine_sections {
+        match sec.title.as_str() {
+            "Касса" => kassa_rows.extend(sec.rows),
+            "Оборудование" => {
+                let mut rows = sec.rows;
+                if rows.is_empty() {
+                    rows.push(UiRowDto {
+                        k: "Оборудование".into(),
+                        v: "нет данных".into(),
+                        cls: "muted".into(),
+                        fix: None,
+                        alias_key: None,
+                        fix_label: None,
+                        fix_confirm: None,
+                    });
+                }
+                sections.push(UiSectionDto {
+                    title: "Оборудование".into(),
+                    rows,
+                });
+            }
+            "Проблемы" => problems = sec.rows,
+            other => sections.push(UiSectionDto {
+                title: other.to_string(),
+                rows: sec.rows,
+            }),
+        }
+    }
+    sections.insert(0, UiSectionDto { title: "Касса".into(), rows: kassa_rows });
+    if !problems.is_empty() {
+        sections.push(UiSectionDto { title: "Проблемы".into(), rows: problems });
+    }
+
+    CashInfoResponse {
+        online: true,
+        status_text: format!("{ip}: данные обновлены"),
+        sections,
+    }
+}
+
+/// Универсальный конструктор коллекторов: все [[fields]] из
+/// collectors/*.toml (подходящих по cash_types) выполняются одним
+/// SSH-запросом, затем применяются map/правила/fix.
+pub async fn collect_custom_collectors(
+    session: &SshSession,
+    ip: &str,
+    cash_type: &str,
+    used_pw: &str,
+    app_root: &Path,
+) -> Vec<UiSectionDto> {
     let custom_files = load_custom_collector_files(app_root);
     let mut custom_raw: HashMap<String, String> = HashMap::new();
     let mut batch_fields: Vec<(&CustomFieldDef, String)> = Vec::new(); // (field, fname)
@@ -872,6 +706,11 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         }
         for field in &file.fields {
             if field.command.trim().is_empty() {
+                continue;
+            }
+            if !field.cash_types.is_empty()
+                && !field.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
                 continue;
             }
             batch_fields.push((field, fname.clone()));
@@ -900,356 +739,36 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                     }
                     None => String::new(),
                 };
-                let val = chunk
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("")
-                    .to_string();
+                // Первая непустая строка без повторов подряд
+                // (systemctl is-active печатает "inactive" и дублирует
+                // через "|| echo inactive").
+                let mut lines_out: Vec<String> = Vec::new();
+                for line in chunk.lines() {
+                    let t = line.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    if lines_out.last().map(String::as_str) == Some(t) {
+                        continue;
+                    }
+                    lines_out.push(t.to_string());
+                }
+                let val = lines_out.join("\n");
                 custom_raw.insert(field.key.trim().to_string(), val);
             }
         }
     }
     custom_raw.insert("ip".into(), ip.to_string());
-    custom_raw.insert("cash_type".into(), cash_type.clone());
-    custom_raw.insert("ssh_password_used".into(), used_pw.clone());
+    custom_raw.insert("cash_type".into(), cash_type.to_string());
+    custom_raw.insert("ssh_password_used".into(), used_pw.to_string());
 
-    let mut custom_rows: Vec<(String, UiRowDto)> = Vec::new();
-    let collectors_dir = app_root.join("collectors");
-    if let Ok(entries) = std::fs::read_dir(&collectors_dir) {
-        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            if p.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            if p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("_builtin_"))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Ok(raw) = std::fs::read_to_string(&p) else { continue };
-            let Ok(parsed) = toml::from_str::<CollectorTomlFile>(&raw) else { continue };
-            let Some(meta) = parsed.collector else { continue };
-            let meta_name = meta.name.trim().to_string();
-            if meta_name.is_empty() || parsed.fields.is_empty() {
-                continue;
-            }
-            if !meta.cash_types.is_empty()
-                && !meta.cash_types.iter().any(|t| t.trim() == cash_type)
-            {
-                continue;
-            }
-            for field in &parsed.fields {
-                if field.command.trim().is_empty() {
-                    continue;
-                }
-                let out = match session
-                    .exec(&field.command, Some(Duration::from_secs(6)))
-                    .await
-                {
-                    Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-                    Err(_) => String::new(),
-                };
-                let val = if out.is_empty() {
-                    field.fallback.clone()
-                } else {
-                    out
-                };
-                facts.insert((meta_name.clone(), field.key.trim().to_string()), val.clone());
-                let row = UiRowDto {
-                    k: if field.label.is_empty() {
-                        field.key.trim().to_string()
-                    } else {
-                        field.label.trim().to_string()
-                    },
-                    v: val,
-                    cls: "".into(),
-                    fix: None,
-                    alias_key: None, fix_label: None, fix_confirm: None,
-                };
-                custom_rows.push((meta.group.trim().to_string(), row));
-            }
-        }
-    }
-
-    session.disconnect().await;
-
-    let usb_map = load_usb_map(data_dir);
-    let mut kassa_rows = vec![UiRowDto {
-        k: "IP".into(),
-        v: ip.to_string(),
-        cls: "".into(),
-        fix: None,
-        alias_key: None, fix_label: None, fix_confirm: None,
-    }];
-
-    let cash_type = cash_type.as_str();
-    kassa_rows.push(UiRowDto {
-        k: "Тип кассы".into(),
-        v: cash_type.to_string(),
-        cls: "".into(),
-        fix: None,
-        alias_key: None, fix_label: None, fix_confirm: None,
-    });
-    if let Some(ver) = extract_sw_version(mod_part) {
-        kassa_rows.push(UiRowDto {
-            k: "Версия ПО".into(),
-            v: ver,
-            cls: "".into(),
-            fix: None,
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    }
-
-    if let Ok(out) = &probe_res {
-        let probe = cc_info::probe::parse(&String::from_utf8_lossy(&out.stdout));
-        if let Some(cpu) = probe.cpu_model {
-            kassa_rows.push(UiRowDto { k: "Процессор".into(), v: cpu, cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
-        }
-        if let Some(os_t) = probe.os_type {
-            let os_v = probe.os_version.unwrap_or_default();
-            kassa_rows.push(UiRowDto {
-                k: "ОС".into(),
-                v: format!("{os_t} {os_v}").trim().to_string(),
-                cls: "".into(),
-                fix: None,
-                alias_key: None, fix_label: None, fix_confirm: None,
-            });
-        }
-    }
-
-    let mut hw_rows = Vec::new();
-    let user_aliases = aliases_list(data_dir);
-    let fr_part = section_between(&extra_text, "===FR===", Some("===PINPAD==="));
-    if let Some(fr) = parse_fr(fr_part) {
-        hw_rows.push(UiRowDto { k: "ФР подключён".into(), v: apply_alias(&user_aliases, "hw:fr:", fr), cls: "".into(), fix: None, alias_key: Some("hw:fr:".into()), fix_label: None, fix_confirm: None });
-    }
-    let pinpad_part = section_between(&extra_text, "===PINPAD===", Some("===DBDNS==="));
-    let mut bank_enable_usb = false;
-    if let Some((bank, en_usb)) = parse_pinpad(pinpad_part) {
-        hw_rows.push(UiRowDto { k: "Банк".into(), v: apply_alias(&user_aliases, "hw:bank:", bank), cls: "".into(), fix: None, alias_key: Some("hw:bank:".into()), fix_label: None, fix_confirm: None });
-        bank_enable_usb = en_usb;
-    }
-
-    if let Ok(out) = &hw_res {
-        let hw: HashMap<&str, String> = cc_info::batch::parse_sections(&String::from_utf8_lossy(&out.stdout));
-        let found_ids: Vec<String> = hw
-            .get("usb_ids")
-            .map(|s| s.lines().map(|l| l.trim().to_ascii_lowercase()).filter(|l| !l.is_empty()).collect())
-            .unwrap_or_default();
-
-        if let Some(sc_xml) = hw.get("scanner") {
-            let ports = xml_props_all(sc_xml, "port");
-            let multi = ports.len() > 1;
-            for (i, port) in ports.into_iter().enumerate() {
-                let (name, ids) = lookup_usb(&port, &usb_map);
-                let mut val = name;
-                let mut key = format!("port:{port}");
-                if let Some(ref list) = ids {
-                    let conn = list.iter().any(|id| found_ids.contains(id));
-                    val.push_str(if conn { " — подключено" } else { " — отключено" });
-                    if let Some(matched) = list.iter().find(|id| found_ids.contains(*id)) {
-                        key = format!("usb:{matched}");
-                    }
-                }
-                let lbl = if multi { format!("Сканер N{}", i + 1) } else { "Сканер".into() };
-                hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key), fix_label: None, fix_confirm: None });
-            }
-        }
-        for key in ["scales_shtrih", "scales_massa", "scales"] {
-            if let Some(xml) = hw.get(key) {
-                let ports = xml_props_all(xml, "port");
-                if !ports.is_empty() {
-                    let multi = ports.len() > 1;
-                    for (i, port) in ports.into_iter().enumerate() {
-                        let (name, ids) = lookup_usb(&port, &usb_map);
-                        let mut val = name;
-                        let mut key = format!("port:{port}");
-                        if let Some(ref list) = ids {
-                            let conn = list.iter().any(|id| found_ids.contains(id));
-                            val.push_str(if conn { " — подключено" } else { " — отключено" });
-                            if let Some(matched) = list.iter().find(|id| found_ids.contains(*id)) {
-                                key = format!("usb:{matched}");
-                            }
-                        }
-                        let lbl = if multi { format!("Весы N{}", i + 1) } else { "Весы".into() };
-                        hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key), fix_label: None, fix_confirm: None });
-                    }
-                    break;
-                }
-            }
-        }
-        if let Some(disp) = hw.get("display").and_then(|x| parse_display(x)) {
-            hw_rows.push(UiRowDto { k: "Дисплей покупателя".into(), v: apply_alias(&user_aliases, "hw:display:", disp), cls: "".into(), fix: None, alias_key: Some("hw:display:".into()), fix_label: None, fix_confirm: None });
-        }
-        if let Some(kb) = hw.get("keyboard").and_then(|x| xml_prop(x, "localizedName")) {
-            hw_rows.push(UiRowDto { k: "Клавиатура".into(), v: apply_alias(&user_aliases, "hw:kb:", kb), cls: "".into(), fix: None, alias_key: Some("hw:kb:".into()), fix_label: None, fix_confirm: None });
-        }
-    }
-    if hw_rows.is_empty() {
-        hw_rows.push(UiRowDto { k: "Оборудование".into(), v: "нет данных".into(), cls: "muted".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
-    }
-
-    let mut other_rows = Vec::new();
-    let mut problem_rows = Vec::new();
-
-    let loy_part = section_between(&extra_text, "===LOY===", Some("===QRID==="));
-    if let Some(login) = loy_part.lines().find_map(|l| l.trim().strip_prefix("loymax.login=")) {
-        other_rows.push(UiRowDto { k: "Loymax".into(), v: login.trim().to_string(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
-    }
-
-    let dns_part = section_between(&extra_text, "===DNS===", Some("===LOY==="));
-    let db_dns_part = section_between(&extra_text, "===DBDNS===", Some("===DRAWER==="));
-    let servers: Vec<&str> = dns_part
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("nameserver "))
-        .map(str::trim)
-        .collect();
-    let dns_str = if servers.is_empty() { "не заданы".to_string() } else { servers.join(", ") };
-    other_rows.push(UiRowDto { k: "DNS".into(), v: dns_str.clone(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
-
-    let mut db_dns1 = "";
-    let mut db_dns2 = "";
-    for line in db_dns_part.lines() {
-        if let Some(v) = line.trim().strip_prefix("DNS1=") {
-            db_dns1 = v.trim();
-        } else if let Some(v) = line.trim().strip_prefix("DNS2=") {
-            db_dns2 = v.trim();
-        }
-    }
-    let db_ok = db_dns1 == "77.88.8.8" && db_dns2 == "192.168.0.254";
-    if servers.iter().any(|s| *s == "8.8.8.8") || servers.is_empty() || (!db_dns1.is_empty() && !db_ok) {
-        let msg = if db_dns1.is_empty() && db_dns2.is_empty() {
-            format!("Некорректный DNS {dns_str}, в БД записи нет")
-        } else {
-            format!("DNS в БД: {db_dns1}, {db_dns2} (ожидается 77.88.8.8, 192.168.0.254)")
-        };
-        problem_rows.push(UiRowDto {
-            k: "DNS".into(),
-            v: msg,
-            cls: "warning".into(),
-            fix: Some("fix_dns".into()),
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    }
-
-    let qrid_part = section_between(&extra_text, "===QRID===", Some("===FR==="));
-    let qrid = xml_prop(qrid_part, "cashLinkQrId").unwrap_or_default();
-    if qrid.trim().is_empty() {
-        other_rows.push(UiRowDto {
-            k: "QRID (Газпром СБП)".into(),
-            v: "cashLinkQrId пустой".into(),
-            cls: "muted".into(),
-            fix: None,
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    } else {
-        other_rows.push(UiRowDto {
-            k: "QRID (Газпром СБП)".into(),
-            v: qrid.trim().to_string(),
-            cls: "".into(),
-            fix: None,
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    }
-    if bank_enable_usb {
-        problem_rows.push(UiRowDto {
-            k: "Банк".into(),
-            v: "EnableUSB=1".into(),
-            cls: "warning".into(),
-            fix: None,
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    }
-
-    let drawer_part = section_between(&extra_text, "===DRAWER===", Some("===RANKS===")).trim();
-    if drawer_part.eq_ignore_ascii_case("true") {
-        problem_rows.push(UiRowDto {
-            k: "Денежный ящик".into(),
-            v: "retailOnlyDrawerClose=true (возможна ошибка «Закройте денежный ящик»)".into(),
-            cls: "warning".into(),
-            fix: Some("fix_drawer_close".into()),
-            alias_key: None, fix_label: None, fix_confirm: None,
-        });
-    }
-
-    if cash_type == "sco3" {
-        let ranks_part = section_between(&extra_text, "===RANKS===", None).trim();
-        if ranks_part.is_empty() {
-            problem_rows.push(UiRowDto {
-                k: "Ранги оплат".into(),
-                v: "paymentTypeRanks не задан в БД catalog".into(),
-                cls: "warning".into(),
-                fix: None,
-                alias_key: None, fix_label: None, fix_confirm: None,
-            });
-        } else {
-            other_rows.push(UiRowDto { k: "Ранги оплат".into(), v: ranks_part.to_string(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
-        }
-    }
-
-    facts.insert(("other".into(), "dns".into()), dns_str.clone());
-    facts.insert(("other".into(), "qrid".into()), qrid.trim().to_string());
-
-    for (group, row) in custom_rows {
-        match group.as_str() {
-            "cash" => kassa_rows.push(row),
-            "hardware" => hw_rows.push(row),
-            _ => other_rows.push(row),
-        }
-    }
-
-    if let Ok(entries) = std::fs::read_dir(app_root.join("collectors")) {
-        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            if p.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            if p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("_builtin_"))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Ok(raw) = std::fs::read_to_string(&p) else { continue };
-            let Ok(parsed) = toml::from_str::<CollectorTomlFile>(&raw) else { continue };
-            for rule in &parsed.rule {
-                if rule.key.trim().is_empty() {
-                    continue;
-                }
-                if !rule.cash_types.is_empty()
-                    && !rule.cash_types.iter().any(|t| t.trim() == cash_type)
-                {
-                    continue;
-                }
-                let actual = facts
-                    .get(&(rule.section.trim().to_string(), rule.key.trim().to_string()))
-                    .map(String::as_str);
-                if eval_rule_op(&rule.op, actual, &rule.value) {
-                    let actual_s = actual.unwrap_or("");
-                    let msg = rule.message.replace("{value}", actual_s);
-                    let cls = if rule.severity == "error" { "error" } else { "warning" }.to_string();
-                    problem_rows.push(UiRowDto {
-                        k: if rule.label.is_empty() { rule.key.clone() } else { rule.label.clone() },
-                        v: msg,
-                        cls,
-                        fix: None,
-                        alias_key: None, fix_label: None, fix_confirm: None,
-                    });
-                }
-            }
-        }
-    }
-
+    let mut kassa_rows: Vec<UiRowDto> = Vec::new();
+    let mut hw_rows: Vec<UiRowDto> = Vec::new();
+    let mut other_rows: Vec<UiRowDto> = Vec::new();
+    let mut problem_rows: Vec<UiRowDto> = Vec::new();
     let mut custom_section_rows: Vec<(i32, String, Vec<UiRowDto>)> = Vec::new();
-    for (fname, file) in &custom_files {
+
+    for (_fname, file) in &custom_files {
         if !file.collector.cash_types.is_empty()
             && !file
                 .collector
@@ -1266,6 +785,11 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         };
         let mut rows: Vec<UiRowDto> = Vec::new();
         for field in &file.fields {
+            if !field.cash_types.is_empty()
+                && !field.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
+                continue;
+            }
             let raw = custom_raw
                 .get(field.key.trim())
                 .cloned()
@@ -1278,11 +802,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             } else {
                 raw.clone()
             };
-            let mapped = field
-                .map
-                .get(&val)
-                .cloned()
-                .unwrap_or(val);
+            let mapped = field.map.get(&val).cloned().unwrap_or(val);
             rows.push(UiRowDto {
                 k: if field.label.trim().is_empty() {
                     field.key.trim().to_string()
@@ -1305,15 +825,10 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             "Оборудование" => hw_rows.append(&mut rows),
             "Проблемы" => problem_rows.append(&mut rows),
             "Прочее" | "" => other_rows.append(&mut rows),
-            other => custom_section_rows.push((
-                file.collector.order,
-                other.to_string(),
-                rows,
-            )),
+            other => custom_section_rows.push((file.collector.order, other.to_string(), rows)),
         }
     }
 
-    // ── Правила нового движка ──
     for (fname, file) in &custom_files {
         if !file.collector.cash_types.is_empty()
             && !file
@@ -1378,13 +893,12 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                     "Оборудование" => hw_rows.push(row),
                     "Прочее" => other_rows.push(row),
                     other => {
-                        if let Some(entry) = custom_section_rows
-                            .iter_mut()
-                            .find(|(_, t, _)| t == other)
+                        if let Some(entry) = custom_section_rows.iter_mut().find(|(_, t, _)| t == other)
                         {
                             entry.2.push(row);
                         } else {
-                            custom_section_rows.push((file.collector.order, other.to_string(), vec![row]));
+                            custom_section_rows
+                                .push((file.collector.order, other.to_string(), vec![row]));
                         }
                     }
                 }
@@ -1404,14 +918,8 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
     if !problem_rows.is_empty() {
         sections.push(UiSectionDto { title: "Проблемы".into(), rows: problem_rows });
     }
-
-    CashInfoResponse {
-        online: true,
-        status_text: format!("{ip}: данные обновлены"),
-        sections,
-    }
+    sections
 }
-
 pub async fn exec_cash_action(
     ip: &str,
     action: &str,
@@ -1465,16 +973,6 @@ pub async fn exec_cash_action(
     let (cmd, timeout_secs, ignore_dc) = match action {
         "restart" => ("cash restart".to_string(), 60, false),
         "reboot" => ("cash reboot".to_string(), 10, true),
-        "fix_dns" => (
-            "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"BEGIN; UPDATE sales_management_properties SET property_value = '77.88.8.8' WHERE property_key = 'DNS1'; UPDATE sales_management_properties SET property_value = '192.168.0.254' WHERE property_key = 'DNS2'; COMMIT;\"".to_string(),
-            30,
-            false,
-        ),
-        "fix_drawer_close" => (
-            "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"UPDATE sales_management_properties SET property_value = 'false' WHERE property_key = 'retailOnlyDrawerClose';\"".to_string(),
-            30,
-            false,
-        ),
         other => {
             session.disconnect().await;
             return Err(format!("Неизвестное действие: {other}"));

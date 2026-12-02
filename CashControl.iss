@@ -10,20 +10,16 @@
 #define AppPublisher "CashControl Team"
 #define AppExeName "CashControl.exe"
 
-; Сборка выбирается ключами компилятора: ISCC.exe /DVariant=public
-; CashControl.iss. Без них собирается отделная, как раньше.
-#ifndef Variant
-  #define Variant "department"
+; Профиль сборки. По умолчанию — внутренняя сборка (все коллекторы, команды,
+; пароли). Публичный релиз: iscc /DPublicRelease CashControl.iss — только
+; нейтральные коллекторы из collectors\public\, шаблон и README команд.
+#ifdef PublicRelease
+  #define OutputSuffix "_public"
+#else
+  #define OutputSuffix ""
 #endif
 #ifndef SourceDir
   #define SourceDir "dist\CashControl"
-#endif
-#ifndef NameSuffix
-  #if Variant == "public"
-    #define NameSuffix "-public"
-  #else
-    #define NameSuffix ""
-  #endif
 #endif
 
 [Setup]
@@ -41,9 +37,9 @@ DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
 
-; Output — dist\installer\CashControl[-public]-setup-<version>.exe
+; Output — dist\installer\CashControl_Setup_<version>[_public].exe
 OutputDir=dist\installer
-OutputBaseFilename=CashControl{#NameSuffix}-setup-{#AppVersion}
+OutputBaseFilename=CashControl_Setup_{#AppVersion}{#OutputSuffix}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
@@ -77,7 +73,15 @@ Name: "startmenuicon"; Description: "Создать ярлык в меню Пу�
 ;     sessions stay untouched across updates;
 ; NOTE: do NOT run the portable exe from dist\CashControl before compiling -
 ; it creates data\ with wizard_completed=true inside the payload.
-Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\Proxies,soft\reinstall,soft\cc-updater*,data\*,logs\*,data,logs"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\Proxies,soft\reinstall,soft\cc-updater*,data\*,logs\*,data,logs,collectors\*,collectors"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; Коллекторы зависят от профиля сборки (см. PublicRelease вверху).
+#ifdef PublicRelease
+Source: "{#SourceDir}\collectors\public\*"; DestDir: "{app}\collectors"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\collectors\_template.toml.example"; DestDir: "{app}\collectors"; Flags: ignoreversion
+#else
+Source: "{#SourceDir}\collectors\internal\*"; DestDir: "{app}\collectors"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 ; Start menu shortcut

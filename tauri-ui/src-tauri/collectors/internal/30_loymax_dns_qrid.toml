@@ -1,0 +1,107 @@
+# Внутренний коллектор: Loymax, DNS, QRID, ранги оплат + правила
+[collector]
+id = "internal_other"
+section = "Прочее"
+order = 30
+cash_types = []
+
+[[fields]]
+key = "loymax"
+label = "Loymax"
+fallback = ""
+hide_if_empty = true
+command = "grep -m1 '^loymax.login=' /home/tc/storage/crystal-cash/config/plugins/loymax.properties 2>/dev/null | cut -d= -f2- | xargs"
+
+[[fields]]
+key = "dns"
+label = "DNS"
+fallback = "не заданы"
+command = "grep '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{v = v (v ? \", \" : \"\") $2} END {print v}'"
+
+[[fields]]
+key = "db_dns"
+label = "DNS (БД)"
+fallback = ""
+hide_if_empty = true
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_key || '=' || property_value FROM sales_management_properties WHERE property_key IN ('DNS1','DNS2');\" 2>/dev/null"
+
+[[fields]]
+key = "qrid"
+label = "QRID (Газпром СБП)"
+fallback = "пустой"
+command = "cat /home/tc/storage/crystal-cash/config/plugins/bank-gazprom_sbp-config.xml 2>/dev/null | grep -o 'key=\"cashLinkQrId\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'"
+
+[[fields]]
+key = "drawer_close"
+label = "retailOnlyDrawerClose"
+fallback = ""
+hide_if_empty = true
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'retailOnlyDrawerClose';\" 2>/dev/null"
+
+[[fields]]
+key = "ranks"
+label = "Ранги оплат"
+fallback = ""
+hide_if_empty = true
+cash_types = ["sco3"]
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'paymentTypeRanks';\" 2>/dev/null"
+
+# ── Правила ──
+
+[[rules]]
+key = "db_dns"
+op = "not_contains"
+value = "77.88.8.8"
+target_section = "Проблемы"
+label = "DNS"
+message = "DNS в БД: {value} (ожидается 77.88.8.8, 192.168.0.254)"
+severity = "warning"
+cash_types = ["pos", "touch", "sco", "sco3"]
+fix_label = "Исправить"
+fix_confirm = true
+fix_command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"BEGIN; UPDATE sales_management_properties SET property_value = '77.88.8.8' WHERE property_key = 'DNS1'; UPDATE sales_management_properties SET property_value = '192.168.0.254' WHERE property_key = 'DNS2'; COMMIT;\""
+
+[[rules]]
+key = "qrid"
+op = "empty"
+value = ""
+target_section = "Проблемы"
+label = "QRID (Газпром СБП)"
+message = "cashLinkQrId пустой"
+severity = "warning"
+cash_types = ["pos", "touch", "sco", "sco3"]
+
+[[rules]]
+key = "enable_usb"
+op = "=="
+value = "1"
+target_section = "Проблемы"
+label = "Банк"
+message = "EnableUSB=1"
+severity = "warning"
+fix_label = "Исправить"
+fix_confirm = true
+fix_command = "sed -i 's/^EnableUSB=.*/EnableUSB=0/' /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null"
+
+[[rules]]
+key = "drawer_close"
+op = "=="
+value = "true"
+target_section = "Проблемы"
+label = "Денежный ящик"
+message = "retailOnlyDrawerClose=true (возможна ошибка «Закройте денежный ящик»)"
+severity = "warning"
+cash_types = ["pos", "touch", "sco", "sco3"]
+fix_label = "Исправить"
+fix_confirm = true
+fix_command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"UPDATE sales_management_properties SET property_value = 'false' WHERE property_key = 'retailOnlyDrawerClose';\""
+
+[[rules]]
+key = "ranks"
+op = "empty"
+value = ""
+target_section = "Проблемы"
+label = "Ранги оплат"
+message = "paymentTypeRanks не задан в БД catalog"
+severity = "warning"
+cash_types = ["sco3"]
