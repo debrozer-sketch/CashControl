@@ -203,8 +203,8 @@ html, body {
 }
 
 /* ── Вкладки (бесшовный папочный стиль) ─────────────────── */
-html[data-theme="light"]      { --bg-topbar-solid: #F3F4F6; }
-html[data-theme="dark"]       { --bg-topbar-solid: #161B22; }
+html[data-theme="light"]      { --bg-topbar-solid: #f3f4f8; }
+html[data-theme="dark"]       { --bg-topbar-solid: #25252b; }
 html[data-theme="vice-light"] { --bg-topbar-solid: #FCECE8; }
 html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
@@ -224,10 +224,12 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   align-items: flex-end;
   gap: 4px;
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
   scrollbar-width: none;
-  padding: 2px 12px 0 12px;
-  margin: 0 -12px;
+  padding: 2px 12px 1px 12px;
+  margin: 0 -12px -1px -12px;
+  position: relative;
+  z-index: 4;
 }
 .tabs-scroll::-webkit-scrollbar { display: none; }
 
@@ -256,7 +258,7 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
 .tab-pill.active {
   z-index: 5;
-  margin-bottom: -1px;
+  margin-bottom: 0;
   padding-bottom: 8px;
   background: var(--bg-topbar-solid);
   border: 1px solid var(--border-primary);

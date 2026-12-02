@@ -208,7 +208,9 @@ function renderTabs() {
       const probBadge = document.createElement("span");
       probBadge.className = "tab-prob-badge";
       probBadge.textContent = String(probCount);
-      probBadge.title = `Проблемы: ${probCount}`;
+      probBadge.title = probSec.rows
+        .map((r) => (r.k ? `${r.k}: ${r.v}` : r.v))
+        .join("\n");
       pill.appendChild(probBadge);
     }
 
