@@ -430,6 +430,7 @@ struct CustomFieldDef {
     command: String,
     fallback: String,
     hide_if_empty: bool,
+    hidden: bool,
     cash_types: Vec<String>,
     map: std::collections::HashMap<String, String>,
 }
@@ -785,6 +786,11 @@ pub async fn collect_custom_collectors(
         };
         let mut rows: Vec<UiRowDto> = Vec::new();
         for field in &file.fields {
+            // Служебные поля идут в raw-значения для [[rules]],
+            // но не выводятся в карточки.
+            if field.hidden {
+                continue;
+            }
             if !field.cash_types.is_empty()
                 && !field.cash_types.iter().any(|t| t.trim() == cash_type)
             {

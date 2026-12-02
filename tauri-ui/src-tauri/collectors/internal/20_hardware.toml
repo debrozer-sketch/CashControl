@@ -20,11 +20,18 @@ hide_if_empty = true
 command = "P=$(cat /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null); C=$(echo \"$P\" | grep -m1 '^ComPort=' | cut -d= -f2 | xargs); U=$(echo \"$P\" | grep -im1 '^EnableUSB=' | cut -d= -f2 | xargs); [ -z \"$C\" ] && exit 0; if [ \"$C\" = \"86\" ] && [ \"$U\" = \"1\" ]; then echo \"USB (EnableUSB)\"; elif echo \"$U\" | grep -qiE '^(1|true)$'; then echo \"COM$C (EnableUSB)\"; else echo \"COM$C\"; fi"
 
 [[fields]]
-key = "scanner"
-label = "Сканер"
+key = "scanner_1"
+label = "Сканер N1"
 fallback = ""
 hide_if_empty = true
-command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/barcodeScanner-serial-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done"
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/barcodeScanner-serial-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done | sed -n '1p'"
+
+[[fields]]
+key = "scanner_2"
+label = "Сканер N2"
+fallback = ""
+hide_if_empty = true
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/barcodeScanner-serial-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done | sed -n '2p'"
 
 [[fields]]
 key = "scales"
@@ -38,7 +45,7 @@ key = "display"
 label = "Дисплей покупателя"
 fallback = ""
 hide_if_empty = true
-command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/customerDisplay-firich-config.xml 2>/dev/null); P=$(echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 )) (чис-к)\";; *usb*) echo \"USB (чис-к)\";; *) echo \"$P\";; esac"
+command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/customerDisplay-firich-config.xml 2>/dev/null); P=$(echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'); [ -z \"$P\" ] && exit 0; case \"$P\" in /dev/ttyS[0-9]*) echo \"COM$(( ${P#/dev/ttyS} + 1 )) (Штрих-Т)\";; *usb*) echo \"USB (Штрих-Т)\";; *) echo \"$P\";; esac"
 
 [[fields]]
 key = "keyboard"
@@ -52,4 +59,5 @@ key = "enable_usb"
 label = "EnableUSB"
 fallback = ""
 hide_if_empty = true
+hidden = true
 command = "cat /home/tc/storage/crystal-cash/banks/sberbank/linux/pinpad.ini /opt/tce/storage/crystal-cash/banks/sberbank/linux/pinpad.ini 2>/dev/null | grep -im1 '^EnableUSB=' | cut -d= -f2 | xargs"
