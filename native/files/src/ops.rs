@@ -1197,29 +1197,130 @@ impl App {
         ui.set_view_notice(notice.into());
         ui.set_view_enc_idx(enc_idx as i32);
         ui.set_view_crlf(crlf);
-        let q = ui.get_view_search().to_string();
-        self.apply_view_filter(&q);
+        self.apply_view_filter("");
     }
 
-    fn apply_view_filter(self: &Rc<Self>, q: &str) {
+    fn apply_view_filter(self: &Rc<Self>, _q: &str) {
         let full = self.st.borrow().view_full_text.clone();
         let ui = self.ui();
-        if q.trim().is_empty() {
-            ui.set_view_text(full.into());
-            ui.set_view_search_info("".into());
-        } else {
-            let low = q.to_lowercase();
-            let rows: Vec<&str> = full
-                .lines()
-                .filter(|l| l.to_lowercase().contains(&low))
-                .collect();
-            ui.set_view_search_info(format!("Строк: {}", rows.len()).into());
-            ui.set_view_text(rows.join("\n").into());
-        }
+        ui.set_view_text(full.clone().into());
+        self.view_update_stats(&full);
     }
 
     pub fn view_search_changed(self: &Rc<Self>, q: &str) {
-        self.apply_view_filter(q);
+        self.view_count_matches(q);
+    }
+
+    pub fn view_update_stats(&self, text: &str) {
+        let lines = if text.is_empty() { 0 } else { text.lines().count() };
+        let chars = text.chars().count();
+        self.ui()
+            .set_view_editor_stats(format!("Строк: {lines} · Символов: {chars}").into());
+    }
+
+    pub fn view_count_matches(&self, query: &str) {
+        let ui = self.ui();
+        if query.is_empty() {
+            ui.set_view_find_status("".into());
+            return;
+        }
+        let text = ui.get_view_text().to_string();
+        let match_case = ui.get_view_match_case();
+        let count = if match_case {
+            text.matches(query).count()
+        } else {
+            text.to_lowercase().matches(&query.to_lowercase()).count()
+        };
+        ui.set_view_find_status(format!("Найдено: {count}").into());
+    }
+
+    pub fn view_replace(&self, all: bool) {
+        let ui = self.ui();
+        let find = ui.get_view_find_text().to_string();
+        let repl = ui.get_view_replace_text().to_string();
+        if find.is_empty() {
+            return;
+        }
+        let text = ui.get_view_text().to_string();
+        let match_case = ui.get_view_match_case();
+
+        let (new_text, replaced) = if match_case {
+            if all {
+                let cnt = text.matches(&find).count();
+                (text.replace(&find, &repl), cnt)
+            } else if let Some(pos) = text.find(&find) {
+                let mut out = String::with_capacity(text.len());
+                out.push_str(&text[..pos]);
+                out.push_str(&repl);
+                out.push_str(&text[pos + find.len()..]);
+                (out, 1)
+            } else {
+                (text, 0)
+            }
+        } else {
+            let low_text = text.to_lowercase();
+            let low_find = find.to_lowercase();
+            if low_find.is_empty() {
+                (text, 0)
+            } else {
+                let mut out = String::with_capacity(text.len());
+                let mut idx = 0;
+                let mut cnt = 0;
+                while let Some(rel) = low_text[idx..].find(&low_find) {
+                    let abs = idx + rel;
+                    out.push_str(&text[idx..abs]);
+                    out.push_str(&repl);
+                    idx = abs + low_find.len();
+                    cnt += 1;
+                    if !all {
+                        break;
+                    }
+                }
+                out.push_str(&text[idx..]);
+                (out, cnt)
+            }
+        };
+
+        if replaced > 0 {
+            ui.set_view_text(new_text.clone().into());
+            ui.set_view_dirty(true);
+            self.view_update_stats(&new_text);
+            self.view_count_matches(&find);
+            self.notify(&format!("Заменено: {replaced}"), INFO);
+        } else {
+            self.notify("Совпадений не найдено", INFO);
+        }
+    }
+
+    pub fn view_format_json(&self) {
+        let ui = self.ui();
+        let raw = ui.get_view_text().to_string();
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(v) => {
+                if let Ok(pretty) = serde_json::to_string_pretty(&v) {
+                    ui.set_view_text(pretty.clone().into());
+                    ui.set_view_dirty(true);
+                    self.view_update_stats(&pretty);
+                }
+            }
+            Err(e) => self.notify(&format!("Невалидный JSON: {e}"), ERROR),
+        }
+    }
+
+    pub fn view_trim_trailing(&self) {
+        let ui = self.ui();
+        let raw = ui.get_view_text().to_string();
+        let cleaned: Vec<&str> = raw.lines().map(|l| l.trim_end()).collect();
+        let mut out = cleaned.join("\n");
+        if raw.ends_with('\n') {
+            out.push('\n');
+        }
+        if out != raw {
+            ui.set_view_text(out.clone().into());
+            ui.set_view_dirty(true);
+            self.view_update_stats(&out);
+            self.notify("Хвостовые пробелы удалены", INFO);
+        }
     }
 
     pub fn view_refresh(self: &Rc<Self>) {
@@ -1281,8 +1382,9 @@ impl App {
             let ui = self.ui();
             ui.set_view_enc_idx(enc as i32);
             ui.set_view_crlf(crlf2);
-            let q = ui.get_view_search().to_string();
-            self.apply_view_filter(&q);
+            self.apply_view_filter("");
+            let find = ui.get_view_find_text().to_string();
+            self.view_count_matches(&find);
         } else {
             self.ui().set_view_enc_idx(enc as i32);
         }

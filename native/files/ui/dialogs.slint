@@ -227,6 +227,13 @@ export component ViewerDialog inherits Modal {
     in-out property <bool> word-wrap: false;
     in-out property <string> search: "";
     in property <string> search-info: "";
+    in-out property <bool> replace-open: false;
+    in-out property <string> find-text: "";
+    in-out property <string> replace-text: "";
+    in-out property <bool> match-case: false;
+    in-out property <int> editor-font-px: 13;
+    in property <string> find-status: "";
+    in property <string> editor-stats: "";
     callback copy();
     callback edit();
     callback close();
@@ -237,12 +244,30 @@ export component ViewerDialog inherits Modal {
     callback toggle-eol();
     callback save();
     callback open-external();
+    callback replace-one();
+    callback replace-all();
+    callback format-json();
+    callback trim-trailing();
     card-w: 960px;
     card-h: 660px;
     FocusScope {
         key-pressed(e) => {
-            if (root.editable && e.text == "s" && e.modifiers.control) {
-                root.save();
+            if (e.modifiers.control && (e.text == "s" || e.text == "ы")) {
+                if (root.editable && root.dirty) { root.save(); }
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "f" || e.text == "а" || e.text == "h" || e.text == "р")) {
+                root.replace-open = true;
+                return accept;
+            }
+            if (e.text == "\u{1b}") {
+                if (root.replace-open) {
+                    root.replace-open = false;
+                    root.find-text = "";
+                    root.search-changed("");
+                } else {
+                    root.close();
+                }
                 return accept;
             }
             return reject;
@@ -258,78 +283,160 @@ export component ViewerDialog inherits Modal {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
-                Rectangle {
-                    height: 24px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Pal.accent;
-                    background: Pal.bg3.with-alpha(0.6);
-                    enc-ta := TouchArea { clicked => { root.cycle-encoding(); } }
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        Text {
-                            text: root.enc-idx == 0 ? "UTF-8" : root.enc-idx == 1 ? "UTF-8 BOM"
-                                : root.enc-idx == 2 ? "Win-1251" : root.enc-idx == 3 ? "CP866" : "KOI8-R";
-                            color: Pal.accent;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                        }
+            }
+            Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
+            // Верхняя панель инструментов редактора (в стиле Notepad++)
+            Rectangle {
+                height: 36px;
+                border-radius: 8px;
+                background: Pal.bg2;
+                border-width: 1px;
+                border-color: Pal.sep;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    if root.editable : Button {
+                        text: "Сохранить";
+                        primary: root.dirty;
+                        enabled: root.dirty;
+                        clicked => { root.save(); }
                     }
-                }
-                Rectangle {
-                    height: 24px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Pal.sep;
-                    background: Pal.bg3.with-alpha(0.6);
-                    eol-ta := TouchArea { clicked => { root.toggle-eol(); } }
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        Text { text: root.crlf ? "CRLF" : "LF"; color: Pal.fg; font-size: 11px; vertical-alignment: center; }
+                    if !root.editable : Button {
+                        text: "Править";
+                        primary: true;
+                        clicked => { root.editable = true; }
                     }
-                }
-                Rectangle {
-                    height: 24px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Pal.sep;
-                    background: Pal.bg3.with-alpha(0.6);
-                    wrap-ta := TouchArea { clicked => { root.word-wrap = !root.word-wrap; } }
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        Text { text: "Перенос"; color: root.word-wrap ? Pal.accent : Pal.fg; font-size: 11px; vertical-alignment: center; }
+                    Button { text: "Обновить"; clicked => { root.refresh(); } }
+                    Button { text: "Копировать"; clicked => { root.copy(); } }
+
+                    Rectangle { width: 1px; height: 20px; y: 8px; background: Pal.sep; }
+
+                    Button {
+                        text: "Найти / Заменить";
+                        primary: root.replace-open;
+                        clicked => { root.replace-open = !root.replace-open; }
+                    }
+
+                    if root.editable : Button {
+                        text: "JSON";
+                        clicked => { root.format-json(); }
+                    }
+                    if root.editable : Button {
+                        text: "Trim";
+                        clicked => { root.trim-trailing(); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Размер шрифта A- / A+
+                    Button {
+                        text: "A-";
+                        clicked => { root.editor-font-px = max(10, root.editor-font-px - 1); }
+                    }
+                    Button {
+                        text: "A+";
+                        clicked => { root.editor-font-px = min(24, root.editor-font-px + 1); }
+                    }
+
+                    Rectangle { width: 1px; height: 20px; y: 8px; background: Pal.sep; }
+
+                    // Чипы кодировки, EOL и переноса
+                    Button {
+                        text: root.enc-idx == 0 ? "UTF-8"
+                            : root.enc-idx == 1 ? "UTF-8 BOM"
+                            : root.enc-idx == 2 ? "Win-1251"
+                            : root.enc-idx == 3 ? "CP866" : "KOI8-R";
+                        clicked => { root.cycle-encoding(); }
+                    }
+                    Button {
+                        text: root.crlf ? "CRLF" : "LF";
+                        clicked => { root.toggle-eol(); }
+                    }
+                    Button {
+                        text: "Перенос";
+                        primary: root.word-wrap;
+                        clicked => { root.word-wrap = !root.word-wrap; }
                     }
                 }
             }
-            Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
-            HorizontalLayout {
-                spacing: 6px;
-                LineEdit {
-                    text <=> root.search;
-                    placeholder-text: "Поиск / фильтр строк в файле…";
-                    font-size: Pal.fs-hint;
-                    horizontal-stretch: 1;
-                    edited(q) => { root.search-changed(q); }
-                }
-                if root.search-info != "" : Text {
-                    text: root.search-info;
-                    color: Pal.accent;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                Button {
-                    text: "Обновить";
-                    clicked => { root.refresh(); }
+
+            // Панель Найти / Заменить (открывается кнопкой или Ctrl+F / Ctrl+H)
+            if root.replace-open : Rectangle {
+                height: root.editable ? 68px : 36px;
+                border-radius: 8px;
+                background: Pal.bg2;
+                border-width: 1px;
+                border-color: Pal.sep;
+
+                VerticalLayout {
+                    padding: 5px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        LineEdit {
+                            text <=> root.find-text;
+                            placeholder-text: "Найти…";
+                            font-size: Pal.fs-hint;
+                            horizontal-stretch: 1;
+                            edited(q) => { root.search-changed(q); }
+                        }
+                        Button {
+                            text: "Aa";
+                            primary: root.match-case;
+                            clicked => {
+                                root.match-case = !root.match-case;
+                                root.search-changed(root.find-text);
+                            }
+                        }
+                        Text {
+                            text: root.find-status;
+                            color: Pal.accent;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            min-width: 72px;
+                        }
+                        Button {
+                            text: "×";
+                            clicked => {
+                                root.replace-open = false;
+                                root.find-text = "";
+                                root.search-changed("");
+                            }
+                        }
+                    }
+
+                    if root.editable : HorizontalLayout {
+                        spacing: 6px;
+                        LineEdit {
+                            text <=> root.replace-text;
+                            placeholder-text: "Заменить на…";
+                            font-size: Pal.fs-hint;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: "Заменить";
+                            enabled: root.find-text != "";
+                            clicked => { root.replace-one(); }
+                        }
+                        Button {
+                            text: "Заменить все";
+                            primary: true;
+                            enabled: root.find-text != "";
+                            clicked => { root.replace-all(); }
+                        }
+                    }
                 }
             }
             TextEdit {
                 read-only: !root.editable;
                 text <=> root.text;
                 wrap: root.word-wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
-                font-size: 12px;
+                font-size: root.editor-font-px * 1px;
                 vertical-stretch: 1;
                 edited(t) => {
                     root.dirty = true;
@@ -339,14 +446,12 @@ export component ViewerDialog inherits Modal {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
-                if !root.editable: Button { text: "Копировать"; clicked => { root.copy(); } }
-                if !root.editable: Button { text: "Править (F4)"; clicked => { root.edit(); } }
-                if root.editable: Button { text: "Внешн."; clicked => { root.open-external(); } }
-                if root.editable: Button {
-                    text: "Сохранить (Ctrl+S)";
-                    primary: true;
-                    enabled: root.dirty;
-                    clicked => { root.save(); }
+                Text {
+                    text: root.editor-stats;
+                    color: Pal.sub;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
                 }
                 Button { text: "Закрыть"; primary: !root.editable; clicked => { root.close(); } }
             }

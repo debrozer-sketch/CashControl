@@ -127,6 +127,10 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_toggle_eol, |a| a.view_toggle_eol());
     on!(on_view_save, |a| a.view_save());
     on!(on_view_open_external, |a| a.view_open_external());
+    on!(on_view_replace_one, |a| a.view_replace(false));
+    on!(on_view_replace_all, |a| a.view_replace(true));
+    on!(on_view_format_json, |a| a.view_format_json());
+    on!(on_view_trim_trailing, |a| a.view_trim_trailing());
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

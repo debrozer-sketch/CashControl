@@ -162,6 +162,12 @@ export component MainWindow inherits Window {
     in-out property <bool> view-word-wrap: false;
     in-out property <string> view-search;
     in property <string> view-search-info;
+    in-out property <bool> view-replace-open: false;
+    in-out property <string> view-find-text;
+    in-out property <string> view-replace-text;
+    in-out property <bool> view-match-case: false;
+    in property <string> view-find-status;
+    in property <string> view-editor-stats;
     callback view-copy();
     callback view-edit();
     callback view-close();
@@ -172,6 +178,10 @@ export component MainWindow inherits Window {
     callback view-toggle-eol();
     callback view-save();
     callback view-open-external();
+    callback view-replace-one();
+    callback view-replace-all();
+    callback view-format-json();
+    callback view-trim-trailing();
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -660,6 +670,12 @@ export component MainWindow inherits Window {
         word-wrap <=> root.view-word-wrap;
         search <=> root.view-search;
         search-info: root.view-search-info;
+        replace-open <=> root.view-replace-open;
+        find-text <=> root.view-find-text;
+        replace-text <=> root.view-replace-text;
+        match-case <=> root.view-match-case;
+        find-status: root.view-find-status;
+        editor-stats: root.view-editor-stats;
         copy => { root.view-copy(); }
         edit => { root.view-edit(); }
         close => { root.view-close(); }
@@ -670,6 +686,10 @@ export component MainWindow inherits Window {
         toggle-eol => { root.view-toggle-eol(); }
         save => { root.view-save(); }
         open-external => { root.view-open-external(); }
+        replace-one => { root.view-replace-one(); }
+        replace-all => { root.view-replace-all(); }
+        format-json => { root.view-format-json(); }
+        trim-trailing => { root.view-trim-trailing(); }
     }
     if root.copy-open: CopyDialog {
         width: root.width;
