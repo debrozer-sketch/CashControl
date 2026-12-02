@@ -1,3 +1,5 @@
+// Отладочный доступ к кассе по SSH с паролями из data/ профиля dist.
+// Запуск: dbprobe <ip> <команда>
 use std::path::PathBuf;
 use std::time::Duration;
 

@@ -117,9 +117,11 @@ pub async fn ensure_x11vnc(ip: &str, port: u16, data_dir: &Path) -> Result<(), S
 pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> Result<(), String> {
     disconnect(&ip).await;
 
-        ensure_x11vnc(&ip, port, data_dir).await?;
+    // 1) Поднимаем x11vnc на кассе по SSH (как в native/app/src/vnc.rs)
+    ensure_x11vnc(&ip, port, data_dir).await?;
 
-        let mut handle = None;
+    // 2) Подключаемся к RFB (с ретраями, пока x11vnc слушает порт)
+    let mut handle = None;
     let mut last_err = String::new();
     for _ in 0..10 {
         match vnc::spawn(&ip, port, map_depth(depth_bits)).await {
@@ -237,6 +239,10 @@ pub fn poll_state(ip: &str) -> VncStateDto {
     }
 }
 
+/// Бинарный кадр:
+///   mode 0: [0][w u16][h u16][...rgba]  — полный кадр
+///   mode 1: [1][w u16][h u16][count u16][ (x,y,w,h u16, rgba)* ] — патчи
+/// Пустой Response (0 байт) — изменений нет.
 pub fn poll_frame(ip: &str) -> Response {
     let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
     let Some(f) = fb else {
@@ -259,7 +265,7 @@ pub fn poll_frame(ip: &str) -> Response {
         g.full_dirty = false;
         g.pending_patches.clear();
         let mut out = Vec::with_capacity(5 + g.rgba.len());
-        out.push(0u8); 
+        out.push(0u8); // mode 0: полный кадр
         out.extend_from_slice(&g.width.to_le_bytes());
         out.extend_from_slice(&g.height.to_le_bytes());
         out.extend_from_slice(&g.rgba);
@@ -269,7 +275,7 @@ pub fn poll_frame(ip: &str) -> Response {
     let patches = std::mem::take(&mut g.pending_patches);
     let total_bytes: usize = 7 + patches.iter().map(|p| 8 + p.rgba.len()).sum::<usize>();
     let mut out = Vec::with_capacity(total_bytes);
-    out.push(1u8); 
+    out.push(1u8); // mode 1: патчи
     out.extend_from_slice(&g.width.to_le_bytes());
     out.extend_from_slice(&g.height.to_le_bytes());
     out.extend_from_slice(&(patches.len() as u16).to_le_bytes());
@@ -311,6 +317,8 @@ pub async fn set_depth(ip: &str, depth_bits: u8) {
     }
 }
 
+/// Пометить кадр как полностью устаревший: следующий poll_frame отдаст
+/// mode 0 (полный кадр), патчи сбрасываются.
 pub fn request_full_frame(ip: &str) {
     let fb = with_sessions(|map| map.get(ip).map(|e| e.fb.clone()));
     if let Some(f) = fb {

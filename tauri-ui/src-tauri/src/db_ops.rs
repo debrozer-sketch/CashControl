@@ -211,7 +211,8 @@ pub async fn insert_row(
         return Ok(res.affected);
     }
 
-        let type_params = [Some(schema.to_string()), Some(table.to_string())];
+    // Типы колонок из pg_attribute — для корректного приведения $i::type.
+    let type_params = [Some(schema.to_string()), Some(table.to_string())];
     let mut type_map = std::collections::HashMap::<String, String>::new();
     if let Ok(tres) = session
         .query_full(

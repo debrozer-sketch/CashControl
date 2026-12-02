@@ -265,7 +265,8 @@ pub fn load_db_cfg(data_dir: &Path) -> (String, u16, Vec<String>) {
         }
     }
     if passwords.is_empty() {
-                let (_, ssh_pw) = load_conn_cfg(data_dir);
+        // Если отдельные пароли БД не заданы, используем дефолтный пароль или SSH-пароли
+        let (_, ssh_pw) = load_conn_cfg(data_dir);
         passwords = ssh_pw;
     }
     (cfg.connection.db_login, cfg.connection.db_port, passwords)
@@ -356,7 +357,9 @@ pub async fn connect_ssh(host: &str, data_dir: &Path) -> Result<SshSession, Stri
 
 fn resolve_cash_type(modules_xml: &str) -> &'static str {
     let low = modules_xml.to_ascii_lowercase();
-            if low.contains("sco3") || low.contains("sco-v3") || low.contains("scov3") {
+    // Порядок важен: sco3-признаки проверяются раньше общего "sco"
+    // (productType="SCO3", module_name="sco-v3", алиасы sco3/sco_v3/scov3).
+    if low.contains("sco3") || low.contains("sco-v3") || low.contains("scov3") {
         "sco3"
     } else if low.contains("touch") {
         "touch"
@@ -413,6 +416,7 @@ fn resolve_cash_type_dynamic(app_root: &Path, modules_xml: &str) -> String {
     resolve_cash_type(modules_xml).to_string()
 }
 
+// ── Универсальный конструктор коллекторов (collectors/*.toml, новый формат) ──
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
@@ -459,9 +463,11 @@ struct CustomCollectorFile {
     collector: CustomCollectorMeta,
     fields: Vec<CustomFieldDef>,
     rules: Vec<CustomRuleDef>,
-        rule: Vec<CustomRuleDef>,
+    // Обратная совместимость со старыми [[rule]]
+    rule: Vec<CustomRuleDef>,
 }
 
+/// Отладочный доступ к структурам коллектора (examples/tomlcheck).
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct CustomCollectorFileDebug {
@@ -501,7 +507,8 @@ fn load_custom_collector_files(app_root: &Path) -> Vec<(String, CustomCollectorF
         let Ok(parsed) = toml::from_str::<CustomCollectorFile>(&raw) else {
             continue;
         };
-                if parsed.collector.id.trim().is_empty() {
+        // Старый формат (collector.name/group без id) обрабатывается легаси-движком
+        if parsed.collector.id.trim().is_empty() {
             continue;
         }
         out.push((fname, parsed));
@@ -596,7 +603,8 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         }
     };
 
-        let mod_res = session
+    // Определение типа кассы: register-modules.xml -> cash_types/*.toml
+    let mod_res = session
         .exec(
             "cat /home/tc/storage/crystal-cash/config/register-modules.xml 2>/dev/null",
             Some(Duration::from_secs(10)),
@@ -690,6 +698,9 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
     }
 }
 
+/// Универсальный конструктор коллекторов: все [[fields]] из
+/// collectors/*.toml (подходящих по cash_types) выполняются одним
+/// SSH-запросом, затем применяются map/правила/fix.
 pub async fn collect_custom_collectors(
     session: &SshSession,
     ip: &str,
@@ -699,7 +710,7 @@ pub async fn collect_custom_collectors(
 ) -> Vec<UiSectionDto> {
     let custom_files = load_custom_collector_files(app_root);
     let mut custom_raw: HashMap<String, String> = HashMap::new();
-    let mut batch_fields: Vec<(&CustomFieldDef, String)> = Vec::new(); 
+    let mut batch_fields: Vec<(&CustomFieldDef, String)> = Vec::new(); // (field, fname)
     for (fname, file) in &custom_files {
         if !file.collector.cash_types.is_empty()
             && !file
@@ -745,7 +756,10 @@ pub async fn collect_custom_collectors(
                     }
                     None => String::new(),
                 };
-                                                                let mut lines_out: Vec<String> = Vec::new();
+                // Первая непустая строка без повторов подряд
+                // (systemctl is-active печатает "inactive" и дублирует
+                // через "|| echo inactive").
+                let mut lines_out: Vec<String> = Vec::new();
                 for line in chunk.lines() {
                     let t = line.trim();
                     if t.is_empty() {
@@ -788,7 +802,9 @@ pub async fn collect_custom_collectors(
         };
         let mut rows: Vec<UiRowDto> = Vec::new();
         for field in &file.fields {
-                                    if field.hidden {
+            // Служебные поля идут в raw-значения для [[rules]],
+            // но не выводятся в карточки.
+            if field.hidden {
                 continue;
             }
             if !field.cash_types.is_empty()
@@ -1042,7 +1058,8 @@ struct JsonCmdFile {
 pub fn list_user_commands(app_root: &Path) -> Vec<UserCommandDto> {
     let dir = app_root.join("commands");
     let mut out = Vec::new();
-        #[cfg(not(feature = "public"))]
+    // Встроенные служебные команды — только во внутренней сборке.
+    #[cfg(not(feature = "public"))]
     {
         out.push(UserCommandDto {
             id: "native:find_cashier".into(),
@@ -1122,7 +1139,8 @@ pub async fn run_user_command(
     data_dir: &Path,
 ) -> Result<String, String> {
     match cmd_file {
-                #[cfg(not(feature = "public"))]
+        // Встроенные служебные команды — только во внутренней сборке.
+        #[cfg(not(feature = "public"))]
         "native:find_cashier" => {
             return native_find_cashier(ip, user_input.as_deref().unwrap_or(""), cash_type.as_deref().unwrap_or(""), data_dir).await;
         }
@@ -1159,10 +1177,15 @@ pub async fn run_user_command(
             Ok(out) => {
                 let so = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let se = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                output.push(format!("$ {step}{so}{}", if se.is_empty() { String::new() } else { format!("[stderr] {se}") }));
+                output.push(format!("$ {step}
+{so}{}", if se.is_empty() { String::new() } else { format!("
+[stderr] {se}") }));
                 if out.exit_code != 0 {
                     session.disconnect().await;
-                    return Err(format!("Код {}:{}", out.exit_code, output.join("")));
+                    return Err(format!("Код {}:
+{}", out.exit_code, output.join("
+
+")));
                 }
             }
             Err(e) => {
@@ -1172,7 +1195,9 @@ pub async fn run_user_command(
         }
     }
     session.disconnect().await;
-    Ok(output.join(""))
+    Ok(output.join("
+
+"))
 }
 
 
@@ -1502,6 +1527,8 @@ fn winscp_url_encode(s: &str) -> String {
 
 static FILE_PROTO_CACHE: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
 
+/// TinyCore не имеет sftp-сервера — WinSCP там работает только по SCP.
+/// Определяем один раз на IP по наличию /etc/sysconfig/tcedir и кэшируем.
 async fn detect_winscp_proto(ip: &str, data_dir: &Path) -> String {
     let cache = FILE_PROTO_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Ok(map) = cache.lock() {
@@ -1619,7 +1646,8 @@ fn timestamp_label_utc() -> String {
     let hh = sod / 3600;
     let mm = (sod % 3600) / 60;
     let ss = sod % 60;
-        let z = days + 719468;
+    // Howard Hinnant civil_from_days
+    let z = days + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = z - era * 146097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -1670,7 +1698,9 @@ fn emit_logs_progress(app: &tauri::AppHandle, ip: &str, stage: impl Into<String>
 
 pub async fn collect_cash_logs(app: &tauri::AppHandle, ip: &str, data_dir: &Path) -> Result<String, String> {
     const MAX_BYTES: u64 = 512 * 1024 * 1024;
-            #[cfg(not(feature = "public"))]
+    // Внутренняя сборка знает раскладку касс Crystal; публичная
+    // собирает стандартный /var/log.
+    #[cfg(not(feature = "public"))]
     const LOG_SOURCES: &[&str] = &[
         "/home/tc/storage/crystal-cash/logs",
         "/home/tc/storage/comproxy/logs",
@@ -1804,6 +1834,7 @@ pub async fn collect_cash_logs(app: &tauri::AppHandle, ip: &str, data_dir: &Path
 }
 
 
+// ── Расширенные настройки (4 раздела как в v3) ───────────────
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
@@ -2160,6 +2191,266 @@ pub fn clear_logs_dir(data_dir: &Path) -> Result<usize, String> {
 }
 
 
+// ── Виртуальная клавиатура POS (xdotool по SSH) ──────────────
+
+const KB_LAYOUTS: &[(&str, usize, usize, &str)] = &[
+    ("csi_hengyu_s84e", 7, 12, "CSI Hengyu S84E"),
+    ("vioteh_kb66", 6, 11, "Vioteh KB66"),
+    ("hengyu_s78d", 6, 13, "Hengyu S78D"),
+    ("hengyu_s78a", 6, 13, "Hengyu S78A"),
+];
+
+const KB_ALIASES: &[(&str, &str)] = &[
+    ("csikeys84", "csi_hengyu_s84e"),
+    ("csikeys84e", "csi_hengyu_s84e"),
+    ("s84e", "csi_hengyu_s84e"),
+    ("s84", "csi_hengyu_s84e"),
+    ("hengyus84", "csi_hengyu_s84e"),
+    ("kb66", "vioteh_kb66"),
+    ("vioteh", "vioteh_kb66"),
+    ("s78d", "hengyu_s78d"),
+    ("s78", "hengyu_s78d"),
+    ("s78a", "hengyu_s78a"),
+    ("hengyus78a", "hengyu_s78a"),
+];
+
+const BUILTIN_S84E_JSON: &str = include_str!("../../frontend/keyboard_layouts/csi_hengyu_s84e.json");
+const BUILTIN_S78A_JSON: &str = include_str!("../../frontend/keyboard_layouts/hengyu_s78a.json");
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct KeyBtnDto {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub action: String,
+}
+
+#[derive(Serialize)]
+pub struct KbModelInfoDto {
+    pub stem: String,
+    pub rows: usize,
+    pub cols: usize,
+    pub display_name: String,
+}
+
+#[derive(Serialize)]
+pub struct KbLayoutDto {
+    pub stem: String,
+    pub rows: usize,
+    pub cols: usize,
+    pub display_name: String,
+    pub buttons: Vec<KeyBtnDto>,
+    pub models: Vec<KbModelInfoDto>,
+}
+
+fn kb_normalize(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn kb_find_stem(model: &str) -> &'static str {
+    if !model.is_empty() {
+        let norm = kb_normalize(model);
+        if let Some((_, stem)) = KB_ALIASES
+            .iter()
+            .filter(|(frag, _)| norm.contains(frag))
+            .max_by_key(|(frag, _)| frag.len())
+        {
+            return stem;
+        }
+        for (stem, _, _, _) in KB_LAYOUTS {
+            let clean = kb_normalize(stem);
+            if norm == clean || clean.contains(&norm) || norm.contains(&clean) {
+                return stem;
+            }
+        }
+    }
+    "csi_hengyu_s84e"
+}
+
+fn kb_meta(stem: &str) -> (&'static str, usize, usize, &'static str) {
+    KB_LAYOUTS
+        .iter()
+        .find(|(s, _, _, _)| *s == stem)
+        .copied()
+        .unwrap_or(("csi_hengyu_s84e", 7, 12, "CSI Hengyu S84E"))
+}
+
+pub fn kb_load_layout(data_dir: &Path, stem: &str) -> KbLayoutDto {
+    let (resolved_stem, rows, cols, display_name) = kb_meta(stem);
+    let custom_path = data_dir.join("keyboard_layouts").join(format!("{resolved_stem}.json"));
+    let mut buttons: Option<Vec<KeyBtnDto>> = std::fs::read_to_string(&custom_path)
+        .ok()
+        .and_then(|txt| serde_json::from_str(&txt).ok());
+
+    if buttons.is_none() {
+        let builtin = match resolved_stem {
+            "csi_hengyu_s84e" => Some(BUILTIN_S84E_JSON),
+            "hengyu_s78a" => Some(BUILTIN_S78A_JSON),
+            _ => None,
+        };
+        buttons = builtin.and_then(|txt| serde_json::from_str(txt).ok());
+    }
+
+    let mut btns = buttons.unwrap_or_else(|| {
+        (0..rows * cols)
+            .map(|i| KeyBtnDto {
+                name: format!("btn_{i}"),
+                text: String::new(),
+                action: String::new(),
+            })
+            .collect()
+    });
+    if btns.len() < rows * cols {
+        for i in btns.len()..(rows * cols) {
+            btns.push(KeyBtnDto {
+                name: format!("btn_{i}"),
+                text: String::new(),
+                action: String::new(),
+            });
+        }
+    }
+
+    let models = KB_LAYOUTS
+        .iter()
+        .map(|(st, r, c, dn)| KbModelInfoDto {
+            stem: (*st).to_string(),
+            rows: *r,
+            cols: *c,
+            display_name: (*dn).to_string(),
+        })
+        .collect();
+
+    KbLayoutDto {
+        stem: resolved_stem.to_string(),
+        rows,
+        cols,
+        display_name: display_name.to_string(),
+        buttons: btns,
+        models,
+    }
+}
+
+pub fn kb_get_layouts(data_dir: &Path, model_hint: Option<&str>) -> KbLayoutDto {
+    let stem = kb_find_stem(model_hint.unwrap_or(""));
+    kb_load_layout(data_dir, stem)
+}
+
+pub fn kb_save_layout(data_dir: &Path, stem: &str, buttons: Vec<KeyBtnDto>) -> Result<(), String> {
+    let (resolved_stem, _, _, _) = kb_meta(stem);
+    let dir = data_dir.join("keyboard_layouts");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{resolved_stem}.json"));
+    let body = serde_json::to_string_pretty(&buttons).map_err(|e| e.to_string())?;
+    std::fs::write(path, body).map_err(|e| e.to_string())
+}
+
+fn xdotool_key(name: &str) -> String {
+    match name {
+        "Space" => "space".into(),
+        "Backspace" => "BackSpace".into(),
+        "Tab" => "Tab".into(),
+        "Enter" => "Return".into(),
+        "Esc" => "Escape".into(),
+        "Delete" => "Delete".into(),
+        "Insert" => "Insert".into(),
+        "Home" => "Home".into(),
+        "End" => "End".into(),
+        "PageUp" => "Page_Up".into(),
+        "PageDown" => "Page_Down".into(),
+        "Up" => "Up".into(),
+        "Down" => "Down".into(),
+        "Left" => "Left".into(),
+        "Right" => "Right".into(),
+        "Num+" => "KP_Add".into(),
+        "Num-" => "KP_Subtract".into(),
+        "Num*" => "KP_Multiply".into(),
+        "Num/" => "KP_Divide".into(),
+        "NumEnter" => "KP_Enter".into(),
+        "[" => "bracketleft".into(),
+        "]" => "bracketright".into(),
+        "{" => "braceleft".into(),
+        "}" => "braceright".into(),
+        "=" => "equal".into(),
+        "+" => "plus".into(),
+        "-" => "minus".into(),
+        "_" => "underscore".into(),
+        ";" => "semicolon".into(),
+        ":" => "colon".into(),
+        "'" => "apostrophe".into(),
+        "\"" => "quotedbl".into(),
+        "`" => "grave".into(),
+        "~" => "asciitilde".into(),
+        "\\" => "backslash".into(),
+        "|" => "bar".into(),
+        "," => "comma".into(),
+        "." => "period".into(),
+        "/" => "slash".into(),
+        "<" => "less".into(),
+        ">" => "greater".into(),
+        "?" => "question".into(),
+        "!" => "exclam".into(),
+        "@" => "at".into(),
+        "#" => "numbersign".into(),
+        "$" => "dollar".into(),
+        "%" => "percent".into(),
+        "^" => "asciicircum".into(),
+        "&" => "ampersand".into(),
+        "*" => "asterisk".into(),
+        "(" => "parenleft".into(),
+        ")" => "parenright".into(),
+        other => other.to_string(),
+    }
+}
+
+fn build_xdotool_cmd(key_seq: &str) -> Option<String> {
+    if key_seq.trim().is_empty() {
+        return None;
+    }
+    let mut modifiers = Vec::new();
+    let mut main_key = None;
+    for part in key_seq.split('+') {
+        match part.trim() {
+            "Ctrl" => modifiers.push("Control"),
+            "Alt" => modifiers.push("Alt"),
+            "Shift" => modifiers.push("Shift"),
+            "Win" => modifiers.push("Super"),
+            p => main_key = Some(xdotool_key(p)),
+        }
+    }
+    let main_key = main_key?;
+    let mut parts: Vec<&str> = modifiers;
+    parts.push(&main_key);
+    Some(format!(
+        "DISPLAY=:0 xdotool key --clearmodifiers {}",
+        parts.join("+")
+    ))
+}
+
+pub async fn kb_send_key(ip: &str, action: &str, data_dir: &Path) -> Result<String, String> {
+    let cmd = build_xdotool_cmd(action)
+        .ok_or_else(|| "Пустое или некорректное действие клавиши".to_string())?;
+    let session = connect_ssh(ip, data_dir).await?;
+    let res = session.exec(&cmd, Some(Duration::from_secs(10))).await;
+    session.disconnect().await;
+    match res {
+        Ok(out) if out.exit_code == 0 => {
+            append_app_log(data_dir, "audit", "INFO", &format!("{ip}: клавиатура -> {action}"));
+            Ok(format!("{ip}: отправлено {action}"))
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(format!("{ip}: xdotool код {} ({err})", out.exit_code))
+        }
+        Err(e) => Err(format!("{ip}: ошибка отправки клавиши — {e}")),
+    }
+}
+
+// ── Конструктор команд (commands/*.toml / *.json) ─────────────
 
 #[derive(Serialize)]
 pub struct CommandEditorItemDto {
@@ -2286,6 +2577,7 @@ pub fn cmd_delete_file(app_root: &Path, id: &str) -> Result<(), String> {
 }
 
 
+// ── Журнал работы программы (data/logs/) ─────────────────────
 
 fn date_ymd_utc() -> (i64, i64, i64, i64, i64, i64) {
     let secs = std::time::SystemTime::now()

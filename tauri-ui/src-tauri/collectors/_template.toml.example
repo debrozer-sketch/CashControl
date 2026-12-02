@@ -1,3 +1,5 @@
+# Шаблон пользовательского коллектора CashControl 4.0
+# Переименуйте файл в *.toml (например, my_check.toml) — он подхватится без пересборки.
 
 [collector]
 id = "my_check"
@@ -11,6 +13,7 @@ label = "Свободно на /"
 command = "df -h / | awk 'NR==2 {print $4}'"
 fallback = "—"
 
+# [[fields]] с подстановкой значений (map)
 [[fields]]
 key = "pos_service"
 label = "Служба кассы"
@@ -21,6 +24,7 @@ fallback = "unknown"
 "active" = "Работает"
 "inactive" = "Остановлена"
 
+# Проверка условия (попадает в «Проблемы», если сработало)
 [[rules]]
 key = "pos_service"
 op = "!="                   # == != > < >= <= contains not_contains starts_with ends_with empty not_empty

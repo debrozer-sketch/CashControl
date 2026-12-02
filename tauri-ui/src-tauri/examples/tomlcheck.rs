@@ -1,3 +1,4 @@
+// Проверка разбора collectors/*.toml движком: tomlcheck <путь к toml>...
 use cashcontrol_tauri_lib as _;
 
 fn main() {
