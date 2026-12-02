@@ -1,7 +1,7 @@
 # Внутренний коллектор: оборудование касс самообслуживания (sco/sco3).
 # ФР и банк — те же ini-файлы; сканеры и весы:
 #   sco  — из XML-конфигов,
-#   sco3 — из БД PostgreSQL (public.hw_property).
+#   sco3 — из БД PostgreSQL (hw_property (sco_v3)).
 # Клавиатура и дисплей покупателя на SCO отсутствуют.
 [collector]
 id = "hardware_sco"
@@ -49,7 +49,7 @@ hide_if_empty = true
 cash_types = ["sco"]
 command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/scales-shtrih-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-massa-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done"
 
-# ── sco3: сканеры и весы из БД (public.hw_property) ──
+# ── sco3: сканеры и весы из БД (hw_property (sco_v3)) ──
 
 [[fields]]
 key = "scanner_db_1"
@@ -57,7 +57,7 @@ label = "Сканер N1"
 fallback = ""
 hide_if_empty = true
 cash_types = ["sco3"]
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT value FROM public.hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '1p'"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d sco_v3 -t -A -c \"SELECT value FROM hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '1p'"
 
 [[fields]]
 key = "scanner_db_2"
@@ -65,7 +65,7 @@ label = "Сканер N2"
 fallback = ""
 hide_if_empty = true
 cash_types = ["sco3"]
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT value FROM public.hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '2p'"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d sco_v3 -t -A -c \"SELECT value FROM hw_property WHERE module = 'HARDWARE_SCANNER' AND key IN ('Default','Handle') ORDER BY key ASC;\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//' | sed -n '2p'"
 
 [[fields]]
 key = "scales_db"
@@ -73,7 +73,7 @@ label = "Весы"
 fallback = ""
 hide_if_empty = true
 cash_types = ["sco3"]
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT DISTINCT value FROM public.hw_property WHERE module = 'HARDWARE_SCALES' AND key LIKE 'scales_%';\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//'"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d sco_v3 -t -A -c \"SELECT DISTINCT value FROM hw_property WHERE module = 'HARDWARE_SCALES' AND key LIKE 'scales_%';\" 2>/dev/null | grep -o '\"port\"[^,}]*' | sed 's/.*: *\"//;s/\"$//'"
 
 [[fields]]
 key = "enable_usb"

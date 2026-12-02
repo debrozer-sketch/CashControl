@@ -1,7 +1,7 @@
-mod cash_ops;
-mod db_ops;
-mod term_ops;
-mod vnc_ops;
+pub mod cash_ops;
+pub mod db_ops;
+pub mod term_ops;
+pub mod vnc_ops;
 
 #[cfg(windows)]
 fn spawn_no_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {

@@ -322,7 +322,7 @@ pub fn save_ssh_settings(
     atomic_write_file(&settings_path, body.as_bytes())
 }
 
-pub(crate) async fn connect_ssh(host: &str, data_dir: &Path) -> Result<SshSession, String> {
+pub async fn connect_ssh(host: &str, data_dir: &Path) -> Result<SshSession, String> {
     let (cfg, passwords) = load_conn_cfg(data_dir);
     let known_hosts = data_dir.join("known_hosts");
     let (events, _rx) = EventBus::new(16);
