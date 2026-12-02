@@ -921,6 +921,7 @@ dependencies = [
  "cc-ssh",
  "chrono",
  "encoding_rs",
+ "fontdue",
  "i-slint-backend-testing",
  "log",
  "rfd",

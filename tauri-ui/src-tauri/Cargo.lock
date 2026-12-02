@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "cashcontrol-tauri"
-version = "4.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "cc-core",
  "cc-crypto",

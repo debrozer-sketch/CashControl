@@ -1,6 +1,6 @@
 [package]
 name = "cashcontrol-tauri"
-version = "4.0.0-beta"
+version = "4.0.0"
 edition = "2021"
 
 [lib]
