@@ -900,7 +900,12 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                     }
                     None => String::new(),
                 };
-                let val = chunk.trim().to_string();
+                let val = chunk
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("")
+                    .to_string();
                 custom_raw.insert(field.key.trim().to_string(), val);
             }
         }
