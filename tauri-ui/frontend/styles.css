@@ -203,16 +203,10 @@ html, body {
 }
 
 /* ── Вкладки (бесшовный папочный стиль) ─────────────────── */
-html[data-theme="vice-light"] {
-  --bg-topbar-solid: #FCECE8;
-}
-html[data-theme="vice-dark"] {
-  --bg-topbar-solid: #191426;
-}
-html[data-theme="light"],
-html[data-theme="dark"] {
-  --bg-topbar-solid: var(--bg-topbar);
-}
+html[data-theme="light"]      { --bg-topbar-solid: #F3F4F6; }
+html[data-theme="dark"]       { --bg-topbar-solid: #161B22; }
+html[data-theme="vice-light"] { --bg-topbar-solid: #FCECE8; }
+html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
 .tab-strip {
   display: flex;
@@ -220,18 +214,9 @@ html[data-theme="dark"] {
   gap: 6px;
   padding: 6px 10px 0 10px;
   background: transparent;
+  border-bottom: 1px solid var(--border-primary);
   position: relative;
-}
-.tab-strip::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: var(--border-primary);
-  z-index: 1;
-  pointer-events: none;
+  z-index: 3;
 }
 
 .tabs-scroll {
@@ -239,12 +224,10 @@ html[data-theme="dark"] {
   align-items: flex-end;
   gap: 4px;
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: visible;
   scrollbar-width: none;
   padding: 2px 12px 0 12px;
   margin: 0 -12px;
-  position: relative;
-  z-index: 2;
 }
 .tabs-scroll::-webkit-scrollbar { display: none; }
 
@@ -272,7 +255,8 @@ html[data-theme="dark"] {
 }
 
 .tab-pill.active {
-  z-index: 3;
+  z-index: 5;
+  margin-bottom: -1px;
   padding-bottom: 8px;
   background: var(--bg-topbar-solid);
   border: 1px solid var(--border-primary);
@@ -345,6 +329,30 @@ html[data-theme="dark"] {
 .tab-close:hover {
   opacity: 1 !important;
   background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+}
+
+.tab-vnc-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 18%, transparent);
+  color: var(--accent-secondary, var(--accent));
+  letter-spacing: 0.3px;
+}
+
+.tab-prob-badge {
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--error) 18%, transparent);
   color: var(--error);
 }
 

@@ -181,6 +181,37 @@ function renderTabs() {
     label.textContent = ip;
     pill.appendChild(label);
 
+    // Подсказка при наведении с типом кассы и ОС
+    const secs = state.tabSections[ip] || [];
+    const meta = extractCashMeta({ sections: secs });
+    const osRow = secs
+      .flatMap((s) => s.rows || [])
+      .find((r) => (r.k || "").toLowerCase() === "ос");
+    const tipParts = [ip];
+    if (meta.cashType) tipParts.push(meta.cashType);
+    if (osRow?.v) tipParts.push(osRow.v);
+    pill.title = tipParts.join(" · ");
+
+    // Индикатор активного VNC
+    if (state.vncConnected[ip]) {
+      const vncBadge = document.createElement("span");
+      vncBadge.className = "tab-vnc-badge";
+      vncBadge.textContent = "VNC";
+      vncBadge.title = "Активна VNC-сессия";
+      pill.appendChild(vncBadge);
+    }
+
+    // Индикатор проблем (если в секции "Проблемы" есть строки)
+    const probSec = secs.find((s) => (s.title || "").toLowerCase().includes("проблем"));
+    const probCount = probSec?.rows?.length || 0;
+    if (probCount > 0) {
+      const probBadge = document.createElement("span");
+      probBadge.className = "tab-prob-badge";
+      probBadge.textContent = String(probCount);
+      probBadge.title = `Проблемы: ${probCount}`;
+      pill.appendChild(probBadge);
+    }
+
     const close = document.createElement("span");
     close.className = "tab-close";
     close.textContent = "\u00D7";
@@ -204,6 +235,30 @@ tabsList.addEventListener(
   },
   { passive: false }
 );
+
+document.addEventListener("keydown", (e) => {
+  const tag = (e.target?.tagName || "").toLowerCase();
+  const inInput = tag === "input" || tag === "textarea";
+
+  // Ctrl+Tab / Ctrl+Shift+Tab — следующая / предыдущая вкладка
+  if (e.ctrlKey && e.key === "Tab" && state.tabs.length > 1) {
+    e.preventDefault();
+    const cur = state.tabs.indexOf(state.activeIp);
+    const step = e.shiftKey ? -1 : 1;
+    const next = (cur + step + state.tabs.length) % state.tabs.length;
+    selectTab(state.tabs[next]);
+    return;
+  }
+
+  // Ctrl+1..9 — быстрый переход к вкладке по номеру
+  if (e.ctrlKey && !e.altKey && !inInput && e.key >= "1" && e.key <= "9") {
+    const idx = Number(e.key) - 1;
+    if (idx < state.tabs.length) {
+      e.preventDefault();
+      selectTab(state.tabs[idx]);
+    }
+  }
+});
 
 const topbarBox = document.getElementById("topbarBox");
 const btnToggleToolbar = document.getElementById("btnToggleToolbar");
@@ -815,7 +870,7 @@ async function vncRafLoop(ts) {
       const st = await invoke("vnc_poll_state", { ip });
       if (st?.closed) {
         state.vncConnected[ip] = false;
-        renderWorkspace();
+        renderTabs();
         setStatus(st.error ? `${ip}: VNC ошибка (${st.error})` : `${ip}: VNC отключён`);
         return;
       }
@@ -956,14 +1011,14 @@ btnVncConnect.onclick = async () => {
   if (state.vncConnected[ip]) {
     await invoke("vnc_disconnect", { ip });
     state.vncConnected[ip] = false;
-    renderWorkspace();
+    renderTabs();
     return;
   }
   setStatus(`${ip}: подключение VNC (${state.depth} бит)...`);
   try {
     await invoke("vnc_connect", { ip, depth: state.depth });
     state.vncConnected[ip] = true;
-    renderWorkspace();
+    renderTabs();
     setStatus(`${ip}: VNC подключён`);
   } catch (e) {
     setStatus(`${ip}: ошибка VNC (${e})`);
