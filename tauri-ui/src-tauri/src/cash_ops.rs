@@ -119,7 +119,11 @@ struct ConnCfg {
 impl Default for ConnCfg {
     fn default() -> Self {
         Self {
-            ssh_login: "tc".to_string(),
+            ssh_login: if cfg!(feature = "public") {
+                String::new()
+            } else {
+                "tc".to_string()
+            },
             ssh_passwords_encrypted: Vec::new(),
             ssh_port: 22,
             db_login: "postgres".to_string(),
@@ -1054,27 +1058,31 @@ struct JsonCmdFile {
 pub fn list_user_commands(app_root: &Path) -> Vec<UserCommandDto> {
     let dir = app_root.join("commands");
     let mut out = Vec::new();
-    out.push(UserCommandDto {
-        id: "native:find_cashier".into(),
-        description: "Найти кассира (по табельному номеру)".into(),
-        requires_confirmation: false,
-        prompt_label: Some("Введите табельный номер кассира:".into()),
-        cash_types: vec![],
-    });
-    out.push(UserCommandDto {
-        id: "native:fix_fito".into(),
-        description: "Поправить FITO (макс. разрешение экрана)".into(),
-        requires_confirmation: true,
-        prompt_label: None,
-        cash_types: vec!["pos".into()],
-    });
-    out.push(UserCommandDto {
-        id: "native:delete_stuck_receipt".into(),
-        description: "Удалить зависший чек (БД cash)".into(),
-        requires_confirmation: false,
-        prompt_label: None,
-        cash_types: vec![],
-    });
+    // Встроенные служебные команды — только во внутренней сборке.
+    #[cfg(not(feature = "public"))]
+    {
+        out.push(UserCommandDto {
+            id: "native:find_cashier".into(),
+            description: "Найти кассира (по табельному номеру)".into(),
+            requires_confirmation: false,
+            prompt_label: Some("Введите табельный номер кассира:".into()),
+            cash_types: vec![],
+        });
+        out.push(UserCommandDto {
+            id: "native:fix_fito".into(),
+            description: "Поправить FITO (макс. разрешение экрана)".into(),
+            requires_confirmation: true,
+            prompt_label: None,
+            cash_types: vec!["pos".into()],
+        });
+        out.push(UserCommandDto {
+            id: "native:delete_stuck_receipt".into(),
+            description: "Удалить зависший чек (БД cash)".into(),
+            requires_confirmation: false,
+            prompt_label: None,
+            cash_types: vec![],
+        });
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return out;
     };
@@ -1131,12 +1139,16 @@ pub async fn run_user_command(
     data_dir: &Path,
 ) -> Result<String, String> {
     match cmd_file {
+        // Встроенные служебные команды — только во внутренней сборке.
+        #[cfg(not(feature = "public"))]
         "native:find_cashier" => {
             return native_find_cashier(ip, user_input.as_deref().unwrap_or(""), cash_type.as_deref().unwrap_or(""), data_dir).await;
         }
+        #[cfg(not(feature = "public"))]
         "native:fix_fito" => {
             return native_fix_fito(ip, cash_type.as_deref().unwrap_or(""), data_dir).await;
         }
+        #[cfg(not(feature = "public"))]
         "native:delete_stuck_receipt" => {
             return native_delete_stuck_receipt(ip, user_input.as_deref(), data_dir).await;
         }
@@ -1189,6 +1201,7 @@ pub async fn run_user_command(
 }
 
 
+#[cfg(not(feature = "public"))]
 async fn native_find_cashier(
     ip: &str,
     raw_num: &str,
@@ -1231,6 +1244,7 @@ async fn native_find_cashier(
     }
 }
 
+#[cfg(not(feature = "public"))]
 async fn native_fix_fito(ip: &str, cash_type: &str, data_dir: &Path) -> Result<String, String> {
     if !cash_type.is_empty()
         && !cash_type.eq_ignore_ascii_case("pos")
@@ -1328,6 +1342,7 @@ async fn native_fix_fito(ip: &str, cash_type: &str, data_dir: &Path) -> Result<S
     }
 }
 
+#[cfg(not(feature = "public"))]
 async fn native_delete_stuck_receipt(
     ip: &str,
     user_input: Option<&str>,
@@ -1682,15 +1697,23 @@ fn emit_logs_progress(app: &tauri::AppHandle, ip: &str, stage: impl Into<String>
 }
 
 pub async fn collect_cash_logs(app: &tauri::AppHandle, ip: &str, data_dir: &Path) -> Result<String, String> {
-    const REMOTE_ARCHIVE: &str = "/home/tc/storage/logs-cash.tar.gz";
     const MAX_BYTES: u64 = 512 * 1024 * 1024;
-    const SOURCES: &[&str] = &[
+    // Внутренняя сборка знает раскладку касс Crystal; публичная
+    // собирает стандартный /var/log.
+    #[cfg(not(feature = "public"))]
+    const LOG_SOURCES: &[&str] = &[
         "/home/tc/storage/crystal-cash/logs",
         "/home/tc/storage/comproxy/logs",
         "/home/tc/storage/crystal-cash/modules/fiscalPrinter/templates",
         "/home/tc/storage/crystal-cash/config",
         "/home/tc/storage/status.txt",
     ];
+    #[cfg(feature = "public")]
+    const LOG_SOURCES: &[&str] = &["/var/log"];
+    #[cfg(not(feature = "public"))]
+    const REMOTE_ARCHIVE: &str = "/home/tc/storage/logs-cash.tar.gz";
+    #[cfg(feature = "public")]
+    const REMOTE_ARCHIVE: &str = "/var/tmp/logs-cash.tar.gz";
 
     emit_logs_progress(app, ip, format!("{ip}: подключение по SSH..."), 5, true);
     let session = match connect_ssh(ip, data_dir).await {
@@ -1702,7 +1725,7 @@ pub async fn collect_cash_logs(app: &tauri::AppHandle, ip: &str, data_dir: &Path
     };
 
     emit_logs_progress(app, ip, format!("{ip}: упаковка логов на кассе..."), 18, true);
-    let joined = SOURCES
+    let joined = LOG_SOURCES
         .iter()
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>()
@@ -1915,7 +1938,11 @@ pub fn load_programs_cfg(data_dir: &Path) -> ProgramsCfg {
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
     if prog.file_manager_start_dir.trim().is_empty() {
-        prog.file_manager_start_dir = "/home/tc/storage/crystal-cash".to_string();
+        prog.file_manager_start_dir = if cfg!(feature = "public") {
+            "/".to_string()
+        } else {
+            "/home/tc/storage/crystal-cash".to_string()
+        };
     }
     if prog.db_args_template.trim().is_empty() {
         prog.db_args_template = "-h {host} -p {db_port} -U {db_login}".to_string();
@@ -1935,7 +1962,7 @@ pub fn get_full_settings(app_root: &Path, data_dir: &Path) -> FullSettingsDto {
     let ssh_login = conn
         .and_then(|c| c.get("ssh_login"))
         .and_then(|v| v.as_str())
-        .unwrap_or("tc")
+        .unwrap_or(if cfg!(feature = "public") { "" } else { "tc" })
         .to_string();
     let ssh_port = conn
         .and_then(|c| c.get("ssh_port"))

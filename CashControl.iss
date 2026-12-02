@@ -11,15 +11,20 @@
 #define AppExeName "CashControl.exe"
 
 ; Профиль сборки. По умолчанию — внутренняя сборка (все коллекторы, команды,
-; пароли). Публичный релиз: iscc /DPublicRelease CashControl.iss — только
-; нейтральные коллекторы из collectors\public\, шаблон и README команд.
-#ifdef PublicRelease
-  #define OutputSuffix "_public"
-#else
-  #define OutputSuffix ""
+; soft/, дефолт tc). Публичный релиз: iscc /DVariant=public CashControl.iss —
+; пустые commands/ и cash_types/, только шаблон коллектора и README.
+#ifndef Variant
+  #define Variant "department"
 #endif
 #ifndef SourceDir
   #define SourceDir "dist\CashControl"
+#endif
+#ifndef NameSuffix
+  #if Variant == "public"
+    #define NameSuffix "-public"
+  #else
+    #define NameSuffix ""
+  #endif
 #endif
 
 [Setup]
@@ -37,9 +42,9 @@ DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
 
-; Output — dist\installer\CashControl_Setup_<version>[_public].exe
+; Output — dist\installer\CashControl[-public]-setup-<version>.exe
 OutputDir=dist\installer
-OutputBaseFilename=CashControl_Setup_{#AppVersion}{#OutputSuffix}
+OutputBaseFilename=CashControl{#NameSuffix}-setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
@@ -73,14 +78,21 @@ Name: "startmenuicon"; Description: "Создать ярлык в меню Пу�
 ;     sessions stay untouched across updates;
 ; NOTE: do NOT run the portable exe from dist\CashControl before compiling -
 ; it creates data\ with wizard_completed=true inside the payload.
-Source: "{#SourceDir}\*"; Excludes: "*.pyc,soft\SshHostKeys,soft\Sessions,soft\Proxies,soft\reinstall,soft\cc-updater*,data\*,logs\*,data,logs,collectors\*,collectors"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Общая часть (exe, бинарники, иконки, темы). Служебные папки и
+; пользовательские данные не входят — они разделяются по профилю ниже.
+Source: "{#SourceDir}\*"; Excludes: "*.pyc,collectors\*,commands\*,cash_types\*,soft\*,data\*,logs\*,collectors,commands,cash_types,soft,data,logs"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-; Коллекторы зависят от профиля сборки (см. PublicRelease вверху).
-#ifdef PublicRelease
-Source: "{#SourceDir}\collectors\public\*"; DestDir: "{app}\collectors"; Flags: ignoreversion recursesubdirs createallsubdirs
+#if Variant == "public"
+; Публичная сборка: только пустые папки с шаблонами/README для наполнения пользователем
 Source: "{#SourceDir}\collectors\_template.toml.example"; DestDir: "{app}\collectors"; Flags: ignoreversion
+Source: "{#SourceDir}\commands\README.md"; DestDir: "{app}\commands"; Flags: ignoreversion
+Source: "{#SourceDir}\cash_types\README.txt"; DestDir: "{app}\cash_types"; Flags: ignoreversion
 #else
-Source: "{#SourceDir}\collectors\internal\*"; DestDir: "{app}\collectors"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Общая (внутренняя) сборка: всё под нас
+Source: "{#SourceDir}\collectors\*"; DestDir: "{app}\collectors"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\commands\*"; Excludes: "*.pyc"; DestDir: "{app}\commands"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\cash_types\*"; DestDir: "{app}\cash_types"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\soft\*"; Excludes: "SshHostKeys,Sessions,Proxies,reinstall,cc-updater*"; DestDir: "{app}\soft"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [Icons]

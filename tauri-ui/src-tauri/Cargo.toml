@@ -7,6 +7,10 @@ edition = "2021"
 name = "cashcontrol_tauri_lib"
 crate-type = ["lib"]
 
+[features]
+default = []
+public = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
