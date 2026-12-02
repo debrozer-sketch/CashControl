@@ -24,7 +24,7 @@ label = "DNS (БД)"
 fallback = ""
 hide_if_empty = true
 hidden = true
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] || exit 0; R=$(\"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_key || '=' || property_value FROM sales_management_properties WHERE property_key IN ('DNS1','DNS2');\" 2>/dev/null); OUT=\"\"; echo \"$R\" | grep -q \"DNS1=77.88.8.8\" || OUT=\"нет DNS1=77.88.8.8\"; echo \"$R\" | grep -q \"DNS2=192.168.0.254\" || OUT=\"$OUT нет DNS2=192.168.0.254\"; if [ -z \"$OUT\" ]; then echo ok; else echo \"$OUT\"; fi"
+command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] || exit 0; R=$(\"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_key || '=' || property_value FROM sales_management_properties WHERE property_key IN ('DNS1','DNS2');\" 2>/dev/null); if echo \"$R\" | grep -q \"DNS1=77.88.8.8\" && echo \"$R\" | grep -q \"DNS2=192.168.0.254\"; then echo ok; else V1=$(echo \"$R\" | grep -o '^DNS1=.*' | cut -d= -f2-); V2=$(echo \"$R\" | grep -o '^DNS2=.*' | cut -d= -f2-); echo \"DNS1=$V1, DNS2=$V2 (нужно 77.88.8.8 и 192.168.0.254)\"; fi"
 
 [[fields]]
 key = "qrid"
@@ -46,7 +46,7 @@ op = "not_contains"
 value = "ok"
 target_section = "Проблемы"
 label = "DNS"
-message = "DNS в БД: {value} (ожидается 77.88.8.8, 192.168.0.254)"
+message = "DNS в БД: {value}"
 severity = "warning"
 cash_types = ["pos", "touch", "sco", "sco3"]
 fix_label = "Исправить"

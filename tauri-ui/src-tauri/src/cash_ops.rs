@@ -416,41 +416,41 @@ fn resolve_cash_type_dynamic(app_root: &Path, modules_xml: &str) -> String {
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
-struct CustomCollectorMeta {
-    id: String,
-    section: String,
-    order: i32,
-    cash_types: Vec<String>,
+pub struct CustomCollectorMeta {
+    pub id: String,
+    pub section: String,
+    pub order: i32,
+    pub cash_types: Vec<String>,
 }
 
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
-struct CustomFieldDef {
-    key: String,
-    label: String,
-    command: String,
-    fallback: String,
-    hide_if_empty: bool,
-    hidden: bool,
-    cash_types: Vec<String>,
-    map: std::collections::HashMap<String, String>,
+pub struct CustomFieldDef {
+    pub key: String,
+    pub label: String,
+    pub command: String,
+    pub fallback: String,
+    pub hide_if_empty: bool,
+    pub hidden: bool,
+    pub cash_types: Vec<String>,
+    pub map: std::collections::HashMap<String, String>,
 }
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
-struct CustomRuleDef {
-    key: String,
-    op: String,
-    value: String,
-    target_section: String,
-    label: String,
-    message: String,
-    severity: String,
-    fix_label: String,
-    fix_command: String,
-    fix_confirm: bool,
-    cash_types: Vec<String>,
+pub struct CustomRuleDef {
+    pub key: String,
+    pub op: String,
+    pub value: String,
+    pub target_section: String,
+    pub label: String,
+    pub message: String,
+    pub severity: String,
+    pub fix_label: String,
+    pub fix_command: String,
+    pub fix_confirm: bool,
+    pub cash_types: Vec<String>,
 }
 
 #[derive(serde::Deserialize, Default, Clone)]
@@ -461,6 +461,16 @@ struct CustomCollectorFile {
     rules: Vec<CustomRuleDef>,
     // Обратная совместимость со старыми [[rule]]
     rule: Vec<CustomRuleDef>,
+}
+
+/// Отладочный доступ к структурам коллектора (examples/tomlcheck).
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct CustomCollectorFileDebug {
+    pub collector: CustomCollectorMeta,
+    pub fields: Vec<CustomFieldDef>,
+    pub rules: Vec<CustomRuleDef>,
+    pub rule: Vec<CustomRuleDef>,
 }
 
 fn load_custom_collector_files(app_root: &Path) -> Vec<(String, CustomCollectorFile)> {
