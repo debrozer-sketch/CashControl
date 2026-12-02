@@ -134,6 +134,37 @@ function renderTabs() {
       e.stopPropagation();
       openTabContextMenu(ip, e.clientX, e.clientY);
     });
+    pill.draggable = true;
+    pill.ondragstart = (e) => {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", ip);
+      pill.classList.add("dragging");
+    };
+    pill.ondragend = () => {
+      pill.classList.remove("dragging");
+      for (const el of tabsList.querySelectorAll(".drag-over")) {
+        el.classList.remove("drag-over");
+      }
+    };
+    pill.ondragover = (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      pill.classList.add("drag-over");
+    };
+    pill.ondragleave = () => pill.classList.remove("drag-over");
+    pill.ondrop = (e) => {
+      e.preventDefault();
+      pill.classList.remove("drag-over");
+      const fromIp = e.dataTransfer.getData("text/plain");
+      if (!fromIp || fromIp === ip) return;
+      const fromIdx = state.tabs.indexOf(fromIp);
+      const toIdx = state.tabs.indexOf(ip);
+      if (fromIdx < 0 || toIdx < 0) return;
+      state.tabs.splice(fromIdx, 1);
+      state.tabs.splice(toIdx, 0, fromIp);
+      persistSessions();
+      renderTabs();
+    };
 
     const dot = document.createElement("span");
     const st = state.tabStatus[ip] || "connecting";
@@ -162,6 +193,17 @@ function renderTabs() {
   }
   renderWorkspace();
 }
+
+tabsList.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.deltaY !== 0) {
+      e.preventDefault();
+      tabsList.scrollLeft += e.deltaY;
+    }
+  },
+  { passive: false }
+);
 
 const topbarBox = document.getElementById("topbarBox");
 const btnToggleToolbar = document.getElementById("btnToggleToolbar");

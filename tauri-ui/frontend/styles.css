@@ -202,27 +202,119 @@ html, body {
   overflow: hidden;
 }
 
+/* ── Вкладки (папочный стиль, перетекающий в тулбар) ──── */
 .tab-strip {
-  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 6px 10px 0 10px;
   background: transparent;
-  border: none;
+  border-bottom: 1px solid var(--border-primary);
+  position: relative;
 }
-.tab-strip::after {
+
+.tabs-scroll {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-top: 2px;
+}
+.tabs-scroll::-webkit-scrollbar { display: none; }
+
+.tab-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px 7px 12px;
+  margin-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
+  border: 1px solid transparent;
+  border-bottom: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  user-select: none;
+  flex-shrink: 0;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.tab-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tab-pill.active {
+  z-index: 2;
+  margin-bottom: -1px;
+  padding-bottom: 8px;
+  background: var(--bg-topbar);
+  border-color: var(--border-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Вогнутые "ушки", перетекающие в панель инструментов */
+.tab-pill.active::before,
+.tab-pill.active::after {
   content: "";
   position: absolute;
-  left: 14px;
-  right: 14px;
   bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
-  transition: opacity 0.2s ease;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
 }
-.topbar-box.collapsed .tab-strip::after {
+.tab-pill.active::before {
+  left: -10px;
+  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--bg-topbar) 10px);
+}
+.tab-pill.active::after {
+  right: -10px;
+  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--bg-topbar) 10px);
+}
+
+.tab-pill.dragging {
+  opacity: 0.45;
+}
+.tab-pill.drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+/* Кнопка ×: всегда видна на активной, на остальных — при наведении */
+.tab-close {
+  margin-left: 2px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 14px;
+  line-height: 1;
   opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.tab-pill.active .tab-close,
+.tab-pill:hover .tab-close {
+  opacity: 0.65;
+  pointer-events: auto;
+}
+.tab-close:hover {
+  opacity: 1 !important;
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
 }
 
 .toolbar-toggle-btn {
@@ -250,49 +342,6 @@ html, body {
 .topbar-box.collapsed .toolbar-toggle-btn svg {
   transform: rotate(180deg);
 }
-
-.tabs-scroll {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-}
-
-.tab-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--radius-control);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-primary);
-  color: var(--text-primary);
-  cursor: pointer;
-  font-size: 13px;
-  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-}
-.tab-pill:hover {
-  background: var(--bg-hover);
-}
-.tab-pill.active {
-  border-color: var(--accent);
-  box-shadow: 0 0 10px var(--accent-glow);
-  font-weight: 600;
-}
-
-.tab-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--success);
-}
-
-.tab-close {
-  margin-left: 6px;
-  opacity: 0.6;
-  font-size: 14px;
-}
-.tab-close:hover { opacity: 1; color: var(--error); }
 
 .tab-add-btn {
   width: 28px;
@@ -396,16 +445,8 @@ html, body {
   50% { background-size: 126% 126%; background-position: 100% 60%; }
 }
 
-@keyframes viceTabPulse {
-  0%, 100% { box-shadow: 0 0 8px var(--accent-glow); }
-  50% { box-shadow: 0 0 16px var(--accent-glow), 0 0 6px color-mix(in srgb, var(--accent-secondary) 45%, transparent); }
-}
-
 html[data-theme^="vice"] .window-frame {
   animation: viceBreathBg 14s ease-in-out infinite;
-}
-html[data-theme^="vice"] .tab-pill.active {
-  animation: viceTabPulse 5s ease-in-out infinite;
 }
 html[data-theme^="vice"] .info-card,
 html[data-theme^="vice"] .tab-pill,
