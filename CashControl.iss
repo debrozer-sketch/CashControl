@@ -99,8 +99,10 @@ Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoes
 Filename: "{app}\{#AppExeName}"; Description: "Запустить {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Remove logs on uninstall — settings (data/) are kept
 Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\data"
+Type: filesandordirs; Name: "{localappdata}\ru.cashcontrol.desktop"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 // AppUserModelID для ярлыков. Панель задач связывает закреплённый ярлык с
