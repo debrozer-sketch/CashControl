@@ -1,4 +1,4 @@
-# Внутренний коллектор: Loymax, DNS, QRID, ранги оплат + правила
+# Внутренний коллектор: Loymax, DNS, QRID + правила
 [collector]
 id = "internal_other"
 section = "Прочее"
@@ -40,16 +40,6 @@ hide_if_empty = true
 hidden = true
 command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'retailOnlyDrawerClose';\" 2>/dev/null"
 
-[[fields]]
-key = "ranks"
-label = "Ранги оплат"
-fallback = ""
-hide_if_empty = true
-cash_types = ["sco3"]
-command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); [ -n \"$PSQL\" ] && \"$PSQL\" -U postgres -d catalog -t -A -c \"SELECT property_value FROM sales_management_properties WHERE property_key = 'paymentTypeRanks';\" 2>/dev/null"
-
-# ── Правила ──
-
 [[rules]]
 key = "db_dns"
 op = "not_contains"
@@ -84,13 +74,3 @@ cash_types = ["pos", "touch", "sco", "sco3"]
 fix_label = "Исправить"
 fix_confirm = true
 fix_command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"UPDATE sales_management_properties SET property_value = 'false' WHERE property_key = 'retailOnlyDrawerClose';\""
-
-[[rules]]
-key = "ranks"
-op = "empty"
-value = ""
-target_section = "Проблемы"
-label = "Ранги оплат"
-message = "paymentTypeRanks не задан в БД catalog"
-severity = "warning"
-cash_types = ["sco3"]
