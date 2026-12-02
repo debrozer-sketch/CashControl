@@ -1,5 +1,44 @@
 import { Button, ComboBox, CheckBox, ListView, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
-import { Pal, MenuEntry, Toast, ProfileRow } from "theme.slint";
+import { Pal, MenuEntry, Toast, ProfileRow, Tips } from "theme.slint";
+import { IconBtn } from "widgets.slint";
+
+component EdChip inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 26px;
+    width: t.preferred-width + 16px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.active ? Pal.accent : Pal.sep;
+    background: !root.enabled ? transparent
+              : root.active ? Pal.accent.with-alpha(0.16)
+              : ta.has-hover ? Pal.bg3 : Pal.bg;
+    t := Text {
+        text: root.label;
+        color: !root.enabled ? Pal.sub : root.active ? Pal.accent : Pal.fg;
+        font-size: 11px;
+        font-weight: root.active ? 600 : 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { Tips.text = ""; root.clicked(); }
+        changed has-hover => { if (!self.has-hover) { Tips.text = ""; } }
+    }
+    Timer {
+        interval: 600ms;
+        running: ta.has-hover && root.tip != "";
+        triggered => {
+            Tips.text = root.tip;
+            Tips.x = root.absolute-position.x;
+            Tips.y = root.absolute-position.y + root.height + 4px;
+        }
+    }
+}
 
 component Modal inherits Rectangle {
     in property <length> card-w: 460px;
@@ -285,7 +324,7 @@ export component ViewerDialog inherits Modal {
                 }
             }
             Text { text: root.notice; color: Pal.sub; font-size: 12px; visible: root.notice != ""; }
-            // Верхняя панель инструментов редактора (в стиле Notepad++)
+            // Единая иконочная панель управления редактором
             Rectangle {
                 height: 36px;
                 border-radius: 8px;
@@ -294,71 +333,96 @@ export component ViewerDialog inherits Modal {
                 border-color: Pal.sep;
 
                 HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
+                    padding: 5px;
                     spacing: 4px;
                     alignment: start;
 
-                    if root.editable : Button {
-                        text: "Сохранить";
-                        primary: root.dirty;
+                    if root.editable : EdChip {
+                        label: "Сохранить";
+                        tip: "Сохранить файл на кассу (Ctrl+S)";
+                        active: root.dirty;
                         enabled: root.dirty;
                         clicked => { root.save(); }
                     }
-                    if !root.editable : Button {
-                        text: "Править";
-                        primary: true;
+                    if !root.editable : IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/pencil.svg");
+                        tip: "Переключить в режим редактирования";
                         clicked => { root.editable = true; }
                     }
-                    Button { text: "Обновить"; clicked => { root.refresh(); } }
-                    Button { text: "Копировать"; clicked => { root.copy(); } }
 
-                    Rectangle { width: 1px; height: 20px; y: 8px; background: Pal.sep; }
-
-                    Button {
-                        text: "Найти / Заменить";
-                        primary: root.replace-open;
+                    IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/refresh.svg");
+                        tip: "Перечитать файл";
+                        clicked => { root.refresh(); }
+                    }
+                    IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/copy.svg");
+                        tip: "Копировать весь текст в буфер";
+                        clicked => { root.copy(); }
+                    }
+                    IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/filter.svg");
+                        tip: "Найти и заменить (Ctrl+F)";
+                        checked: root.replace-open;
                         clicked => { root.replace-open = !root.replace-open; }
                     }
 
-                    if root.editable : Button {
-                        text: "JSON";
+                    if root.editable : Rectangle { width: 1px; height: 18px; y: 4px; background: Pal.sep; }
+
+                    if root.editable : IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/code.svg");
+                        tip: "Форматировать JSON";
                         clicked => { root.format-json(); }
                     }
-                    if root.editable : Button {
-                        text: "Trim";
+                    if root.editable : IconBtn {
+                        width: 26px; height: 26px;
+                        icon: @image-url("icons/compare.svg");
+                        tip: "Удалить хвостовые пробелы (Trim)";
                         clicked => { root.trim-trailing(); }
                     }
 
                     Rectangle { horizontal-stretch: 1; }
 
-                    // Размер шрифта A- / A+
-                    Button {
-                        text: "A-";
+                    EdChip {
+                        label: "A-";
+                        tip: "Уменьшить шрифт";
                         clicked => { root.editor-font-px = max(10, root.editor-font-px - 1); }
                     }
-                    Button {
-                        text: "A+";
+                    EdChip {
+                        label: root.editor-font-px + "px";
+                        tip: "Сбросить размер шрифта (13px)";
+                        clicked => { root.editor-font-px = 13; }
+                    }
+                    EdChip {
+                        label: "A+";
+                        tip: "Увеличить шрифт";
                         clicked => { root.editor-font-px = min(24, root.editor-font-px + 1); }
                     }
 
-                    Rectangle { width: 1px; height: 20px; y: 8px; background: Pal.sep; }
+                    Rectangle { width: 1px; height: 18px; y: 4px; background: Pal.sep; }
 
-                    // Чипы кодировки, EOL и переноса
-                    Button {
-                        text: root.enc-idx == 0 ? "UTF-8"
-                            : root.enc-idx == 1 ? "UTF-8 BOM"
-                            : root.enc-idx == 2 ? "Win-1251"
-                            : root.enc-idx == 3 ? "CP866" : "KOI8-R";
+                    EdChip {
+                        label: root.enc-idx == 0 ? "UTF-8"
+                             : root.enc-idx == 1 ? "UTF-8 BOM"
+                             : root.enc-idx == 2 ? "Win-1251"
+                             : root.enc-idx == 3 ? "CP866" : "KOI8-R";
+                        tip: "Сменить кодировку файла";
                         clicked => { root.cycle-encoding(); }
                     }
-                    Button {
-                        text: root.crlf ? "CRLF" : "LF";
+                    EdChip {
+                        label: root.crlf ? "CRLF" : "LF";
+                        tip: "Переключить окончания строк (LF / CRLF)";
                         clicked => { root.toggle-eol(); }
                     }
-                    Button {
-                        text: "Перенос";
-                        primary: root.word-wrap;
+                    EdChip {
+                        label: "Перенос";
+                        tip: "Перенос длинных строк";
+                        active: root.word-wrap;
                         clicked => { root.word-wrap = !root.word-wrap; }
                     }
                 }
