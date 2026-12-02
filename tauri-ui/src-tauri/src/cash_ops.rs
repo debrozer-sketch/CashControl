@@ -353,7 +353,9 @@ pub async fn connect_ssh(host: &str, data_dir: &Path) -> Result<SshSession, Stri
 
 fn resolve_cash_type(modules_xml: &str) -> &'static str {
     let low = modules_xml.to_ascii_lowercase();
-    if low.contains("sco-v3") || low.contains("scov3") {
+    // Порядок важен: sco3-признаки проверяются раньше общего "sco"
+    // (productType="SCO3", module_name="sco-v3", алиасы sco3/sco_v3/scov3).
+    if low.contains("sco3") || low.contains("sco-v3") || low.contains("scov3") {
         "sco3"
     } else if low.contains("touch") {
         "touch"
