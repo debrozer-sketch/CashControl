@@ -510,8 +510,7 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   border-color: var(--accent);
   color: var(--accent);
 }
-.tile-btn[data-action="refresh"].is-busy svg path {
-  transform-box: view-box;
+.tile-btn[data-action="refresh"].is-busy svg g {
   transform-origin: 12px 12px;
   animation: tileSpin 1s linear infinite;
 }
