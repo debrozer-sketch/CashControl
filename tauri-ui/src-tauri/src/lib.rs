@@ -262,6 +262,10 @@ fn ensure_default_themes(dir: &Path) {
   "is_light": true,
   "tokens": {
     "--bg-primary": "#FFF5EF",
+    "--app-bg": "radial-gradient(circle at 86% 14%, rgba(255, 198, 128, 0.62) 0%, rgba(232, 78, 135, 0.22) 38%, transparent 68%), radial-gradient(circle at 12% 88%, rgba(38, 157, 155, 0.18) 0%, transparent 56%), linear-gradient(135deg, #DDE3F6 0%, #F5D5DC 46%, #FDE2C8 100%)",
+    "--shadow-card": "0 3px 12px rgba(88, 52, 74, 0.07)",
+    "--sunset-gradient": "linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)",
+    "--neon-display": "block",
     "--bg-rail": "rgba(255, 249, 246, 0.92)",
     "--bg-topbar": "rgba(252, 236, 232, 0.88)",
     "--bg-topbar-solid": "#FCECE8",
@@ -294,6 +298,10 @@ fn ensure_default_themes(dir: &Path) {
   "is_light": false,
   "tokens": {
     "--bg-primary": "#100D19",
+    "--app-bg": "radial-gradient(ellipse 62% 52% at 90% 10%, rgba(255, 77, 157, 0.09) 0%, transparent 64%), radial-gradient(ellipse 58% 48% at 10% 92%, rgba(69, 229, 220, 0.07) 0%, transparent 62%), #100D19",
+    "--shadow-card": "0 4px 16px rgba(6, 4, 14, 0.42)",
+    "--sunset-gradient": "linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%)",
+    "--neon-display": "block",
     "--bg-rail": "#171323",
     "--bg-topbar": "#191426",
     "--bg-topbar-solid": "#191426",
