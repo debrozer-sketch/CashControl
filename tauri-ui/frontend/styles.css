@@ -880,7 +880,7 @@ html[data-theme^="vice"] .info-card h3 {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  padding: 3px 6px;
+  padding: 1px 6px;
   margin: 0;
   font-size: 12.5px;
   cursor: pointer;
