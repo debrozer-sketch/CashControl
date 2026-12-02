@@ -407,7 +407,7 @@ async fn collect_cash_info(ip: String) -> cash_ops::CashInfoResponse {
 
 #[tauri::command]
 async fn exec_cash_action(ip: String, action: String) -> Result<String, String> {
-    cash_ops::exec_cash_action(&ip, &action, &data_dir()).await
+    cash_ops::exec_cash_action(&ip, &action, &data_dir(), &app_root()).await
 }
 
 #[tauri::command]

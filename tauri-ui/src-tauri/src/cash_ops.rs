@@ -140,6 +140,10 @@ pub struct UiRowDto {
     pub fix: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alias_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_confirm: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -528,6 +532,143 @@ fn eval_rule_op(op: &str, actual: Option<&str>, expected: &str) -> bool {
     }
 }
 
+// ── Универсальный конструктор коллекторов (collectors/*.toml, новый формат) ──
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct CustomCollectorMeta {
+    id: String,
+    section: String,
+    order: i32,
+    cash_types: Vec<String>,
+}
+
+fn custom_default_order() -> i32 {
+    50
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct CustomFieldDef {
+    key: String,
+    label: String,
+    command: String,
+    fallback: String,
+    hide_if_empty: bool,
+    map: std::collections::HashMap<String, String>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct CustomRuleDef {
+    key: String,
+    op: String,
+    value: String,
+    target_section: String,
+    label: String,
+    message: String,
+    severity: String,
+    fix_label: String,
+    fix_command: String,
+    fix_confirm: bool,
+    cash_types: Vec<String>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct CustomCollectorFile {
+    collector: CustomCollectorMeta,
+    fields: Vec<CustomFieldDef>,
+    rules: Vec<CustomRuleDef>,
+    // Обратная совместимость со старыми [[rule]]
+    rule: Vec<CustomRuleDef>,
+}
+
+fn load_custom_collector_files(app_root: &Path) -> Vec<(String, CustomCollectorFile)> {
+    let dir = app_root.join("collectors");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("toml") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.starts_with('_'))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let fname = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(parsed) = toml::from_str::<CustomCollectorFile>(&raw) else {
+            continue;
+        };
+        // Старый формат (collector.name/group без id) обрабатывается легаси-движком
+        if parsed.collector.id.trim().is_empty() {
+            continue;
+        }
+        out.push((fname, parsed));
+    }
+    out.sort_by(|a, b| {
+        a.1.collector
+            .order
+            .cmp(&b.1.collector.order)
+            .then(a.0.cmp(&b.0))
+    });
+    out
+}
+
+fn custom_eval_rule_op(actual: &str, op: &str, expected: &str) -> bool {
+    let a = actual.trim();
+    let e = expected.trim();
+    match op.trim() {
+        "==" => a == e,
+        "!=" => a != e,
+        "contains" => a.contains(e),
+        "not_contains" => !a.contains(e),
+        "starts_with" => a.starts_with(e),
+        "ends_with" => a.ends_with(e),
+        "empty" | "is_null" => a.is_empty() || a == "—",
+        "not_empty" | "not_null" => !a.is_empty() && a != "—",
+        ">" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x > y)
+            .unwrap_or(false),
+        "<" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x < y)
+            .unwrap_or(false),
+        ">=" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x >= y)
+            .unwrap_or(false),
+        "<=" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x <= y)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 fn extract_sw_version(modules_xml: &str) -> Option<String> {
     let open = modules_xml.find('<')?;
     let end = modules_xml[open..].find('>')? + open;
@@ -680,7 +821,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                         v: err,
                         cls: "warning".into(),
                         fix: None,
-                        alias_key: None,
+                        alias_key: None, fix_label: None, fix_confirm: None,
                     }],
                 }],
             };
@@ -712,8 +853,61 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
 
     let mut facts: HashMap<(String, String), String> = HashMap::new();
     let used_pw = session.successful_password_async().await.unwrap_or_default();
-    facts.insert(("connection".into(), "ssh_password_used".into()), used_pw);
+    facts.insert(("connection".into(), "ssh_password_used".into()), used_pw.clone());
     facts.insert(("cash".into(), "type".into()), cash_type.clone());
+
+    // ── Новый универсальный движок: батч всех полей одним SSH-запросом ──
+    let custom_files = load_custom_collector_files(app_root);
+    let mut custom_raw: HashMap<String, String> = HashMap::new();
+    let mut batch_fields: Vec<(&CustomFieldDef, String)> = Vec::new(); // (field, fname)
+    for (fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        for field in &file.fields {
+            if field.command.trim().is_empty() {
+                continue;
+            }
+            batch_fields.push((field, fname.clone()));
+        }
+    }
+    if !batch_fields.is_empty() {
+        let mut script = String::new();
+        for (i, (field, _)) in batch_fields.iter().enumerate() {
+            script.push_str(&format!(
+                "echo '===CC_F_{i}==='; ( {} ) 2>/dev/null\n",
+                field.command.trim()
+            ));
+        }
+        if let Ok(out) = session.exec(&script, Some(Duration::from_secs(20))).await {
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            for (i, (field, _)) in batch_fields.iter().enumerate() {
+                let marker = format!("===CC_F_{i}===");
+                let next_marker = format!("===CC_F_{}===", i + 1);
+                let chunk = match text.find(&marker) {
+                    Some(pos) => {
+                        let rest = &text[pos + marker.len()..];
+                        match rest.find(&next_marker) {
+                            Some(end) => rest[..end].to_string(),
+                            None => rest.to_string(),
+                        }
+                    }
+                    None => String::new(),
+                };
+                let val = chunk.trim().to_string();
+                custom_raw.insert(field.key.trim().to_string(), val);
+            }
+        }
+    }
+    custom_raw.insert("ip".into(), ip.to_string());
+    custom_raw.insert("cash_type".into(), cash_type.clone());
+    custom_raw.insert("ssh_password_used".into(), used_pw.clone());
 
     let mut custom_rows: Vec<(String, UiRowDto)> = Vec::new();
     let collectors_dir = app_root.join("collectors");
@@ -770,7 +964,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                     v: val,
                     cls: "".into(),
                     fix: None,
-                    alias_key: None,
+                    alias_key: None, fix_label: None, fix_confirm: None,
                 };
                 custom_rows.push((meta.group.trim().to_string(), row));
             }
@@ -785,7 +979,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         v: ip.to_string(),
         cls: "".into(),
         fix: None,
-        alias_key: None,
+        alias_key: None, fix_label: None, fix_confirm: None,
     }];
 
     let cash_type = cash_type.as_str();
@@ -794,7 +988,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         v: cash_type.to_string(),
         cls: "".into(),
         fix: None,
-        alias_key: None,
+        alias_key: None, fix_label: None, fix_confirm: None,
     });
     if let Some(ver) = extract_sw_version(mod_part) {
         kassa_rows.push(UiRowDto {
@@ -802,14 +996,14 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: ver,
             cls: "".into(),
             fix: None,
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     }
 
     if let Ok(out) = &probe_res {
         let probe = cc_info::probe::parse(&String::from_utf8_lossy(&out.stdout));
         if let Some(cpu) = probe.cpu_model {
-            kassa_rows.push(UiRowDto { k: "Процессор".into(), v: cpu, cls: "".into(), fix: None, alias_key: None });
+            kassa_rows.push(UiRowDto { k: "Процессор".into(), v: cpu, cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
         }
         if let Some(os_t) = probe.os_type {
             let os_v = probe.os_version.unwrap_or_default();
@@ -818,7 +1012,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                 v: format!("{os_t} {os_v}").trim().to_string(),
                 cls: "".into(),
                 fix: None,
-                alias_key: None,
+                alias_key: None, fix_label: None, fix_confirm: None,
             });
         }
     }
@@ -827,12 +1021,12 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
     let user_aliases = aliases_list(data_dir);
     let fr_part = section_between(&extra_text, "===FR===", Some("===PINPAD==="));
     if let Some(fr) = parse_fr(fr_part) {
-        hw_rows.push(UiRowDto { k: "ФР подключён".into(), v: apply_alias(&user_aliases, "hw:fr:", fr), cls: "".into(), fix: None, alias_key: Some("hw:fr:".into()) });
+        hw_rows.push(UiRowDto { k: "ФР подключён".into(), v: apply_alias(&user_aliases, "hw:fr:", fr), cls: "".into(), fix: None, alias_key: Some("hw:fr:".into()), fix_label: None, fix_confirm: None });
     }
     let pinpad_part = section_between(&extra_text, "===PINPAD===", Some("===DBDNS==="));
     let mut bank_enable_usb = false;
     if let Some((bank, en_usb)) = parse_pinpad(pinpad_part) {
-        hw_rows.push(UiRowDto { k: "Банк".into(), v: apply_alias(&user_aliases, "hw:bank:", bank), cls: "".into(), fix: None, alias_key: Some("hw:bank:".into()) });
+        hw_rows.push(UiRowDto { k: "Банк".into(), v: apply_alias(&user_aliases, "hw:bank:", bank), cls: "".into(), fix: None, alias_key: Some("hw:bank:".into()), fix_label: None, fix_confirm: None });
         bank_enable_usb = en_usb;
     }
 
@@ -858,7 +1052,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                     }
                 }
                 let lbl = if multi { format!("Сканер N{}", i + 1) } else { "Сканер".into() };
-                hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key) });
+                hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key), fix_label: None, fix_confirm: None });
             }
         }
         for key in ["scales_shtrih", "scales_massa", "scales"] {
@@ -878,21 +1072,21 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                             }
                         }
                         let lbl = if multi { format!("Весы N{}", i + 1) } else { "Весы".into() };
-                        hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key) });
+                        hw_rows.push(UiRowDto { k: lbl, v: apply_alias(&user_aliases, &key, val), cls: "".into(), fix: None, alias_key: Some(key), fix_label: None, fix_confirm: None });
                     }
                     break;
                 }
             }
         }
         if let Some(disp) = hw.get("display").and_then(|x| parse_display(x)) {
-            hw_rows.push(UiRowDto { k: "Дисплей покупателя".into(), v: apply_alias(&user_aliases, "hw:display:", disp), cls: "".into(), fix: None, alias_key: Some("hw:display:".into()) });
+            hw_rows.push(UiRowDto { k: "Дисплей покупателя".into(), v: apply_alias(&user_aliases, "hw:display:", disp), cls: "".into(), fix: None, alias_key: Some("hw:display:".into()), fix_label: None, fix_confirm: None });
         }
         if let Some(kb) = hw.get("keyboard").and_then(|x| xml_prop(x, "localizedName")) {
-            hw_rows.push(UiRowDto { k: "Клавиатура".into(), v: apply_alias(&user_aliases, "hw:kb:", kb), cls: "".into(), fix: None, alias_key: Some("hw:kb:".into()) });
+            hw_rows.push(UiRowDto { k: "Клавиатура".into(), v: apply_alias(&user_aliases, "hw:kb:", kb), cls: "".into(), fix: None, alias_key: Some("hw:kb:".into()), fix_label: None, fix_confirm: None });
         }
     }
     if hw_rows.is_empty() {
-        hw_rows.push(UiRowDto { k: "Оборудование".into(), v: "нет данных".into(), cls: "muted".into(), fix: None, alias_key: None });
+        hw_rows.push(UiRowDto { k: "Оборудование".into(), v: "нет данных".into(), cls: "muted".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
     }
 
     let mut other_rows = Vec::new();
@@ -900,7 +1094,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
 
     let loy_part = section_between(&extra_text, "===LOY===", Some("===QRID==="));
     if let Some(login) = loy_part.lines().find_map(|l| l.trim().strip_prefix("loymax.login=")) {
-        other_rows.push(UiRowDto { k: "Loymax".into(), v: login.trim().to_string(), cls: "".into(), fix: None, alias_key: None });
+        other_rows.push(UiRowDto { k: "Loymax".into(), v: login.trim().to_string(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
     }
 
     let dns_part = section_between(&extra_text, "===DNS===", Some("===LOY==="));
@@ -911,7 +1105,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         .map(str::trim)
         .collect();
     let dns_str = if servers.is_empty() { "не заданы".to_string() } else { servers.join(", ") };
-    other_rows.push(UiRowDto { k: "DNS".into(), v: dns_str.clone(), cls: "".into(), fix: None, alias_key: None });
+    other_rows.push(UiRowDto { k: "DNS".into(), v: dns_str.clone(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
 
     let mut db_dns1 = "";
     let mut db_dns2 = "";
@@ -934,7 +1128,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: msg,
             cls: "warning".into(),
             fix: Some("fix_dns".into()),
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     }
 
@@ -946,7 +1140,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: "cashLinkQrId пустой".into(),
             cls: "muted".into(),
             fix: None,
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     } else {
         other_rows.push(UiRowDto {
@@ -954,7 +1148,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: qrid.trim().to_string(),
             cls: "".into(),
             fix: None,
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     }
     if bank_enable_usb {
@@ -963,7 +1157,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: "EnableUSB=1".into(),
             cls: "warning".into(),
             fix: None,
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     }
 
@@ -974,7 +1168,7 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
             v: "retailOnlyDrawerClose=true (возможна ошибка «Закройте денежный ящик»)".into(),
             cls: "warning".into(),
             fix: Some("fix_drawer_close".into()),
-            alias_key: None,
+            alias_key: None, fix_label: None, fix_confirm: None,
         });
     }
 
@@ -986,10 +1180,10 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                 v: "paymentTypeRanks не задан в БД catalog".into(),
                 cls: "warning".into(),
                 fix: None,
-                alias_key: None,
+                alias_key: None, fix_label: None, fix_confirm: None,
             });
         } else {
-            other_rows.push(UiRowDto { k: "Ранги оплат".into(), v: ranks_part.to_string(), cls: "".into(), fix: None, alias_key: None });
+            other_rows.push(UiRowDto { k: "Ранги оплат".into(), v: ranks_part.to_string(), cls: "".into(), fix: None, alias_key: None, fix_label: None, fix_confirm: None });
         }
     }
 
@@ -1042,8 +1236,152 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
                         v: msg,
                         cls,
                         fix: None,
-                        alias_key: None,
+                        alias_key: None, fix_label: None, fix_confirm: None,
                     });
+                }
+            }
+        }
+    }
+
+    let mut custom_section_rows: Vec<(i32, String, Vec<UiRowDto>)> = Vec::new();
+    for (fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        let section = if file.collector.section.trim().is_empty() {
+            "Прочее"
+        } else {
+            file.collector.section.trim()
+        };
+        let mut rows: Vec<UiRowDto> = Vec::new();
+        for field in &file.fields {
+            let raw = custom_raw
+                .get(field.key.trim())
+                .cloned()
+                .unwrap_or_default();
+            if field.hide_if_empty && raw.trim().is_empty() {
+                continue;
+            }
+            let val = if raw.trim().is_empty() {
+                field.fallback.clone()
+            } else {
+                raw.clone()
+            };
+            let mapped = field
+                .map
+                .get(&val)
+                .cloned()
+                .unwrap_or(val);
+            rows.push(UiRowDto {
+                k: if field.label.trim().is_empty() {
+                    field.key.trim().to_string()
+                } else {
+                    field.label.trim().to_string()
+                },
+                v: mapped,
+                cls: String::new(),
+                fix: None,
+                alias_key: None,
+                fix_label: None,
+                fix_confirm: None,
+            });
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        match section {
+            "Касса" => kassa_rows.append(&mut rows),
+            "Оборудование" => hw_rows.append(&mut rows),
+            "Проблемы" => problem_rows.append(&mut rows),
+            "Прочее" | "" => other_rows.append(&mut rows),
+            other => custom_section_rows.push((
+                file.collector.order,
+                other.to_string(),
+                rows,
+            )),
+        }
+    }
+
+    // ── Правила нового движка ──
+    for (fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        let all_rules: Vec<&CustomRuleDef> =
+            file.rules.iter().chain(file.rule.iter()).collect();
+        for (ridx, rule) in all_rules.into_iter().enumerate() {
+            if rule.key.trim().is_empty() {
+                continue;
+            }
+            if !rule.cash_types.is_empty()
+                && !rule.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
+                continue;
+            }
+            let actual = custom_raw
+                .get(rule.key.trim())
+                .map(String::as_str)
+                .unwrap_or("");
+            if custom_eval_rule_op(actual, &rule.op, &rule.value) {
+                let msg = rule.message.replace("{value}", actual);
+                let cls = if rule.severity == "error" {
+                    "error"
+                } else {
+                    "warning"
+                };
+                let has_fix = !rule.fix_command.trim().is_empty();
+                let row = UiRowDto {
+                    k: if rule.label.trim().is_empty() {
+                        rule.key.trim().to_string()
+                    } else {
+                        rule.label.trim().to_string()
+                    },
+                    v: msg,
+                    cls: cls.to_string(),
+                    fix: if has_fix {
+                        Some(format!("toml:{fname}:{ridx}"))
+                    } else {
+                        None
+                    },
+                    alias_key: None,
+                    fix_label: if has_fix && !rule.fix_label.trim().is_empty() {
+                        Some(rule.fix_label.trim().to_string())
+                    } else {
+                        None
+                    },
+                    fix_confirm: if has_fix {
+                        Some(rule.fix_confirm)
+                    } else {
+                        None
+                    },
+                };
+                match rule.target_section.trim() {
+                    "" | "Проблемы" => problem_rows.push(row),
+                    "Касса" => kassa_rows.push(row),
+                    "Оборудование" => hw_rows.push(row),
+                    "Прочее" => other_rows.push(row),
+                    other => {
+                        if let Some(entry) = custom_section_rows
+                            .iter_mut()
+                            .find(|(_, t, _)| t == other)
+                        {
+                            entry.2.push(row);
+                        } else {
+                            custom_section_rows.push((file.collector.order, other.to_string(), vec![row]));
+                        }
+                    }
                 }
             }
         }
@@ -1054,6 +1392,10 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
         UiSectionDto { title: "Оборудование".into(), rows: hw_rows },
         UiSectionDto { title: "Прочее".into(), rows: other_rows },
     ];
+    custom_section_rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, title, rows) in custom_section_rows {
+        sections.push(UiSectionDto { title, rows });
+    }
     if !problem_rows.is_empty() {
         sections.push(UiSectionDto { title: "Проблемы".into(), rows: problem_rows });
     }
@@ -1065,8 +1407,56 @@ pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> Ca
     }
 }
 
-pub async fn exec_cash_action(ip: &str, action: &str, data_dir: &Path) -> Result<String, String> {
+pub async fn exec_cash_action(
+    ip: &str,
+    action: &str,
+    data_dir: &Path,
+    app_root: &Path,
+) -> Result<String, String> {
     let session = connect_ssh(ip, data_dir).await?;
+    if let Some(rest) = action.strip_prefix("toml:") {
+        let parts: Vec<&str> = rest.splitn(2, ':').collect();
+        if parts.len() == 2 {
+            let fname = parts[0];
+            let ridx: usize = parts[1].parse().unwrap_or(usize::MAX);
+            let files = load_custom_collector_files(app_root);
+            if let Some((_, file)) = files.into_iter().find(|(n, _)| n == fname) {
+                let all_rules: Vec<CustomRuleDef> = file
+                    .rules
+                    .iter()
+                    .cloned()
+                    .chain(file.rule.iter().cloned())
+                    .collect();
+                if let Some(r) = all_rules.get(ridx) {
+                    if !r.fix_command.trim().is_empty() {
+                        let cmd = r.fix_command.replace("{ip}", ip);
+                        append_app_log(
+                            data_dir,
+                            "audit",
+                            "INFO",
+                            &format!("{ip}: действие {action}"),
+                        );
+                        let res = session.exec(&cmd, Some(Duration::from_secs(30))).await;
+                        session.disconnect().await;
+                        return match res {
+                            Ok(out) if out.exit_code == 0 => Ok(format!(
+                                "{action}: выполнено ({})",
+                                String::from_utf8_lossy(&out.stdout).trim()
+                            )),
+                            Ok(out) => Err(format!(
+                                "{action}: код {} ({})",
+                                out.exit_code,
+                                String::from_utf8_lossy(&out.stderr).trim()
+                            )),
+                            Err(e) => Err(format!("{action}: ошибка {e}")),
+                        };
+                    }
+                }
+            }
+        }
+        session.disconnect().await;
+        return Err(format!("Неизвестное toml-действие: {action}"));
+    }
     let (cmd, timeout_secs, ignore_dc) = match action {
         "restart" => ("cash restart".to_string(), 60, false),
         "reboot" => ("cash reboot".to_string(), 10, true),

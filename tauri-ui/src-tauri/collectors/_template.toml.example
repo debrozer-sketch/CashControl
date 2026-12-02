@@ -1,0 +1,38 @@
+# Шаблон пользовательского коллектора CashControl 4.0
+# Переименуйте файл в *.toml (например, my_check.toml) — он подхватится без пересборки.
+
+[collector]
+id = "my_check"
+section = "Моя секция"      # В какой карточке выводить поля ("Касса", "Оборудование", "Прочее" или своя)
+order = 35                  # Порядок карточки сверху вниз
+cash_types = []             # [] = все кассы, либо ["pos", "sco", "sco3"]
+
+[[fields]]
+key = "disk_free"
+label = "Свободно на /"
+command = "df -h / | awk 'NR==2 {print $4}'"
+fallback = "—"
+
+# [[fields]] с подстановкой значений (map)
+[[fields]]
+key = "pos_service"
+label = "Служба кассы"
+command = "systemctl is-active retail-pos 2>/dev/null || echo inactive"
+fallback = "unknown"
+
+[fields.map]
+"active" = "Работает"
+"inactive" = "Остановлена"
+
+# Проверка условия (попадает в «Проблемы», если сработало)
+[[rules]]
+key = "pos_service"
+op = "!="                   # == != > < >= <= contains not_contains starts_with ends_with empty not_empty
+value = "active"
+target_section = "Проблемы"
+label = "Служба кассы"
+message = "Служба остановлена ({value})"
+severity = "error"          # "warning" | "error"
+fix_label = "Запустить"
+fix_command = "systemctl start retail-pos"
+fix_confirm = true

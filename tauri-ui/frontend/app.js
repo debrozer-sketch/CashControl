@@ -429,7 +429,7 @@ function renderCards(ip) {
                 <span class="info-line-text ${r.cls || ""}"><b>${r.k}:</b> ${r.v}</span>
                 <span style="display:flex;gap:4px;">
                   ${r.alias_key ? `<button class="fix-btn alias-btn" data-akey="${r.alias_key}" data-cur="${String(r.v).replace(/"/g, "&quot;")}" title="Переименовать устройство (алиас)">✎</button>` : ""}
-                  ${r.fix ? `<button class="fix-btn" data-fix="${r.fix}">Исправить</button>` : ""}
+                  ${r.fix ? `<button class="fix-btn" data-fix="${r.fix}" data-confirm="${r.fix_confirm ? "1" : ""}">${r.fix_label || "Исправить"}</button>` : ""}
                 </span>
               </div>`
               )
@@ -499,9 +499,13 @@ function renderCards(ip) {
 
   infoCards.querySelectorAll(".fix-btn").forEach((btn) => {
     btn.onclick = async (event) => {
+      event.stopPropagation();
       const action = btn.dataset.fix;
       if (!invoke || !action) return;
-      setStatus(`${ip}: выполняется ${action}...`);
+      if (btn.dataset.confirm === "1" && !confirm(`Выполнить «${btn.textContent}» на ${ip}?`)) {
+        return;
+      }
+      setStatus(`${ip}: выполняется ${btn.textContent}...`);
       try {
         const res = await invoke("exec_cash_action", { ip, action });
         setStatus(res);
