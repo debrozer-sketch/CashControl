@@ -9,7 +9,7 @@ cash_types = []
 key = "os"
 label = "ОС"
 fallback = "—"
-command = "if [ -f /etc/sysconfig/tcedir ]; then echo \"TinyCore $(cat /usr/share/doc/tc/release.txt 2>/dev/null || uname -r | grep -oE '[0-9]+\\.[0-9]+' | head -1)\"; elif [ -f /etc/lsb-release ]; then echo \"Ubuntu $(grep DISTRIB_RELEASE /etc/lsb-release 2>/dev/null | cut -d= -f2)\"; else grep -m1 PRETTY_NAME /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'; fi"
+command = "if [ -d /etc/sysconfig/tcedir ]; then echo \"TinyCore $(cat /usr/share/doc/tc/release.txt 2>/dev/null || uname -r | grep -oE '[0-9]+\\.[0-9]+' | head -1)\"; elif [ -f /etc/lsb-release ]; then echo \"Ubuntu $(grep DISTRIB_RELEASE /etc/lsb-release 2>/dev/null | cut -d= -f2)\"; else grep -m1 PRETTY_NAME /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'; fi"
 
 [[fields]]
 key = "cpu"

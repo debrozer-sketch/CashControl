@@ -43,10 +43,23 @@ command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin
 [[rules]]
 key = "db_dns"
 op = "not_contains"
-value = "77.88.8.8"
+value = "DNS1=77.88.8.8"
 target_section = "Проблемы"
-label = "DNS"
-message = "DNS в БД: {value} (ожидается 77.88.8.8, 192.168.0.254)"
+label = "DNS (БД)"
+message = "В БД нет/неверна запись DNS1=77.88.8.8 ({value})"
+severity = "warning"
+cash_types = ["pos", "touch", "sco", "sco3"]
+fix_label = "Исправить"
+fix_confirm = true
+fix_command = "PSQL=$(command -v psql 2>/dev/null || ls /usr/local/bin/psql /usr/bin/psql /usr/local/pgsql/bin/psql /opt/postgresql/*/bin/psql 2>/dev/null | head -1); \"$PSQL\" -U postgres -d catalog -t -A -c \"BEGIN; UPDATE sales_management_properties SET property_value = '77.88.8.8' WHERE property_key = 'DNS1'; UPDATE sales_management_properties SET property_value = '192.168.0.254' WHERE property_key = 'DNS2'; COMMIT;\""
+
+[[rules]]
+key = "db_dns"
+op = "not_contains"
+value = "DNS2=192.168.0.254"
+target_section = "Проблемы"
+label = "DNS (БД)"
+message = "В БД нет/неверна запись DNS2=192.168.0.254 ({value})"
 severity = "warning"
 cash_types = ["pos", "touch", "sco", "sco3"]
 fix_label = "Исправить"

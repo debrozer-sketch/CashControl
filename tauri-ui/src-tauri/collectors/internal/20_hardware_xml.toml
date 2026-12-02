@@ -38,7 +38,7 @@ key = "scales"
 label = "Весы"
 fallback = ""
 hide_if_empty = true
-command = "X=$(cat /home/tc/storage/crystal-cash/config/plugins/scales-shtrih-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-massa-config.xml /home/tc/storage/crystal-cash/config/plugins/scales-config.xml 2>/dev/null); [ -z \"$X\" ] && exit 0; echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done"
+command = "M=$(cat /home/tc/storage/crystal-cash/config/modules/scale-config.xml 2>/dev/null); P=$(echo \"$M\" | grep -o 'key=\"provider\" value=\"[^\"]*\"' | head -1 | sed 's/.*value=\"//;s/\"$//'); [ -z \"$P\" ] && exit 0; X=$(cat \"/home/tc/storage/crystal-cash/config/plugins/scale-$P-config.xml\" 2>/dev/null); echo \"$X\" | grep -o 'key=\"port\" value=\"[^\"]*\"' | sed 's/.*value=\"//;s/\"$//' | while read p; do case \"$p\" in /dev/ttyS[0-9]*) echo \"COM$(( ${p#/dev/ttyS} + 1 ))\";; *) echo \"$p\";; esac; done"
 
 [[fields]]
 key = "display"
