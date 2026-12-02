@@ -397,7 +397,11 @@
     <div class="modal-box modal-wide">
       <div class="modal-head">
         <h3 id="cmdResultTitle">Результат команды</h3>
-        <button class="ui-btn primary" id="cmdResultClose">Закрыть</button>
+        <span class="cmd-meta-time" id="cmdResultTime"></span>
+        <div style="display:flex; gap:8px;">
+          <button class="ui-btn" id="cmdResultCopy">Копировать</button>
+          <button class="ui-btn primary" id="cmdResultClose">Закрыть</button>
+        </div>
       </div>
       <pre class="cmd-output" id="cmdResultText"></pre>
     </div>

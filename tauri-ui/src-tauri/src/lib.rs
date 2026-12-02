@@ -140,6 +140,14 @@ fn open_app_logs_folder() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn open_commands_folder() -> Result<String, String> {
+    let dir = app_root().join("commands");
+    let _ = std::fs::create_dir_all(&dir);
+    cash_ops::open_folder_in_explorer(&dir);
+    Ok("Открыта папка commands".into())
+}
+
+#[tauri::command]
 fn clear_logs_dir() -> Result<usize, String> {
     cash_ops::clear_logs_dir(&data_dir())
 }
@@ -652,6 +660,7 @@ pub fn run() {
             app_logs_list,
             app_logs_read,
             open_app_logs_folder,
+            open_commands_folder,
             clear_logs_dir,
             save_ssh_settings,
             load_theme_tokens,

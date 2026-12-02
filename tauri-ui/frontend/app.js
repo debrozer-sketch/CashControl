@@ -3586,6 +3586,17 @@ const cmdResultTitle = document.getElementById("cmdResultTitle");
 const cmdResultText = document.getElementById("cmdResultText");
 document.getElementById("cmdResultClose").onclick = () => cmdResultModal.classList.add("hidden");
 
+document.getElementById("cmdResultCopy").onclick = async () => {
+  const txt = cmdResultText.textContent || "";
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    setStatus("Вывод команды скопирован в буфер обмена");
+  } catch (e) {
+    setStatus(`Ошибка копирования: ${e}`);
+  }
+};
+
 async function openCommandsDropdown(btn, ip) {
   if (!invoke) return;
   commandsMenu.innerHTML = "";
@@ -3595,69 +3606,125 @@ async function openCommandsDropdown(btn, ip) {
     return;
   }
   const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
-  for (const cmd of list) {
-    const item = document.createElement("button");
-    item.className = "ctx-item";
-    item.textContent = cmd.description;
-    if (Array.isArray(cmd.cash_types) && cmd.cash_types.length > 0 && meta.cashType && meta.cashType !== "unknown") {
-      if (!cmd.cash_types.includes(meta.cashType)) {
-        item.disabled = true;
-        item.style.opacity = "0.45";
-        item.title = `Только для: ${cmd.cash_types.join(", ")}`;
-      }
+
+  const searchWrap = document.createElement("div");
+  searchWrap.className = "cmd-search-wrap";
+  const searchInp = document.createElement("input");
+  searchInp.className = "cmd-search-input";
+  searchInp.type = "text";
+  searchInp.placeholder = "Поиск команды...";
+  searchInp.onclick = (e) => e.stopPropagation();
+  searchWrap.appendChild(searchInp);
+  commandsMenu.appendChild(searchWrap);
+
+  const itemsBox = document.createElement("div");
+  commandsMenu.appendChild(itemsBox);
+
+  const runCommand = async (cmd) => {
+    commandsMenu.classList.add("hidden");
+    let userInput = null;
+    if (cmd.prompt_label) {
+      const entered = prompt(cmd.prompt_label, "");
+      if (entered === null) return;
+      userInput = entered;
     }
-    item.onclick = async (e) => {
-      e.stopPropagation();
-      commandsMenu.classList.add("hidden");
-      let userInput = null;
-      if (cmd.prompt_label) {
-        const entered = prompt(cmd.prompt_label, "");
-        if (entered === null) return;
-        userInput = entered;
-      }
-      if (cmd.requires_confirmation && !confirm(`Выполнить «${cmd.description}» на ${ip}?`)) {
-        return;
-      }
-      setStatus(`${ip}: выполнение ${cmd.description}...`);
-      try {
-        let out = await invoke("run_user_command", {
-          ip,
-          cmdFile: cmd.id,
-          userInput,
-          cashType: meta.cashType || null,
-        });
-        if (typeof out === "string" && out.startsWith("NEED_CONFIRM:")) {
-          const nl = out.indexOf("\n");
-          const receiptId = out.slice("NEED_CONFIRM:".length, nl > 0 ? nl : undefined).trim();
-          const infoText = nl > 0 ? out.slice(nl + 1) : out;
-          if (!confirm(`${infoText}\n\nУдалить зависший чек ID ${receiptId} навсегда?`)) {
-            out = `${infoText}\n\nУдаление отменено.`;
-          } else {
-            out = await invoke("run_user_command", {
-              ip,
-              cmdFile: cmd.id,
-              userInput: `CONFIRM_DELETE:${receiptId}`,
-              cashType: meta.cashType || null,
-            });
-          }
+    if (cmd.requires_confirmation && !confirm(`Выполнить «${cmd.description}» на ${ip}?`)) {
+      return;
+    }
+    setStatus(`${ip}: выполнение ${cmd.description}...`);
+    const t0 = performance.now();
+    try {
+      let out = await invoke("run_user_command", {
+        ip,
+        cmdFile: cmd.id,
+        userInput,
+        cashType: meta.cashType || null,
+      });
+      if (typeof out === "string" && out.startsWith("NEED_CONFIRM:")) {
+        const nl = out.indexOf("\n");
+        const receiptId = out.slice("NEED_CONFIRM:".length, nl > 0 ? nl : undefined).trim();
+        const infoText = nl > 0 ? out.slice(nl + 1) : out;
+        if (!confirm(`${infoText}\n\nУдалить зависший чек ID ${receiptId} навсегда?`)) {
+          out = `${infoText}\n\nУдаление отменено.`;
+        } else {
+          out = await invoke("run_user_command", {
+            ip,
+            cmdFile: cmd.id,
+            userInput: `CONFIRM_DELETE:${receiptId}`,
+            cashType: meta.cashType || null,
+          });
         }
-        cmdResultTitle.textContent = `${cmd.description} — ${ip}`;
-        cmdResultText.textContent = out || "(выполнено без вывода)";
-        cmdResultModal.classList.remove("hidden");
-        setStatus(`${ip}: команда выполнена`);
-      } catch (err) {
-        cmdResultTitle.textContent = `Ошибка: ${cmd.description}`;
-        cmdResultText.textContent = String(err);
-        cmdResultModal.classList.remove("hidden");
-        setStatus(`${ip}: ошибка команды`);
       }
-    };
-    commandsMenu.appendChild(item);
-  }
+      const sec = ((performance.now() - t0) / 1000).toFixed(2);
+      cmdResultTitle.textContent = `${cmd.description} — ${ip}`;
+      document.getElementById("cmdResultTime").textContent = `выполнено за ${sec} сек`;
+      cmdResultText.textContent = out || "(выполнено без вывода)";
+      cmdResultModal.classList.remove("hidden");
+      setStatus(`${ip}: команда выполнена (${sec} сек)`);
+    } catch (err) {
+      const sec = ((performance.now() - t0) / 1000).toFixed(2);
+      cmdResultTitle.textContent = `Ошибка: ${cmd.description}`;
+      document.getElementById("cmdResultTime").textContent = `${sec} сек`;
+      cmdResultText.textContent = String(err);
+      cmdResultModal.classList.remove("hidden");
+      setStatus(`${ip}: ошибка команды`);
+    }
+  };
+
+  const renderList = (q) => {
+    itemsBox.innerHTML = "";
+    const low = q.trim().toLowerCase();
+    for (const cmd of list) {
+      if (low && !cmd.description.toLowerCase().includes(low)) continue;
+      const item = document.createElement("button");
+      item.className = "ctx-item ctx-item-row";
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent = cmd.description;
+      item.appendChild(titleSpan);
+      if (cmd.requires_confirmation) {
+        const warn = document.createElement("span");
+        warn.className = "cmd-confirm-mark";
+        warn.textContent = "⚠";
+        warn.title = "Требует подтверждения";
+        item.appendChild(warn);
+      }
+      if (Array.isArray(cmd.cash_types) && cmd.cash_types.length > 0 && meta.cashType && meta.cashType !== "unknown") {
+        if (!cmd.cash_types.includes(meta.cashType)) {
+          item.disabled = true;
+          item.style.opacity = "0.45";
+          item.title = `Только для: ${cmd.cash_types.join(", ")}`;
+        }
+      }
+      item.onclick = async (e) => {
+        e.stopPropagation();
+        runCommand(cmd);
+      };
+      itemsBox.appendChild(item);
+    }
+  };
+
+  renderList("");
+  searchInp.oninput = () => renderList(searchInp.value);
+
+  const sep = document.createElement("div");
+  sep.className = "ctx-sep";
+  commandsMenu.appendChild(sep);
+
+  const openDirBtn = document.createElement("button");
+  openDirBtn.className = "ctx-item";
+  openDirBtn.textContent = "Открыть папку commands/";
+  openDirBtn.onclick = (e) => {
+    e.stopPropagation();
+    commandsMenu.classList.add("hidden");
+    invoke("open_commands_folder").catch((err) => setStatus(`Ошибка: ${err}`));
+  };
+  commandsMenu.appendChild(openDirBtn);
+
   const rect = btn.getBoundingClientRect();
   commandsMenu.style.left = `${rect.left}px`;
-  commandsMenu.style.top = `${rect.bottom + 4}px`;
+  commandsMenu.style.top = `${rect.bottom + 6}px`;
   commandsMenu.classList.remove("hidden");
+  searchInp.focus();
 }
 
 document.addEventListener("click", () => commandsMenu.classList.add("hidden"));

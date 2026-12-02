@@ -511,8 +511,8 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   color: var(--accent);
 }
 .tile-btn[data-action="refresh"].is-busy svg path {
-  transform-box: fill-box;
-  transform-origin: center;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
   animation: tileSpin 1s linear infinite;
 }
 .tile-btn[data-action="logs"].is-busy svg {
@@ -523,6 +523,40 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   transform-box: fill-box;
   transform-origin: center;
   animation: tilePulse 0.9s ease-in-out infinite;
+}
+
+.cmd-search-wrap {
+  padding: 6px;
+  border-bottom: 1px solid var(--border-primary);
+}
+.cmd-search-input {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+.cmd-search-input:focus {
+  border-color: var(--accent);
+}
+.ctx-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmd-confirm-mark {
+  font-size: 11px;
+  color: var(--warning);
+}
+.cmd-meta-time {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-right: auto;
+  margin-left: 10px;
 }
 
 .neon-strip {
