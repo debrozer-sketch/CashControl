@@ -138,6 +138,12 @@ pub fn bind(app: &Rc<App>) {
     on!(on_view_editor_wheel, |a, d| a.view_wheel(d));
     on!(on_view_editor_click, |a, x, y| a.view_click(x, y));
     on!(on_view_editor_resized, |a, _w, _h| a.redraw_editor());
+    on!(on_view_open_font_menu, |a, x, y| a.view_open_font_menu(x, y));
+    {
+        let a = app.clone();
+        ui.on_view_editor_key(move |t: SharedString, ctrl: bool, _shift: bool| a
+            .view_editor_key(&t, ctrl));
+    }
     on!(on_props_mode_edited, |a, t| a
         .props_mode_edited(t.to_string()));
     on!(on_props_apply, |a| a.props_apply());

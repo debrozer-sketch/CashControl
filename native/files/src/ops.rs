@@ -445,6 +445,21 @@ impl App {
             },
             MenuCtx::Conn { zone, items } => self.conn_menu_picked(zone, items, i),
             MenuCtx::Fav { zone, paths } => self.fav_menu_picked(zone, paths, i),
+            MenuCtx::EditorFont => {
+                use crate::editor::EditorFontKind;
+                let kind = match i {
+                    0 => EditorFontKind::CourierNew,
+                    1 => EditorFontKind::Consolas,
+                    _ => EditorFontKind::Lucida,
+                };
+                {
+                    let mut s = self.st.borrow_mut();
+                    s.editor.font_kind = kind;
+                    s.editor.reload_font();
+                }
+                self.ui().set_view_font_label(kind.label().into());
+                self.redraw_editor();
+            }
             MenuCtx::None => {}
         }
         self.ui().invoke_focus_main();
@@ -1297,6 +1312,97 @@ impl App {
         };
         self.ui().set_view_font_label(label.into());
         self.redraw_editor();
+    }
+
+    pub fn view_open_font_menu(self: &Rc<Self>, x: f32, y: f32) {
+        use crate::editor::EditorFontKind;
+        let cur = self.st.borrow().editor.font_kind;
+        let fonts = [
+            EditorFontKind::CourierNew,
+            EditorFontKind::Consolas,
+            EditorFontKind::Lucida,
+        ];
+        let entries: Vec<MenuEntry> = fonts
+            .iter()
+            .map(|f| MenuEntry {
+                text: f.label().into(),
+                hint: if *f == cur { "●".into() } else { "".into() },
+                enabled: true,
+                separator: false,
+                icon: 0,
+            })
+            .collect();
+        self.show_menu(MenuCtx::EditorFont, entries, x, y);
+    }
+
+    pub fn view_editor_key(self: &Rc<Self>, t: &str, ctrl: bool) -> bool {
+        let ui = self.ui();
+        let vis_rows = {
+            let st = self.st.borrow();
+            let ch = st.editor.font.as_ref().map(|f| f.cell_h).unwrap_or(17);
+            (ui.get_view_ed_h().max(100) as usize / ch).max(1)
+        };
+        let mut edited = false;
+        {
+            let mut s = self.st.borrow_mut();
+            let e = &mut s.editor;
+            if ctrl {
+                let low = t.to_ascii_lowercase();
+                match low.as_str() {
+                    "z" => edited |= e.undo(),
+                    "y" => edited |= e.redo(),
+                    "v" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                        Ok(txt) => {
+                            e.insert_str(&txt);
+                            edited = true;
+                        }
+                        Err(_) => return false,
+                    },
+                    _ => return false,
+                }
+            } else {
+                match t {
+                    "\u{f700}" => e.move_cursor(-1, 0, false, false, vis_rows),
+                    "\u{f701}" => e.move_cursor(1, 0, false, false, vis_rows),
+                    "\u{f702}" => e.move_cursor(0, -1, false, false, vis_rows),
+                    "\u{f703}" => e.move_cursor(0, 1, false, false, vis_rows),
+                    "\u{f729}" => e.move_cursor(0, 0, true, false, vis_rows),
+                    "\u{f72b}" => e.move_cursor(0, 0, false, true, vis_rows),
+                    "\u{f72c}" => e.move_cursor(-(vis_rows as isize), 0, false, false, vis_rows),
+                    "\u{f72d}" => e.move_cursor(vis_rows as isize, 0, false, false, vis_rows),
+                    "\u{f728}" => edited |= e.backspace(),
+                    "\u{f727}" => edited |= e.delete(),
+                    "\r" | "\n" => {
+                        e.insert_str("\n");
+                        edited = true;
+                    }
+                    "\t" => {
+                        e.insert_str("    ");
+                        edited = true;
+                    }
+                    _ => {
+                        if !t.is_empty() && !t.chars().any(|c| c.is_control()) {
+                            e.insert_str(t);
+                            edited = true;
+                        } else {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        let text = self.st.borrow().editor.get_text();
+        {
+            let mut s = self.st.borrow_mut();
+            s.view_full_text = text.clone();
+        }
+        ui.set_view_text(text.clone().into());
+        if edited {
+            ui.set_view_dirty(true);
+            self.view_update_stats(&text);
+        }
+        self.redraw_editor();
+        true
     }
 
     pub fn view_font_delta(&self, d: i32) {

@@ -102,6 +102,7 @@ pub enum MenuCtx {
     Tab { zone: usize, idx: usize },
     Conn { zone: usize, items: Vec<ConnItem> },
     Fav { zone: usize, paths: Vec<String> },
+    EditorFont,
 }
 
 #[derive(Clone, Debug)]

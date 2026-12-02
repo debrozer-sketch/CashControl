@@ -194,6 +194,8 @@ export component MainWindow inherits Window {
     callback view-editor-wheel(length);
     callback view-editor-click(length, length);
     callback view-editor-resized(int, int);
+    callback view-open-font-menu(length, length);
+    callback view-editor-key(string, bool, bool) -> bool;
     in property <bool> props-open;
     in property <string> props-name;
     in property <string> props-path;
@@ -714,6 +716,8 @@ export component MainWindow inherits Window {
         editor-wheel(d) => { root.view-editor-wheel(d); }
         editor-click(x, y) => { root.view-editor-click(x, y); }
         editor-resized(w, h) => { root.view-editor-resized(w, h); }
+        open-font-menu(x, y) => { root.view-open-font-menu(x, y); }
+        editor-key(t, c, s) => { root.view-editor-key(t, c, s) }
     }
     if root.copy-open: CopyDialog {
         width: root.width;

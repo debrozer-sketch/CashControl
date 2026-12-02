@@ -121,6 +121,8 @@ pub struct CodeEditorState {
     pub font_kind: EditorFontKind,
     pub font_px: f32,
     pub font: Option<EditorFont>,
+    pub undo: Vec<(Vec<String>, usize, usize)>,
+    pub redo: Vec<(Vec<String>, usize, usize)>,
 }
 
 impl CodeEditorState {
@@ -136,6 +138,8 @@ impl CodeEditorState {
             font_kind: EditorFontKind::CourierNew,
             font_px: 14.0,
             font: font,
+            undo: vec![],
+            redo: vec![],
         }
     }
 
@@ -149,6 +153,8 @@ impl CodeEditorState {
         self.scroll_line = 0;
         self.scroll_col = 0;
         self.syntax = SyntaxKind::from_filename(filename);
+        self.undo.clear();
+        self.redo.clear();
     }
 
     pub fn get_text(&self) -> String {
@@ -157,6 +163,121 @@ impl CodeEditorState {
 
     pub fn reload_font(&mut self) {
         self.font = EditorFont::load(self.font_kind, self.font_px).ok();
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo.len() >= 100 {
+            self.undo.remove(0);
+        }
+        self.undo.push((self.lines.clone(), self.cursor_line, self.cursor_col));
+        self.redo.clear();
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some((lines, l, c)) = self.undo.pop() else { return false };
+        self.redo.push((self.lines.clone(), self.cursor_line, self.cursor_col));
+        self.lines = lines;
+        self.cursor_line = l.min(self.lines.len().saturating_sub(1));
+        self.cursor_col = c;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some((lines, l, c)) = self.redo.pop() else { return false };
+        self.undo.push((self.lines.clone(), self.cursor_line, self.cursor_col));
+        self.lines = lines;
+        self.cursor_line = l.min(self.lines.len().saturating_sub(1));
+        self.cursor_col = c;
+        true
+    }
+
+    fn byte_idx(s: &str, char_col: usize) -> usize {
+        s.char_indices().nth(char_col).map(|(i, _)| i).unwrap_or(s.len())
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        self.push_undo();
+        for ch in s.chars() {
+            if ch == '\r' {
+                continue;
+            }
+            if ch == '\n' {
+                let line = &self.lines[self.cursor_line];
+                let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                let bi = Self::byte_idx(line, self.cursor_col);
+                let tail = line[bi..].to_string();
+                self.lines[self.cursor_line].truncate(bi);
+                self.cursor_line += 1;
+                let indent_len = indent.chars().count();
+                self.lines.insert(self.cursor_line, format!("{indent}{tail}"));
+                self.cursor_col = indent_len;
+            } else {
+                let line = &mut self.lines[self.cursor_line];
+                let bi = Self::byte_idx(line, self.cursor_col);
+                line.insert(bi, ch);
+                self.cursor_col += 1;
+            }
+        }
+    }
+
+    pub fn backspace(&mut self) -> bool {
+        if self.cursor_col > 0 {
+            self.push_undo();
+            let line = &mut self.lines[self.cursor_line];
+            let bi = Self::byte_idx(line, self.cursor_col - 1);
+            line.remove(bi);
+            self.cursor_col -= 1;
+            true
+        } else if self.cursor_line > 0 {
+            self.push_undo();
+            let cur = self.lines.remove(self.cursor_line);
+            self.cursor_line -= 1;
+            self.cursor_col = self.lines[self.cursor_line].chars().count();
+            self.lines[self.cursor_line].push_str(&cur);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn delete(&mut self) -> bool {
+        let len = self.lines[self.cursor_line].chars().count();
+        if self.cursor_col < len {
+            self.push_undo();
+            let line = &mut self.lines[self.cursor_line];
+            let bi = Self::byte_idx(line, self.cursor_col);
+            line.remove(bi);
+            true
+        } else if self.cursor_line + 1 < self.lines.len() {
+            self.push_undo();
+            let next = self.lines.remove(self.cursor_line + 1);
+            self.lines[self.cursor_line].push_str(&next);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn move_cursor(&mut self, dl: isize, dc: isize, home: bool, end: bool, vis_rows: usize) {
+        if dl != 0 {
+            let nl = (self.cursor_line as isize + dl).clamp(0, self.lines.len() as isize - 1) as usize;
+            self.cursor_line = nl;
+        }
+        let line_len = self.lines[self.cursor_line].chars().count();
+        if home {
+            self.cursor_col = 0;
+        } else if end {
+            self.cursor_col = line_len;
+        } else if dc != 0 {
+            self.cursor_col = (self.cursor_col as isize + dc).clamp(0, line_len as isize) as usize;
+        } else {
+            self.cursor_col = self.cursor_col.min(line_len);
+        }
+        if self.cursor_line < self.scroll_line {
+            self.scroll_line = self.cursor_line;
+        } else if self.cursor_line >= self.scroll_line + vis_rows.max(1) {
+            self.scroll_line = self.cursor_line + 1 - vis_rows.max(1);
+        }
     }
 }
 
@@ -423,7 +544,7 @@ fn draw_char(
             if px < 0 || px >= w as isize {
                 continue;
             }
-            let a = bmp[dy * m.width + dx] as u16;
+            let a = ((bmp[dy * m.width + dx] as u16 * 4) / 3).min(255);
             if a == 0 {
                 continue;
             }
