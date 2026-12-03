@@ -1,5 +1,3 @@
-//! Очередь переносов: несколько заданий, параллелизм, пауза/отмена,
-//! диалог конфликтов через события.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,7 +8,6 @@ use crate::transfer::*;
 use crate::vfs::*;
 
 pub type JobId = u64;
-/// Канал ответа на вопрос о конфликте: (решение, «для всех»).
 pub type ConflictTx = tokio::sync::oneshot::Sender<(Decision, bool)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +60,6 @@ pub struct JobSnapshot {
     pub dst_label: String,
 }
 
-/// Вопрос о конфликте имён; на него отвечает UI.
 #[derive(Clone)]
 pub struct ConflictTicket {
     tx: Arc<Mutex<Option<ConflictTx>>>,
@@ -271,8 +267,7 @@ impl TransferQueue {
         }
     }
 
-    /// Убрать завершённые задания из списка.
-    pub fn clear_finished(&self) {
+        pub fn clear_finished(&self) {
         self.inner
             .jobs
             .lock()

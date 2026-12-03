@@ -1,4 +1,3 @@
-//! Форматирование для UI: размеры, даты, права, скорость, время.
 
 use chrono::{Local, TimeZone};
 
@@ -39,7 +38,6 @@ pub fn eta(secs: Option<u64>) -> String {
     }
 }
 
-/// `2026-03-04 12:30` в локальной зоне; 0 — пусто.
 pub fn datetime(unix: i64) -> String {
     if unix <= 0 {
         return String::new();
@@ -50,7 +48,6 @@ pub fn datetime(unix: i64) -> String {
     }
 }
 
-/// `rwxr-xr-x`
 pub fn rwx(mode: u32) -> String {
     let mut s = String::with_capacity(9);
     for (i, ch) in "rwxrwxrwx".chars().enumerate() {

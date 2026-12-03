@@ -1,4 +1,3 @@
-//! sql_console.py: выдвижная консоль (UI-часть).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -57,7 +56,6 @@ fn byte_of_char(text: &str, ch: usize) -> usize {
 }
 
 impl App {
-    // ---------- редактор ----------
 
     pub fn update_highlight(&self) {
         let text = self.ui().get_editor_text().to_string();
@@ -78,8 +76,7 @@ impl App {
         self.ui().set_hl_lines(ModelRc::new(VecModel::from(lines)));
     }
 
-    /// `set_sql`/подстановка из истории: текст, подсветка, курсор в конец.
-    pub fn set_editor(&self, text: &str) {
+        pub fn set_editor(&self, text: &str) {
         let ui = self.ui();
         ui.set_editor_text(text.into());
         self.update_highlight();
@@ -103,8 +100,7 @@ impl App {
         self.set_editor("");
     }
 
-    /// Клавиши редактора. true — обработано (не передавать TextInput).
-    pub fn editor_key(self: &Rc<Self>, k: i32) -> bool {
+        pub fn editor_key(self: &Rc<Self>, k: i32) -> bool {
         let comp_open = self.st.borrow().comp_open;
         match k {
             1 | 2 => {
@@ -158,7 +154,6 @@ impl App {
         }
     }
 
-    // ---------- комплитер ----------
 
     pub fn close_completer(&self) {
         let was = {
@@ -243,8 +238,7 @@ impl App {
             },
             move |app, res| {
                 app.busy_stop();
-                // ошибки — молча (как в python), но устаревший ответ отбрасывается
-                if app.st.borrow().completion_gen != gen {
+                                if app.st.borrow().completion_gen != gen {
                     return;
                 }
                 if let Ok(rows) = res {
@@ -255,7 +249,6 @@ impl App {
         self.st.borrow_mut().jobs.push(h);
     }
 
-    // ---------- выполнение ----------
 
     fn console_running(&self) -> bool {
         self.st
@@ -301,8 +294,7 @@ impl App {
         if self.ui().get_editor_text().as_str() != sql {
             self.set_editor(&sql);
         }
-        // история пушится ДО выполнения (в т.ч. ошибочные) — особенность [K]
-        let changed = self.st.borrow_mut().hist.push(&sql);
+                let changed = self.st.borrow_mut().hist.push(&sql);
         if changed {
             self.settings.save_history(&self.st.borrow().hist.items);
         }
@@ -314,8 +306,7 @@ impl App {
             move |c: &Conn| {
                 let t0 = Instant::now();
                 if multi_statement(&s2) {
-                    // несколько команд: simple-протокол, без результатов
-                    c.batch_execute(&s2)?;
+                                        c.batch_execute(&s2)?;
                     return Ok(ConsoleRes::Ok {
                         rowcount: 0,
                         secs: t0.elapsed().as_secs_f64(),
@@ -403,8 +394,7 @@ impl App {
         }
     }
 
-    /// Кнопка отмены (U-C1): CancelRequest + немедленный возврат UI.
-    pub fn cancel_run(&self) {
+        pub fn cancel_run(&self) {
         let j = self.st.borrow_mut().console_job.take();
         if let Some(j) = j {
             j.cancel();
@@ -424,7 +414,6 @@ impl App {
         self.settings.save_confirm_write(on);
     }
 
-    // ---------- история / закладки ----------
 
     pub fn history_menu(self: &Rc<Self>, x: f32, y: f32) {
         let (labels, items) = {
@@ -470,7 +459,7 @@ impl App {
                 if i < n {
                     let sql = self.st.borrow().bookmarks[i].1.clone();
                     self.set_editor(&sql);
-                    self.execute(None); // «заполнить и сразу выполнить»
+                    self.execute(None);
                 } else if i == n + 1 {
                     self.save_bookmark();
                 } else if i == n + 2 {
@@ -499,7 +488,7 @@ impl App {
                 {
                     let mut s = app.st.borrow_mut();
                     match s.bookmarks.iter_mut().find(|(n, _)| *n == name) {
-                        Some(b) => b.1 = sql, // перезапись одноимённой
+                        Some(b) => b.1 = sql,
                         None => s.bookmarks.push((name.clone(), sql)),
                     }
                 }
@@ -548,7 +537,6 @@ impl App {
         );
     }
 
-    // ---------- результат ----------
 
     pub fn res_export(self: &Rc<Self>, fmt_: &'static str) {
         let (cols, rows) = {
@@ -567,8 +555,7 @@ impl App {
         else {
             return;
         };
-        // файл локальный: соединение с БД не нужно (U-P13)
-        match csv_io::write_export(&path, fmt_, &cols, &rows, false) {
+                match csv_io::write_export(&path, fmt_, &cols, &rows, false) {
             Ok(n) => self.notify(&format!("Экспортировано строк: {n}"), SUCCESS),
             Err(m) => self.notify(&m, ERROR),
         }

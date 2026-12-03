@@ -1,7 +1,3 @@
-//! Точка входа отдельного процесса терминала cc-termui.
-//! Параметры передаются через переменные окружения:
-//! TERMUI_HOST, TERMUI_PORT (22), TERMUI_LOGIN (tc),
-//! TERMUI_PASS / TERMUI_PASSWORDS_JSON, TERMUI_KNOWN_HOSTS.
 
 use std::path::PathBuf;
 

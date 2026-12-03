@@ -1,4 +1,3 @@
-//! Юнит-тесты probe: скрипт покрывает все ветки, парсинг устойчив.
 
 use cc_info::probe::{parse, Probe};
 use cc_info::script;
@@ -9,7 +8,7 @@ fn script_covers_all_detection_branches() {
     assert!(s.contains("uname -r"));
     assert!(s.contains("uname -m"));
     assert!(s.contains("hostname"));
-    assert!(s.contains("tinycore")); // kernel-ветка + ветка case
+    assert!(s.contains("tinycore"));
     assert!(s.contains("/etc/sysconfig/tcedir"));
     assert!(s.contains("/etc/lsb-release"));
     assert!(s.contains("/usr/share/doc/tc/release.txt"));
@@ -17,8 +16,7 @@ fn script_covers_all_detection_branches() {
     assert!(s.contains("PRETTY_NAME"));
     assert!(s.contains("/proc/cpuinfo"));
     assert!(s.contains("nproc"));
-    // Гарантия exit 0: последняя строка — echo-блок.
-    assert!(s.trim_end().ends_with(r#"echo "CPU_CORES=$CORES""#));
+        assert!(s.trim_end().ends_with(r#"echo "CPU_CORES=$CORES""#));
 }
 
 #[test]
@@ -46,8 +44,7 @@ fn parse_full_output() {
 
 #[test]
 fn parse_splits_on_first_equals_only() {
-    // Значения содержат '=' и пробелы (PRETTY_NAME без кавычек).
-    let probe = parse("OS_VERSION=Ubuntu 22.04.5 LTS\nKERNEL=5.15.0-1=custom\n");
+        let probe = parse("OS_VERSION=Ubuntu 22.04.5 LTS\nKERNEL=5.15.0-1=custom\n");
     assert_eq!(probe.os_version.as_deref(), Some("Ubuntu 22.04.5 LTS"));
     assert_eq!(probe.kernel.as_deref(), Some("5.15.0-1=custom"));
 }
@@ -62,8 +59,7 @@ fn parse_empty_value_is_none() {
 
 #[test]
 fn parse_ignores_unknown_lines_and_noise() {
-    // stderr-мусор, версии, пустые строки — не поля.
-    let probe = parse("Linux version 4.14\n\ngcc 7.2.0\nFOO=bar\nKERNEL=1.2.3\n");
+        let probe = parse("Linux version 4.14\n\ngcc 7.2.0\nFOO=bar\nKERNEL=1.2.3\n");
     assert_eq!(probe.kernel.as_deref(), Some("1.2.3"));
     assert_eq!(probe.os_type, None);
     assert_eq!(probe.cpu_model, None);

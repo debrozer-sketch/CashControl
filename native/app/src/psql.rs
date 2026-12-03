@@ -1,16 +1,10 @@
-//! Чтение/запись свойств из базы `catalog` кассы через psql.
-//! Порт core/info/collectors/_psql.py (CashControl_3): поиск бинарника
-//! psql, unix-сокет с фолбэком на 127.0.0.1, guard на чтение (-f/\i и
-//! любые записи в read-командах запрещены), интерпретация результата.
 
 pub const PSQL_NOT_FOUND_MARKER: &str = "CASHCONTROL_PSQL_NOT_FOUND";
 pub const PSQL_SOCKET_MISS_MARKER: &str = "CASHCONTROL_PSQL_SOCKET_MISS";
 pub const TCP_HOST: &str = "127.0.0.1";
 
-/// Развёрнутое пояснение вместо сырого «exit 127».
 pub const PSQL_NOT_FOUND_ERROR: &str = "psql не найден на кассе: нет в PATH и в /usr/local/bin, /usr/bin, /usr/local/pgsql/bin, /opt/postgresql/*/bin. Проверка не выполнена";
 
-/// Пометка при успехе после фолбэка с сокета на TCP.
 pub const BOTH_TRANSPORTS_NOTE: &str = "подключение было через unix-сокет и 127.0.0.1";
 
 const ERROR_MAX_LEN: usize = 200;
@@ -22,15 +16,12 @@ fn invoke(sql: &str, host: Option<&str>) -> String {
     format!("\"$PSQL\" -U postgres {host_arg}-d catalog -t -A -c \"{sql}\"")
 }
 
-/// Итог exec-а в терминах интерпретации: код, stdout, stderr.
 pub struct ExecOut {
     pub exit_code: i32,
     pub stdout: String,
     pub stderr: String,
 }
 
-/// Команда чтения одного свойства. Только SELECT; на этапе сборки
-/// отлавливаем случайные записи так же, как assert_read_only в python.
 pub fn build_read_command(property_key: &str) -> Result<String, String> {
     validate_key(property_key)?;
     let sql = format!(
@@ -56,7 +47,6 @@ pub fn build_read_command(property_key: &str) -> Result<String, String> {
     Ok(command)
 }
 
-/// Пакетная запись свойств одной транзакцией (порт build_write_batch_command).
 pub fn build_write_batch_command(values: &[(&str, &str)]) -> Result<String, String> {
     if values.is_empty() {
         return Err("нечего исправлять: не передано ни одно свойство".into());
@@ -97,7 +87,6 @@ fn validate_value(value: &str) -> Result<(), String> {
     }
 }
 
-/// assert_read_only: read-команда не должна менять состояние.
 fn assert_read_only(command: &str) -> Result<(), String> {
     let mut found: Vec<&str> = vec![];
     let lower = command.to_lowercase();
@@ -132,7 +121,6 @@ fn key_not_found_error(key: &str) -> String {
     format!("{key} не найден")
 }
 
-/// Чистый текст ошибки psql из stderr (порт clean_error).
 pub fn clean_error(stderr: &str, exit_code: i32) -> String {
     let mut text = stderr.to_string();
     for marker in [PSQL_NOT_FOUND_MARKER, PSQL_SOCKET_MISS_MARKER] {
@@ -149,9 +137,6 @@ pub fn clean_error(stderr: &str, exit_code: i32) -> String {
     text
 }
 
-/// Разбор результата: значение или причина отказа (порт interpret).
-/// Отличает «ключа нет в таблице» (пустая строка-значение в v3-семантике)
-/// от ошибок psql.
 pub fn interpret(out: &ExecOut, key: &str) -> Result<String, String> {
     let stderr = out.stderr.trim();
     if stderr.contains(PSQL_NOT_FOUND_MARKER) {
@@ -183,8 +168,7 @@ mod tests {
         assert!(cmd.contains("127.0.0.1"));
         assert!(cmd.starts_with("PSQL="));
         assert!(assert_read_only(&cmd).is_ok());
-        // запись в read-команде отлавливается
-        let bad = build_read_command("DNS1"); // ключ валиден
+                let bad = build_read_command("DNS1");
         assert!(bad.is_ok());
         assert!(validate_key("bad key").is_err());
         assert!(validate_key("k;drop").is_err());
@@ -210,15 +194,13 @@ mod tests {
             stderr: String::new(),
         };
         assert_eq!(interpret(&val, "DNS1").unwrap(), "77.88.8.8");
-        // пустой вывод при нулевом коде: ключа нет
-        let none = ExecOut {
+                let none = ExecOut {
             exit_code: 0,
             stdout: String::new(),
             stderr: String::new(),
         };
         assert_eq!(interpret(&none, "DNS1").unwrap_err(), "DNS1 не найден");
-        // psql нет (127 после маркера)
-        let missing = ExecOut {
+                let missing = ExecOut {
             exit_code: 127,
             stdout: String::new(),
             stderr: "CASHCONTROL_PSQL_NOT_FOUND\n".into(),
@@ -227,8 +209,7 @@ mod tests {
             interpret(&missing, "DNS1").unwrap_err(),
             PSQL_NOT_FOUND_ERROR
         );
-        // ошибка psql + фолбэк сокета
-        let err = ExecOut {
+                let err = ExecOut {
             exit_code: 2,
             stdout: String::new(),
             stderr: "CASHCONTROL_PSQL_SOCKET_MISS\npsql: FATAL\n".into(),
@@ -236,8 +217,7 @@ mod tests {
         let e = interpret(&err, "DNS1").unwrap_err();
         assert!(e.contains(BOTH_TRANSPORTS_NOTE));
         assert!(e.contains("psql: FATAL"));
-        // clean_error: длинный текст обрезается
-        let long = "x".repeat(300);
+                let long = "x".repeat(300);
         let cleaned = clean_error(&long, 1);
         assert_eq!(cleaned.len(), 201);
         assert!(cleaned.ends_with(':'));

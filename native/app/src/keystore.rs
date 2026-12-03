@@ -1,11 +1,6 @@
-//! Master key из .keystore и fernet-расшифровка паролей.
-//!
-//! Срез только читает: DPAPI-блоб (так пишет питон) или legacy plaintext.
-//! OS-keyring (Linux) не портируем — на Windows его нет.
 
 use cc_crypto::fernet::Fernet;
 
-// Точная константа из src/cashcontrol/core/security/dpapi.py:19.
 pub const ENTROPY: &[u8] = b"CashControl.keystore.v1";
 
 pub fn load_master_key() -> Result<String, String> {
@@ -14,8 +9,7 @@ pub fn load_master_key() -> Result<String, String> {
     if let Some(key) = cc_crypto::dpapi_unprotect(&raw, ENTROPY) {
         return validate(key);
     }
-    // Legacy plaintext base64 (питон мигрировал бы, срез только читает).
-    validate(raw)
+        validate(raw)
 }
 
 fn validate(key: Vec<u8>) -> Result<String, String> {
@@ -25,7 +19,6 @@ fn validate(key: Vec<u8>) -> Result<String, String> {
         .map_err(|e| format!("corrupt keystore: {e:?}"))
 }
 
-/// Загрузить master key; при первом запуске — создать и защитить DPAPI.
 pub fn ensure_master_key() -> Result<String, String> {
     if std::fs::exists(crate::paths::keystore_file()).unwrap_or(false) {
         return load_master_key();
@@ -108,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // живой keystore машины разработчика
+    #[ignore]
     fn real_keystore_decrypts() {
         let key = load_master_key().expect("master key");
         let cfg = std::fs::read_to_string(crate::paths::config_file()).unwrap();

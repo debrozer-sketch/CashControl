@@ -1,6 +1,18 @@
 const invoke = window.__TAURI__?.core?.invoke;
+const PUBLIC_BUILD_P = invoke
+  ? invoke("is_public_build").catch(() => false)
+  : Promise.resolve(false);
+let PUBLIC_BUILD = false;
+PUBLIC_BUILD_P.then((v) => {
+  PUBLIC_BUILD = !!v;
+  if (PUBLIC_BUILD) {
+    for (const sel of ['.tile-btn[data-action="keyboard"]', '.tile-btn[data-action="logs"]']) {
+      const b = document.querySelector(sel);
+      if (b) b.classList.add("hidden");
+    }
+  }
+});
 
-// Отключаем стандартное контекстное меню браузера по ПКМ
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 const state = {
@@ -8,10 +20,10 @@ const state = {
   activeIp: null,
   depth: 8,
   logs: [],
-  tabStatus: {}, // ip -> "online" | "offline" | "connecting"
-  tabSections: {}, // ip -> UiSectionDto[]
-  vncConnected: {}, // ip -> boolean
-  vncViewOnly: {}, // ip -> boolean
+  tabStatus: {},
+  tabSections: {},
+  vncConnected: {},
+  vncViewOnly: {},
 };
 
 const tabsList = document.getElementById("tabsList");
@@ -216,8 +228,7 @@ function renderTabs() {
     label.textContent = ip;
     pill.appendChild(label);
 
-    // Подсказка при наведении с типом кассы и ОС
-    const secs = state.tabSections[ip] || [];
+        const secs = state.tabSections[ip] || [];
     const meta = extractCashMeta({ sections: secs });
     const osRow = secs
       .flatMap((s) => s.rows || [])
@@ -227,8 +238,7 @@ function renderTabs() {
     if (osRow?.v) tipParts.push(osRow.v);
     pill.title = tipParts.join(" · ");
 
-    // Индикатор активного VNC
-    if (state.vncConnected[ip]) {
+        if (state.vncConnected[ip]) {
       const vncBadge = document.createElement("span");
       vncBadge.className = "tab-vnc-badge";
       vncBadge.textContent = "VNC";
@@ -236,8 +246,7 @@ function renderTabs() {
       pill.appendChild(vncBadge);
     }
 
-    // Индикатор проблем (если в секции "Проблемы" есть строки)
-    const probSec = secs.find((s) => (s.title || "").toLowerCase().includes("проблем"));
+        const probSec = secs.find((s) => (s.title || "").toLowerCase().includes("проблем"));
     const errCount = (probSec?.rows || []).filter((r) => r.cls === "error").length;
     if (errCount > 0) {
       const probBadge = document.createElement("span");
@@ -278,8 +287,7 @@ document.addEventListener("keydown", (e) => {
   const tag = (e.target?.tagName || "").toLowerCase();
   const inInput = tag === "input" || tag === "textarea";
 
-  // Ctrl+Tab / Ctrl+Shift+Tab — следующая / предыдущая вкладка
-  if (e.ctrlKey && e.key === "Tab" && state.tabs.length > 1) {
+    if (e.ctrlKey && e.key === "Tab" && state.tabs.length > 1) {
     e.preventDefault();
     const cur = state.tabs.indexOf(state.activeIp);
     const step = e.shiftKey ? -1 : 1;
@@ -288,8 +296,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  // Ctrl+1..9 — быстрый переход к вкладке по номеру
-  if (e.ctrlKey && !e.altKey && !inInput && e.key >= "1" && e.key <= "9") {
+    if (e.ctrlKey && !e.altKey && !inInput && e.key >= "1" && e.key <= "9") {
     const idx = Number(e.key) - 1;
     if (idx < state.tabs.length) {
       e.preventDefault();
@@ -583,7 +590,6 @@ function removeTab(ip) {
 }
 
 
-// ── Контекстное меню вкладки (ПКМ) и переименование IP ──
 const tabContextMenu = document.getElementById("tabContextMenu");
 const ctxCloseTab = document.getElementById("ctxCloseTab");
 const ctxRenameTab = document.getElementById("ctxRenameTab");
@@ -667,7 +673,6 @@ function renameTab(oldIp, rawNew) {
   refreshCashInfo(newIp);
 }
 
-// ── Модалка добавления / переименования кассы ────────────
 document.getElementById("addTabBtn").onclick = () => {
   renameTargetIp = null;
   modalIpInput.value = "";
@@ -700,7 +705,6 @@ modalIpInput.addEventListener("keydown", (e) => {
   }
 });
 
-// ── Модалка настроек (4 раздела как в v3) ────────────────
 const cfgDbLogin = document.getElementById("cfgDbLogin");
 const cfgDbPort = document.getElementById("cfgDbPort");
 const cfgDbPasswords = document.getElementById("cfgDbPasswords");
@@ -760,7 +764,7 @@ async function loadSettingsForm() {
     cfgWinscpPath.value = pr.winscp_path || "";
     cfgDbClientPath.value = pr.db_client_path || "";
     cfgDbArgs.value = pr.db_args_template || "-h {host} -p {db_port} -U {db_login}";
-    cfgFmStartDir.value = pr.file_manager_start_dir || "/home/tc/storage/crystal-cash";
+    cfgFmStartDir.value = pr.file_manager_start_dir || "/";
     cfgVncMode.value = pr.vnc_start_mode || "window";
     cfgVncDepth.value = String(pr.vnc_default_depth || 8);
     if (cfgDataDirLabel) cfgDataDirLabel.textContent = cfg.data_dir || "data";
@@ -793,7 +797,7 @@ async function saveSettingsForm(closeAfter) {
           winscp_path: cfgWinscpPath.value.trim(),
           db_client_path: cfgDbClientPath.value.trim(),
           db_args_template: cfgDbArgs.value.trim(),
-          file_manager_start_dir: cfgFmStartDir.value.trim() || "/home/tc/storage/crystal-cash",
+          file_manager_start_dir: cfgFmStartDir.value.trim() || "/",
           vnc_start_mode: cfgVncMode.value || "window",
           vnc_default_depth: Number(cfgVncDepth.value) || 8,
         },
@@ -1004,7 +1008,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") themeQuickMenu?.classList.add("hidden");
 });
 
-// ── VNC: адаптивный поллинг буфера (патчи или полный кадр) ─
 function applyVncFrameBuffer(canvas, ctx, buf) {
   if (!buf || buf.byteLength < 5) return false;
   const view = new DataView(buf);
@@ -1084,8 +1087,7 @@ async function vncRafLoop(ts) {
       }
     }
   } catch (_e) {
-    // игнорируем одиночный сбой тика поллинга
-  } finally {
+      } finally {
     vncPollBusy = false;
   }
 }
@@ -1263,7 +1265,6 @@ document.getElementById("btnVncScreenshot").onclick = async () => {
   }, "image/png");
 };
 
-// ── Тулбар и левый сайдбар ───────────────────────────────
 document.querySelectorAll(".tile-btn").forEach((btn) => {
   btn.onclick = async () => {
     const action = btn.dataset.action;
@@ -1768,7 +1769,7 @@ function mountStandaloneDb(ip, theme) {
   let ctxCell = null;
   let allTables = [];
   const tablesByDb = {};
-  let dbTabs = []; // { id, db, schema, table, title, isSql, page, limitMode, sortCol, sortAsc, rowFilter, whereSql, colWidths, lastResult, selectedRowPks }
+  let dbTabs = [];
   let activeTabId = null;
   const dbLimitSelect = document.getElementById('dbLimitSelect');
   const dbPrevPage = document.getElementById('dbPrevPage');
@@ -2799,7 +2800,7 @@ function mountStandaloneDb(ip, theme) {
   }
 
   const SNIPPETS_KEY = "cc_db_sql_snippets";
-  const DEFAULT_SNIPPETS = [
+  const DEFAULT_SNIPPETS = PUBLIC_BUILD ? [] : [
     {
       name: "Свойство в catalog (по ключу)",
       sql: "SELECT property_key, property_value, description FROM public.sales_management_properties WHERE property_key ILIKE '%{{key}}%';",
@@ -3653,7 +3654,6 @@ if (window.__CC_INIT__?.view === "terminal" && window.__CC_INIT__?.ip) {
 }
 
 
-// ── Встроенный SSH-терминал (cc-ssh PTY) ─────────────────
 const termModal = document.getElementById("termModal");
 const termTitle = document.getElementById("termTitle");
 const termScreen = document.getElementById("termScreen");
@@ -3719,10 +3719,10 @@ termCloseBtn.onclick = closeSshTerminal;
 
 termScreen.addEventListener("keydown", (e) => {
   if (!invoke || !activeTermIp) return;
-  if (e.ctrlKey && e.key.toLowerCase() === "v") return; // разрешаем вставку
+  if (e.ctrlKey && e.key.toLowerCase() === "v") return;
   if (e.ctrlKey && e.key.toLowerCase() === "c") {
     const sel = window.getSelection()?.toString();
-    if (sel) return; // если есть выделение — копируем
+    if (sel) return;
     e.preventDefault();
     invoke("term_write", { ip: activeTermIp, data: "\x03" });
     return;
@@ -3760,7 +3760,6 @@ termScreen.addEventListener("paste", (e) => {
   }
 });
 
-// ── Меню пользовательских команд и Справка ───────────────
 const commandsMenu = document.getElementById("commandsMenu");
 const cmdResultModal = document.getElementById("cmdResultModal");
 const cmdResultTitle = document.getElementById("cmdResultTitle");
@@ -3825,7 +3824,7 @@ async function openCommandsDropdown(btn, ip) {
         const nl = out.indexOf("\n");
         const receiptId = out.slice("NEED_CONFIRM:".length, nl > 0 ? nl : undefined).trim();
         const infoText = nl > 0 ? out.slice(nl + 1) : out;
-        if (!confirm(`${infoText}\n\nУдалить зависший чек ID ${receiptId} навсегда?`)) {
+        if (!confirm(`${infoText}\n\nУдалить запись ID ${receiptId} навсегда?`)) {
           out = `${infoText}\n\nУдаление отменено.`;
         } else {
           out = await invoke("run_user_command", {
@@ -3911,7 +3910,6 @@ async function openCommandsDropdown(btn, ip) {
 document.addEventListener("click", () => commandsMenu.classList.add("hidden"));
 
 
-// ── Горячие клавиши главного окна (по коду клавиши, независимо от раскладки) ──
 const hotkeyHintStrip = document.getElementById("hotkeyHintStrip");
 let ctrlHintTimer = null;
 
@@ -3949,8 +3947,7 @@ function cycleCashTab(delta) {
 }
 
 document.addEventListener("keydown", (e) => {
-  // Только для главного окна (не для автономного окна БД)
-  if (window.__CC_INIT__?.view === "db" || window.__CC_INIT__?.view === "keyboard" || window.__CC_INIT__?.view === "vnc") return;
+    if (window.__CC_INIT__?.view === "db" || window.__CC_INIT__?.view === "keyboard" || window.__CC_INIT__?.view === "vnc") return;
 
   if (e.key === "Control" && !e.repeat && !hasOpenModal() && document.activeElement !== vncCanvas) {
     if (!ctrlHintTimer) {
@@ -3971,8 +3968,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  // Блокируем стандартную перезагрузку WebView по F5 / Ctrl+R
-  if (e.code === "F5" || ((e.ctrlKey || e.metaKey) && e.code === "KeyR")) {
+    if (e.code === "F5" || ((e.ctrlKey || e.metaKey) && e.code === "KeyR")) {
     e.preventDefault();
   }
 
@@ -4051,13 +4047,11 @@ document.addEventListener("keyup", (e) => {
 window.addEventListener("blur", hideHotkeyHint);
 
 
-// ── Стартовая карточка (пустой экран без вкладок) ────────
 document.getElementById("emptyAddCashBtn")?.addEventListener("click", () => {
   document.getElementById("addTabBtn")?.click();
 });
 
 
-// ── Виртуальная клавиатура POS ───────────────────────────
 const keyboardModal = document.getElementById("keyboardModal");
 const kbModelSelect = document.getElementById("kbModelSelect");
 const kbGrid = document.getElementById("kbGrid");
@@ -4204,7 +4198,6 @@ document.getElementById("kbSaveLayoutBtn").onclick = async () => {
 
 document.getElementById("kbCloseBtn").onclick = () => keyboardModal.classList.add("hidden");
 
-// ── Конструктор команд ───────────────────────────────────
 const cmdEditorModal = document.getElementById("cmdEditorModal");
 const cmdEdList = document.getElementById("cmdEdList");
 const cmdEdId = document.getElementById("cmdEdId");
@@ -4313,7 +4306,6 @@ document.getElementById("cmdEdCloseBtn").onclick = () => cmdEditorModal.classLis
 document.getElementById("cmdEdCancelBtn").onclick = () => cmdEditorModal.classList.add("hidden");
 
 
-// ── Просмотр логов программы ─────────────────────────────
 const logsViewerModal = document.getElementById("logsViewerModal");
 const lvFileSelect = document.getElementById("lvFileSelect");
 const lvLevelSelect = document.getElementById("lvLevelSelect");
@@ -4437,7 +4429,6 @@ document.getElementById("btnViewAppLogs")?.addEventListener("click", () => {
 });
 
 
-// ── Мастер первого запуска (единое окно, как в v3) ────────
 const setupWizardModal = document.getElementById("setupWizardModal");
 const wizSshLogin = document.getElementById("wizSshLogin");
 const wizSshPort = document.getElementById("wizSshPort");
@@ -4510,7 +4501,7 @@ async function finishWizard() {
             winscp_path: wizWinscpPath.value.trim(),
             db_client_path: wizDbPath.value.trim(),
             db_args_template: prevPr.db_args_template || "-h {host} -p {db_port} -U {db_login}",
-            file_manager_start_dir: prevPr.file_manager_start_dir || "/home/tc/storage/crystal-cash",
+            file_manager_start_dir: prevPr.file_manager_start_dir || "/",
             vnc_start_mode: prevPr.vnc_start_mode || "window",
             vnc_default_depth: prevPr.vnc_default_depth || 8,
           },
@@ -4583,7 +4574,7 @@ document.getElementById("wizTestBtn").onclick = async () => {
           winscp_path: wizWinscpPath.value.trim(),
           db_client_path: wizDbPath.value.trim(),
           db_args_template: prevPr.db_args_template || "-h {host} -p {db_port} -U {db_login}",
-          file_manager_start_dir: prevPr.file_manager_start_dir || "/home/tc/storage/crystal-cash",
+          file_manager_start_dir: prevPr.file_manager_start_dir || "/",
           vnc_start_mode: prevPr.vnc_start_mode || "window",
           vnc_default_depth: prevPr.vnc_default_depth || 8,
         },

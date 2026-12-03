@@ -1,4 +1,3 @@
-//! Файловые операции, диалоги, меню, очередь, просмотр/правка, свойства.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -14,7 +13,6 @@ use crate::path;
 use crate::queue::*;
 use crate::transfer::*;
 
-/// Кодировки, доступные в редакторе/просмотрщике.
 pub fn enc_names() -> [&'static str; 5] {
     ["UTF-8", "UTF-8 BOM", "Windows-1251", "CP866", "KOI8-R"]
 }
@@ -155,8 +153,7 @@ pub fn decode_text(bytes: &[u8]) -> (String, &'static str) {
     match std::str::from_utf8(bytes) {
         Ok(s) => (s.to_string(), "UTF-8"),
         Err(e) if e.valid_up_to() + 4 > bytes.len() && e.error_len().is_none() => {
-            // оборван посреди символа на границе лимита
-            (
+                        (
                 String::from_utf8_lossy(&bytes[..e.valid_up_to()]).to_string(),
                 "UTF-8",
             )
@@ -195,7 +192,6 @@ pub fn hex_dump(bytes: &[u8]) -> String {
 }
 
 impl App {
-    // ---------- диалоги ----------
 
     pub fn ask_confirm(
         self: &Rc<Self>,
@@ -254,7 +250,7 @@ impl App {
         if ok {
             let verdict = self.st.borrow().input_validate.as_ref().map(|v| v(&text));
             if let Some(Err(e)) = verdict {
-                ui.set_input_error(e.into()); // диалог остаётся открытым
+                ui.set_input_error(e.into());
                 return;
             }
         }
@@ -320,7 +316,6 @@ impl App {
             || ui.get_menu_open()
     }
 
-    // ---------- меню ----------
 
     pub fn show_menu(&self, ctx: MenuCtx, entries: Vec<MenuEntry>, x: f32, y: f32) {
         self.st.borrow_mut().menu = ctx;
@@ -339,8 +334,7 @@ impl App {
 
     pub fn row_context(self: &Rc<Self>, zone: usize, row: usize, x: f32, y: f32) {
         self.set_active_zone(zone);
-        // правый клик по невыделенной строке переносит на неё курсор
-        let (is_dir, is_up) = {
+                let (is_dir, is_up) = {
             let mut s = self.st.borrow_mut();
             let Some(t) = s.zones[zone].current_mut() else {
                 return;
@@ -527,7 +521,6 @@ impl App {
         }
     }
 
-    // ---------- цели операций ----------
 
     pub fn targets(&self, zone: usize) -> Vec<(String, Entry)> {
         let s = self.st.borrow();
@@ -562,7 +555,6 @@ impl App {
         }
     }
 
-    // ---------- создание папки / переименование ----------
 
     pub fn op_mkdir(self: &Rc<Self>, zone: usize) {
         let Some((src, base, tab_id)) = self.st.borrow().zones[zone]
@@ -599,8 +591,7 @@ impl App {
         );
     }
 
-    /// Обновить вкладку (и вторую зону, если она смотрит в ту же папку того же сервера).
-    pub fn refresh_after_change(self: &Rc<Self>, tab_id: u64, focus: Option<String>) {
+        pub fn refresh_after_change(self: &Rc<Self>, tab_id: u64, focus: Option<String>) {
         let Some((zone, _)) = self.find_tab(tab_id) else {
             return;
         };
@@ -651,8 +642,7 @@ impl App {
                 let n2 = new.clone();
                 app.spawn_ui(
                     async move {
-                        // rename молча затирает файл назначения — проверяем заранее
-                        if s2.stat(&to).await.is_ok() {
+                                                if s2.stat(&to).await.is_ok() {
                             return Err(FsError::new(
                                 ErrKind::Exists,
                                 format!("«{n2}» уже существует"),
@@ -669,7 +659,6 @@ impl App {
         );
     }
 
-    // ---------- удаление ----------
 
     pub fn op_delete(self: &Rc<Self>, zone: usize) {
         let targets = self.targets(zone);
@@ -727,7 +716,6 @@ impl App {
         );
     }
 
-    // ---------- копирование / перенос ----------
 
     pub fn op_copy_move(self: &Rc<Self>, move_mode: bool) {
         let zone = self.active_zone();
@@ -767,8 +755,7 @@ impl App {
         let dpath = dst_path.clone();
         self.ask_copy(verb, &summary, verb, &dst_path, move |app, dest, pol| {
             let dest_dir = path::join(&dpath, dest.trim());
-            // «в ту же папку» переносом — бессмысленно и опасно
-            if move_mode && src.id() == dst2.id() && dest_dir == path::normalize(&src_path) {
+                        if move_mode && src.id() == dst2.id() && dest_dir == path::normalize(&src_path) {
                 app.notify("Источник и назначение совпадают", WARNING);
                 return;
             }
@@ -821,8 +808,7 @@ impl App {
         });
     }
 
-    /// Подпись призрака при перетаскивании (выделение зоны).
-    pub fn drag_label(&self, zone: usize) -> String {
+        pub fn drag_label(&self, zone: usize) -> String {
         let targets = self.targets(zone);
         if targets.is_empty() {
             return String::new();
@@ -834,9 +820,7 @@ impl App {
         }
     }
 
-    /// Drag-and-drop: копирование выделения из зоны src в текущий каталог
-    /// зоны dst (без диалога, конфликты — по политике Ask).
-    pub fn drag_drop(self: &Rc<Self>, src_zone: usize, dst_zone: usize) {
+            pub fn drag_drop(self: &Rc<Self>, src_zone: usize, dst_zone: usize) {
         if src_zone == dst_zone {
             return;
         }
@@ -900,7 +884,6 @@ impl App {
         self.ui().set_queue_open(true);
     }
 
-    // ---------- события очереди ----------
 
     pub fn on_queue_event(self: &Rc<Self>, ev: QueueEvent) {
         match ev {
@@ -1043,7 +1026,6 @@ impl App {
         self.queue.cancel_all();
     }
 
-    // ---------- конфликты ----------
 
     fn show_next_conflict(self: &Rc<Self>) {
         let ui = self.ui();
@@ -1080,7 +1062,6 @@ impl App {
         ui.invoke_focus_main();
     }
 
-    // ---------- размер папок ----------
 
     pub fn op_calc_size(self: &Rc<Self>, zone: usize) {
         let Some((tab_id, src)) = self.st.borrow().zones[zone]
@@ -1128,7 +1109,6 @@ impl App {
         );
     }
 
-    // ---------- просмотр (F3) ----------
 
     pub fn op_view(self: &Rc<Self>, zone: usize) {
         let info = {
@@ -1701,7 +1681,6 @@ impl App {
         self.ui().invoke_focus_main();
     }
 
-    // ---------- правка во внешней программе (F4) ----------
 
     pub fn op_edit(self: &Rc<Self>, zone: usize) {
         let info = {
@@ -1756,9 +1735,7 @@ impl App {
         );
     }
 
-    /// Локальный файл открывается напрямую, удалённый — скачивается во временную
-    /// папку, открывается системной программой и при каждом сохранении выгружается обратно.
-    pub fn edit_file(self: &Rc<Self>, src: Source, remote: String, name: String) {
+            pub fn edit_file(self: &Rc<Self>, src: Source, remote: String, name: String) {
         if src.kind() == SourceKind::Local {
             let o = self.opener.clone();
             let local = PathBuf::from(if cfg!(windows) {
@@ -1823,8 +1800,7 @@ impl App {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let cur = stamp(&l2);
                 if cur != last {
-                    // дождаться, пока редактор допишет файл: изменение должно устояться на опросе
-                    if pending == cur {
+                                        if pending == cur {
                         last = cur;
                         pending = None;
                         let parent = path::parent(&remote).unwrap_or_else(|| "/".into());
@@ -1883,7 +1859,6 @@ impl App {
         });
     }
 
-    // ---------- свойства (F9) ----------
 
     pub fn op_props(self: &Rc<Self>, zone: usize) {
         let info = {
@@ -2004,7 +1979,6 @@ impl App {
         self.ui().invoke_focus_main();
     }
 
-    // ---------- выделение по маске / сравнение / зоны ----------
 
     pub fn op_select_mask(self: &Rc<Self>, zone: usize, select: bool) {
         self.ask_input(
@@ -2085,8 +2059,7 @@ impl App {
         self.schedule_save();
     }
 
-    /// Закрытие окна: остановить правки, отменить задания, сохранить сессию.
-    pub fn shutdown(self: &Rc<Self>) {
+        pub fn shutdown(self: &Rc<Self>) {
         self.save_session_now();
         let mut s = self.st.borrow_mut();
         s.closing = true;
@@ -2104,8 +2077,7 @@ impl App {
         }
     }
 
-    /// Закрытие окна при активных заданиях спрашивает подтверждение.
-    pub fn request_close(self: &Rc<Self>) -> slint::CloseRequestResponse {
+        pub fn request_close(self: &Rc<Self>) -> slint::CloseRequestResponse {
         let active = self
             .st
             .borrow()
@@ -2144,8 +2116,7 @@ mod tests {
         let (cp, _, _) = encoding_rs::WINDOWS_1251.encode("Касса №1");
         let (t, e) = decode_text(&cp);
         assert_eq!((t.as_str(), e), ("Касса №1", "Windows-1251"));
-        // обрыв посреди многобайтного символа на границе лимита — не мусор
-        let full = "ааааа".as_bytes();
+                let full = "ааааа".as_bytes();
         let cut = &full[..full.len() - 1];
         assert_eq!(decode_text(cut).1, "UTF-8");
         let h = hex_dump(b"AB\x00\xffxyz0123456789abcdef");

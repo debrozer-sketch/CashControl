@@ -59,7 +59,6 @@ pub fn names(rows: &slint::ModelRc<ccfiles::FileRow>) -> Vec<String> {
 static INIT: std::sync::Once = std::sync::Once::new();
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Платформа Slint — глобальна для процесса; окна живут в потоке теста, поэтому тесты идут по очереди.
 pub fn init() -> std::sync::MutexGuard<'static, ()> {
     let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     INIT.call_once(i_slint_backend_testing::init_integration_test_with_system_time);

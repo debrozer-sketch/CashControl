@@ -1,4 +1,3 @@
-//! Подключения: профили, пароль, ключ хоста, менеджер соединений, избранное.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use crate::vfs::*;
 use crate::{MenuEntry, ProfileRow};
 
 impl App {
-    // ---------- источники ----------
 
     fn prompt(self: &Rc<Self>) -> crate::sftp::PromptFn {
         let app_id = self.id;
@@ -89,8 +87,7 @@ impl App {
         id
     }
 
-    /// Получить рабочий источник профиля (из кэша, с запросом пароля и т.д.).
-    pub fn ensure_source(self: &Rc<Self>, pid: &str, last_err: Option<String>, then: SrcCont) {
+        pub fn ensure_source(self: &Rc<Self>, pid: &str, last_err: Option<String>, then: SrcCont) {
         let cached = self.st.borrow().sources.get(pid).cloned();
         if let Some(s) = cached {
             then(self, Ok(s));
@@ -181,8 +178,7 @@ impl App {
                 }
                 Err(e) => {
                     app.set_status(&e.msg);
-                    // неверный пароль — спросить снова с пояснением
-                    if e.kind == ErrKind::Permission && had_password {
+                                        if e.kind == ErrKind::Permission && had_password {
                         app.st.borrow().secrets.set(&pid, None);
                         let c = app.st.borrow_mut().conn_conts.remove(&req);
                         if let Some(c) = c {
@@ -196,9 +192,7 @@ impl App {
         );
     }
 
-    /// Соединение от хост-приложения: профиль по host+port+user
-    /// (переиспользуется, если уже заведён), пароль — только в памяти.
-    pub fn bootstrap_connect(self: &Rc<Self>, b: super::app::Bootstrap) {
+            pub fn bootstrap_connect(self: &Rc<Self>, b: super::app::Bootstrap) {
         let zone = b.zone.min(1);
         {
             let mut s = self.st.borrow_mut();
@@ -220,8 +214,7 @@ impl App {
         };
         let pid = match existing {
             Some(id) => {
-                // стартовый каталог от хоста важнее сохранённого в профиле
-                if !b.start_dir.trim().is_empty() {
+                                if !b.start_dir.trim().is_empty() {
                     let mut s = self.st.borrow_mut();
                     if let Some(p) = s.profiles.list.iter_mut().find(|p| p.id == id) {
                         p.start_dir = b.start_dir.clone();
@@ -250,8 +243,7 @@ impl App {
         self.open_profile(zone, &pid);
     }
 
-    /// Открыть профиль в новой вкладке зоны.
-    pub fn open_profile(self: &Rc<Self>, zone: usize, pid: &str) {
+        pub fn open_profile(self: &Rc<Self>, zone: usize, pid: &str) {
         let pid2 = pid.to_string();
         self.ensure_source(
             pid,
@@ -272,8 +264,7 @@ impl App {
                         start.as_deref().unwrap_or("/"),
                     );
                     let src2 = src.clone();
-                    // стартовый каталог: если его нет на цели — домашний
-                    app.spawn_ui(
+                                        app.spawn_ui(
                         async move {
                             match start {
                                 Some(sd) => match src2.list(&sd).await {
@@ -305,8 +296,7 @@ impl App {
         });
     }
 
-    /// Вкладки удалённых источников из прошлой сессии: по очереди, без лавины запросов пароля.
-    pub fn restore_remote_tabs(self: &Rc<Self>) {
+        pub fn restore_remote_tabs(self: &Rc<Self>) {
         let next = {
             let mut s = self.st.borrow_mut();
             if s.pending_restore.is_empty() {
@@ -316,8 +306,7 @@ impl App {
             }
         };
         let Some((zone, pos, st)) = next else {
-            // всё восстановлено: возвращаем активные вкладки, если пользователь сам их не трогал
-            let act = {
+                        let act = {
                 let mut s = self.st.borrow_mut();
                 let a = if s.user_tabbed {
                     None
@@ -372,7 +361,6 @@ impl App {
         );
     }
 
-    // ---------- диалог пароля ----------
 
     pub fn ask_password(
         self: &Rc<Self>,
@@ -409,7 +397,6 @@ impl App {
         ui.invoke_focus_main();
     }
 
-    // ---------- меню источника ----------
 
     pub fn connection_menu(self: &Rc<Self>, zone: usize, x: f32, y: f32) {
         let mut items = vec![ConnItem::Local];
@@ -420,8 +407,7 @@ impl App {
             separator: false,
             icon: 1,
         }];
-        // Локальные диски (C:\, D:\, ...)
-        for c in 'A'..='Z' {
+                for c in 'A'..='Z' {
             let win_drive = format!("{c}:\\");
             if std::path::Path::new(&win_drive).exists() {
                 let p = format!("{c}:/");
@@ -435,8 +421,7 @@ impl App {
                 });
             }
         }
-        // Быстрые папки пользователя
-        if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+                if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
             for (dir, label) in [
                 ("Desktop", "Рабочий стол"),
                 ("Downloads", "Загрузки"),
@@ -557,7 +542,6 @@ impl App {
         );
     }
 
-    // ---------- избранное ----------
 
     fn fav_key(&self, zone: usize) -> String {
         self.st.borrow().zones[zone]
@@ -630,8 +614,7 @@ impl App {
             self.navigate(zone, &paths[i]);
             return;
         }
-        // после списка: [разделитель] добавить / убрать
-        let base = if paths.is_empty() { 1 } else { paths.len() };
+                let base = if paths.is_empty() { 1 } else { paths.len() };
         let action = i.saturating_sub(base + 1);
         match action {
             0 => self.add_favorite(zone),
@@ -674,7 +657,6 @@ impl App {
         self.notify(&format!("Убрано из избранного: {p}"), INFO);
     }
 
-    // ---------- менеджер подключений ----------
 
     fn profile_rows(&self) -> Vec<ProfileRow> {
         self.st
@@ -836,8 +818,7 @@ impl App {
             }
         };
         let id = p.id.clone();
-        // параметры изменились — старое соединение больше не годится
-        if self
+                if self
             .st
             .borrow()
             .profiles
@@ -867,8 +848,7 @@ impl App {
     pub fn conn_connect(self: &Rc<Self>) {
         let ui = self.ui();
         let zone = ui.get_conn_zone().clamp(0, 1) as usize;
-        // демо-профили редактированию не подлежат — подключаем как есть
-        let sel = self.st.borrow().conn_selected.clone();
+                let sel = self.st.borrow().conn_selected.clone();
         let is_demo = sel
             .as_ref()
             .and_then(|id| {

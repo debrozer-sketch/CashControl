@@ -1,5 +1,3 @@
-//! Golden-тесты: буфер ядра == буфер pyte 0.8.2 на зафиксированных
-//! сценариях (векторы сгенерированы scripts/gen_vt100_vectors.py).
 
 use std::fs;
 
@@ -41,9 +39,7 @@ fn golden_vectors_match_pyte() {
     for v in list {
         let name = v["name"].as_str().unwrap();
         let seq = v["seq"].as_str().unwrap_or("");
-        // seq в JSON хранится в поле "seq" (см. генератор) — запасной
-        // путь: старый формат без seq пропускаем.
-        if seq.is_empty() {
+                        if seq.is_empty() {
             continue;
         }
         let cols = v["cols"].as_u64().unwrap() as usize;
@@ -88,8 +84,7 @@ fn golden_vectors_match_pyte() {
             failed.push(format!(
                 "{name}: cursor got {got_cursor:?} want {want_cursor:?}"
             ));
-            // Первая несовпавшая ячейка — для диагностики.
-            'outer: for (y, (g, w)) in got_cells.iter().zip(want_cells.iter()).enumerate() {
+                        'outer: for (y, (g, w)) in got_cells.iter().zip(want_cells.iter()).enumerate() {
                 for (x, (gc, wc)) in g.iter().zip(w.iter()).enumerate() {
                     if gc != wc {
                         failed.push(format!("  {name} cell ({y},{x}): got {gc:?} want {wc:?}"));

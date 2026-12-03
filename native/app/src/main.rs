@@ -1,4 +1,3 @@
-// Не показывать консоль в release-сборке под Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod collect;
@@ -39,29 +38,20 @@ fn info_row(r: &collect::UiRow) -> InfoRow {
     }
 }
 
-/// Карточки одной вкладки (кэш для подмены при выборе вкладки).
 struct TabCards {
     kassa: Vec<collect::UiRow>,
     hardware: Vec<collect::UiRow>,
     other: Vec<collect::UiRow>,
-    /// Тип ОС кассы (tinycore/ubuntu): сценарии scp/sftp и подписи.
-    os_type: Option<String>,
+        os_type: Option<String>,
 }
 
-/// Состояние приложения; живёт в thread_local главного потока —
-/// колбэки event loop и handle_event трогают только его.
 struct VncRuntime {
     cmds: tokio::sync::mpsc::UnboundedSender<vnc::Cmd>,
     stop: tokio::sync::mpsc::UnboundedSender<()>,
-    /// Сессия внешнего vncviewer: живёт своей жизнью, окно VncWindow не
-    /// создаётся и State-события в показ не идут.
-    external: bool,
-    /// Поколение сессии: запаздывающий Closed прошлой сессии не гасит новую.
-    gen: u64,
+            external: bool,
+        gen: u64,
 }
 
-/// Снимок показа встроенного VNC одной вкладки (переключение вкладок
-/// не теряет кадр и состояние; паритет: «каждая вкладка — своя сущность»).
 #[derive(Clone, Default)]
 struct VncUiSnapshot {
     frame: Option<slint::Image>,
@@ -103,18 +93,13 @@ struct AppState {
     tabs: Rc<VecModel<CashTab>>,
     runtimes: HashMap<String, session::TabSession>,
     cards: HashMap<String, Rc<TabCards>>,
-    /// Встроенный просмотр (кнопка «Подключить» внизу).
-    vncs: HashMap<String, VncRuntime>,
-    /// Отдельное окно/внешний клиент (кнопка «VNC» в тулбаре).
-    vncw: HashMap<String, VncRuntime>,
-    /// Снимок UI встроенного VNC на вкладку: кадр, состояние, размеры.
-    vnc_ui: HashMap<String, VncUiSnapshot>,
-    /// Счётчик поколений VNC-сессий.
-    vnc_gen: u64,
+        vncs: HashMap<String, VncRuntime>,
+        vncw: HashMap<String, VncRuntime>,
+        vnc_ui: HashMap<String, VncUiSnapshot>,
+        vnc_gen: u64,
     cfg: config::Settings,
     passwords: Vec<String>,
-    /// Успешный пароль последнего подключения вкладки (в памяти).
-    auth_passwords: HashMap<String, String>,
+        auth_passwords: HashMap<String, String>,
 }
 
 thread_local! {
@@ -123,9 +108,7 @@ thread_local! {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    // Один хук паник: файл cc-app-panic.log (диагностика без консоли) +
-    // общий лог приложения.
-    std::panic::set_hook(Box::new(|info| {
+            std::panic::set_hook(Box::new(|info| {
         let bt = std::backtrace::Backtrace::force_capture();
         let msg = format!("PANIC: {info}\nbacktrace:\n{:?}\n", bt);
         eprintln!("{msg}");
@@ -160,8 +143,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let notifications: Rc<VecModel<HistoryEntry>> = Rc::new(VecModel::from(vec![]));
     ui.set_notifications(ModelRc::from(notifications.clone()));
 
-    // Карточки и рантаймы вкладок — по IP.
-    APP.with(|c| {
+        APP.with(|c| {
         *c.borrow_mut() = Some(AppState {
             tabs: tabs.clone(),
             runtimes: HashMap::new(),
@@ -176,16 +158,11 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
 
-    // Мастер первого запуска (паритет is_first_launch): окно мастера
-    // открывается из event loop (show до loop — пустое окно без ввода),
-    // главное окно на время мастера скрывается. ui.run() — один, в конце.
-    if !cfg.general.setup_completed {
+                if !cfg.general.setup_completed {
         let weak = ui.as_weak();
         slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
-                // Сначала мастер, потом скрытие главного: иначе run()
-                // видит ноль окон и завершает приложение.
-                open_wizard(&ui);
+                                                open_wizard(&ui);
                 ui.hide().ok();
             }
         })
@@ -196,8 +173,7 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::CloseRequestResponse::HideWindow
     });
 
-    // Восстановление вкладок (без автоконнекта: подключение по выбору).
-    for ip in sessions::load() {
+        for ip in sessions::load() {
         tabs.push(tab(&ip, ""));
     }
     if tabs.row_count() > 0 {
@@ -206,8 +182,7 @@ fn main() -> Result<(), slint::PlatformError> {
         connect_tab(&ui, &last_ip);
     }
 
-    // add-tab: вкладка + сразу подключение.
-    ui.on_add_tab_requested({
+        ui.on_add_tab_requested({
         let tabs = tabs.clone();
         let weak = ui.as_weak();
         move |ip: SharedString| {
@@ -224,8 +199,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // tab-selected: подмена карточек из кэша; неподключённая вкладка — коннект.
-    ui.on_tab_selected({
+        ui.on_tab_selected({
         let tabs = tabs.clone();
         let weak = ui.as_weak();
         move |i: i32| {
@@ -242,9 +216,7 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 clear_cards(&ui);
             }
-            // VNC-панель следует за вкладкой: показываем её снимок
-            // (кадр и состояние), при отсутствии — idle.
-            let sn = APP.with(|c| c.borrow().as_ref().unwrap().vnc_ui.get(&ip).cloned());
+                                    let sn = APP.with(|c| c.borrow().as_ref().unwrap().vnc_ui.get(&ip).cloned());
             match sn {
                 Some(sn) => sn.apply(&ui),
                 None => {
@@ -256,8 +228,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // close-tab: стоп-канал потоку, удаление из модели, сохранение списка.
-    ui.on_close_tab_requested({
+        ui.on_close_tab_requested({
         let tabs = tabs.clone();
         let weak = ui.as_weak();
         move |i: i32| {
@@ -291,9 +262,7 @@ fn main() -> Result<(), slint::PlatformError> {
             APP.with(|c| c.borrow_mut().as_mut().unwrap().cards.remove(&ip));
             let active_before = weak.upgrade().map(|u| u.get_active_index()).unwrap_or(-1);
             tabs.remove(i as usize);
-            // Показ после закрытия: активной могла стать соседняя вкладка —
-            // показываем её кэш; если закрыли последнюю — пустой экран.
-            if let Some(ui) = weak.upgrade() {
+                                    if let Some(ui) = weak.upgrade() {
                 let last = tabs.row_count() as i32 - 1;
                 let active = if active_before > i {
                     active_before - 1
@@ -317,9 +286,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let last = tabs.row_count() as i32 - 1;
                 let active = ui.get_active_index();
-                // Последняя вкладка закрыта — пустой список: active = -1
-                // (clamp паникует при min > max, поэтому last<0 отдельно).
-                let next = if last < 0 {
+                                                let next = if last < 0 {
                     -1
                 } else if i < active {
                     active - 1
@@ -343,11 +310,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Живая замена запятых на точки в поле IP.
-    ui.on_normalize_ip(|s| SharedString::from(s.replace(',', ".")));
+        ui.on_normalize_ip(|s| SharedString::from(s.replace(',', ".")));
 
-    // Копировать IP (пункт контекстного меню).
-    {
+        {
         let tabs = tabs.clone();
         ui.on_copy_ip(move |i: i32| {
             if let Some(t) = tabs.row_data(i.max(0) as usize) {
@@ -359,8 +324,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Обновить данные: рестарт сессии вкладки (реколлект).
-    {
+        {
         let tabs = tabs.clone();
         let weak = ui.as_weak();
         ui.on_refresh_tab(move |i: i32| {
@@ -405,8 +369,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Действия тулбара/сайдбара: срез печатает в stdout (VNC — заглушка).
-    ui.on_action({
+        ui.on_action({
         let weak = ui.as_weak();
         let tabs = tabs.clone();
         move |id: SharedString| {
@@ -420,33 +383,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
                 "vnc" => {
-                    // Тулбар: открыть отдельное окно/внешний клиент.
-                    // С нижней кнопкой не пересекается: встроенный просмотр
-                    // не трогаем; при живом встроенном сервер не
-                    // перезапускается, внешний подключается к нему.
-                    let ip = active_ip(&ui);
+                                                                                                    let ip = active_ip(&ui);
                     let has_window = APP.with(|c| c.borrow().as_ref().unwrap().vncw.contains_key(&ip));
                     if !has_window {
                         vnc_connect(&ui, &ip, true);
                     }
                 }
                 "vnc-connect" => {
-                    // «Подключить»: встроенный просмотр; если внешний уже
-                    // поднял сервер — встроенный подключится к нему без
-                    // перезапуска, внешний остаётся жив.
-                    let i = ui.get_active_index();
+                                                                                let i = ui.get_active_index();
                     if let Some(t) = tabs.row_data(i.max(0) as usize) {
                         let ip = t.ip.to_string();
-                        // Любая живая сессия тулбара (внешний клиент или
-                        // отдельное окно) уже держит сервер на кассе —
-                        // встроенный подключается без перезапуска.
-                        let ext_live = APP.with(|c| c.borrow().as_ref().unwrap().vncw.contains_key(&ip));
+                                                                                                let ext_live = APP.with(|c| c.borrow().as_ref().unwrap().vncw.contains_key(&ip));
                         vnc_connect_ext_aware(&ui, &ip, !ext_live);
                     }
                 }
                 "vnc-disconnect" => {
-                    // Останавливает только встроенный просмотр.
-                    let ip = active_ip(&ui);
+                                        let ip = active_ip(&ui);
                     stop_vnc(&ip);
                     APP.with(|c| {
                         c.borrow_mut().as_mut().unwrap().vnc_ui.remove(&ip);
@@ -490,10 +442,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
                 other if other.starts_with("fix:") => {
-                    // Порт DNSFix: запись целевых значений в catalog одной
-                    // транзакцией; фактический resolv.conf перепишет udev
-                    // при перезагрузке кассы.
-                    let what = &other["fix:".len()..];
+                                                                                let what = &other["fix:".len()..];
                     if what == "DNS" {
                         let ip = active_ip(&ui);
                         match crate::psql::build_write_batch_command(&[
@@ -537,8 +486,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Подтверждение ребута: команда рвёт соединение — это ожидаемо.
-    ui.on_reboot_confirm({
+        ui.on_reboot_confirm({
         let weak = ui.as_weak();
         move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -548,8 +496,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Команды: выполнение выбранного пункта меню + конструктор.
-    ui.on_command_run({
+        ui.on_command_run({
         let weak = ui.as_weak();
         move |idx| {
             if let Some(ui) = weak.upgrade() {
@@ -568,14 +515,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.on_open_link(|v| println!("open link: {v}"));
 
-    // Мышь VNC: маска уже посчитана в разметке; координаты виджета
-    // масштабируем к фреймбуферу.
-    {
+            {
         let weak = ui.as_weak();
         ui.on_vnc_pointer(move |x, y, mask| {
             let Some(ui) = weak.upgrade() else { return };
-            // Координаты уже в пикселях фреймбуфера (масштаб в разметке).
-            let ip = active_ip(&ui);
+                        let ip = active_ip(&ui);
             vnc_send(&ip, vnc::Cmd::Pointer {
                 x: x.max(0.0) as u16,
                 y: y.max(0.0) as u16,
@@ -584,8 +528,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Клавиатура VNC.
-    {
+        {
         let weak = ui.as_weak();
         ui.on_vnc_key(move |text: SharedString, down: bool| {
             let Some(ui) = weak.upgrade() else { return };
@@ -594,12 +537,9 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Ответ TOFU-диалога: канал гейта лежит в thread-local (кладёт его
-    // handle_event при показе диалога).
-    let weak_for_hk = ui.as_weak();
+            let weak_for_hk = ui.as_weak();
     ui.on_hostkey_answer(move |trust: bool| {
-        // Диалог закрываем сразу: канал гейта получит ответ.
-        if let Some(ui) = weak_for_hk.upgrade() {
+                if let Some(ui) = weak_for_hk.upgrade() {
             ui.set_hostkey_visible(false);
         }
         if let Some(tx) = HOSTKEY_REPLY.with(|cell| cell.borrow_mut().take()) {
@@ -607,15 +547,13 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Живой режим: без демо-данных спайка.
-    ui.set_vnc_frames(ModelRc::new(slint::VecModel::<slint::Image>::default()));
+        ui.set_vnc_frames(ModelRc::new(slint::VecModel::<slint::Image>::default()));
     ui.set_vnc_state("idle".into());
     ui.set_status_event("Готово".into());
     ui.set_status_event_style("info".into());
     ui.set_problems(ModelRc::new(VecModel::from(vec![])));
     ui.set_collect_text("".into());
-    // Демо-данные спайка в дефолтах main.slint — затираем при старте.
-    clear_cards(&ui);
+        clear_cards(&ui);
 
     ui.run()?;
     Ok(())
@@ -634,7 +572,6 @@ fn save_sessions(tabs: &VecModel<CashTab>) {
     }
 }
 
-/// Запуск сессии вкладки + поток-читатель событий в UI.
 fn connect_tab(ui: &CashControlWindow, ip: &str) {
     let (cfg, passwords) = APP.with(|c| {
         let a = c.borrow();
@@ -662,8 +599,7 @@ fn connect_tab(ui: &CashControlWindow, ip: &str) {
 
     let weak = ui.as_weak();
     let ip_owned = ip.to_string();
-    // Поток-читатель: события сессии → event loop (данные — Send).
-    std::thread::Builder::new()
+        std::thread::Builder::new()
         .name(format!("cc-app-events:{ip}"))
         .spawn(move || {
             for ev in rx {
@@ -690,7 +626,7 @@ fn handle_event(
                 "online" => "ok",
                 "connecting" => "slow",
                 "error" => "timeout",
-                _ => "", // offline — серая точка
+                _ => "",
             };
             if s == "error" {
                 logging::warn("session", &format!("{ip}: status error"));
@@ -704,8 +640,7 @@ fn handle_event(
                 }
             }
             if s == "offline" {
-                // Сессия мертва: рантайм можно заводить заново выбором вкладки.
-                APP.with(|c| c.borrow_mut().as_mut().unwrap().runtimes.remove(ip));
+                                APP.with(|c| c.borrow_mut().as_mut().unwrap().runtimes.remove(ip));
             }
         }
         session::TabEvent::Info(info) => {
@@ -733,9 +668,7 @@ fn handle_event(
             });
         }
         session::TabEvent::HostKey { decision, fingerprint, reply, .. } => {
-            // Канал ответа — в состояние окна; close-tab во время диалога
-            // бросит send — гейт отвергнет подключение.
-            store_hostkey_channel(reply);
+                                    store_hostkey_channel(reply);
             ui.set_hostkey_fingerprint(fingerprint.into());
             ui.set_hostkey_decision(
                 if matches!(decision, cc_ssh::HostKeyDecision::Mismatch) {
@@ -762,7 +695,6 @@ fn active_ip(ui: &CashControlWindow) -> String {
     })
 }
 
-/// Уведомление в нижнюю панель (новые сверху). Паритет feedback.notify.
 fn notify(ui: &CashControlWindow, icon: &str, msg: &str) {
     let time = chrono::Local::now().format("%H:%M:%S").to_string();
     let model = ui.get_notifications();
@@ -773,16 +705,13 @@ fn notify(ui: &CashControlWindow, icon: &str, msg: &str) {
             message: msg.into(),
         });
     }
-    // Журналируем уведомления: "!" — ошибка, остальное — информация.
-    if icon == "!" {
+        if icon == "!" {
         logging::error("notify", msg);
     } else {
         logging::info("notify", msg);
     }
 }
 
-/// Одноразовое SSH-действие (restart/reboot): свой поток+рантайм,
-/// пароли и параметры подключения из настроек. Результат — notify.
 fn exec_remote(ui: &CashControlWindow, ip: &str, cmd: &str, timeout: u64, ignore_dc: bool, ok_msg: &str) {
     let (cfg, passwords) = APP.with(|c| {
         let a = c.borrow();
@@ -834,8 +763,7 @@ fn exec_remote(ui: &CashControlWindow, ip: &str, cmd: &str, timeout: u64, ignore
                         String::from_utf8_lossy(&r.stderr).trim().chars().take(160).collect::<String>()
                     ),
                     Err(_e) if ignore_dc => {
-                        // Обрыв после команды — ожидаемо для reboot.
-                        ok_msg.clone()
+                                                ok_msg.clone()
                     }
                     Err(e) => format!("{ip}: SSH: {e}"),
                 };
@@ -850,7 +778,6 @@ fn exec_remote(ui: &CashControlWindow, ip: &str, cmd: &str, timeout: u64, ignore
         .expect("spawn exec thread");
 }
 
-/// Прогресс сбора логов в полосу под тулбаром (v3: status.show_progress).
 fn collect_progress(weak: slint::Weak<CashControlWindow>, text: String, frac: f32) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
@@ -860,9 +787,6 @@ fn collect_progress(weak: slint::Weak<CashControlWindow>, text: String, frac: f3
     });
 }
 
-/// Сбор логов с кассы (паритет collect_logs v3): упаковка tar на кассе,
-/// скачивание по SCP в data/collected, удаление удалённых временных
-/// файлов, отчёт уведомлением и открытие папки.
 fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
     let (cfg, passwords) = APP.with(|c| {
         let a = c.borrow();
@@ -915,8 +839,7 @@ fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
                     finish(weak.clone(), "!", format!("{ip}: сбор логов — SSH: {e}"));
                     return;
                 }
-                // 1. Размеры каталогов (до упаковки).
-                let mut size_report = String::new();
+                                let mut size_report = String::new();
                 let t = std::time::Duration::from_secs(60);
                 collect_progress(weak.clone(),  format!("{ip}: определение размеров каталогов"), 0.0);
                 if let Ok(r) = ssh.exec(&logs_collect::build_size_command(), Some(t)).await {
@@ -927,8 +850,7 @@ fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
                         }
                     }
                 }
-                // 2. Подсчёт файлов.
-                collect_progress(weak.clone(),  format!("{ip}: подсчёт файлов"), 0.0);
+                                collect_progress(weak.clone(),  format!("{ip}: подсчёт файлов"), 0.0);
                 let t = std::time::Duration::from_secs(120);
                 let total = ssh
                     .exec(&logs_collect::count_files_command(), Some(t))
@@ -936,9 +858,7 @@ fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
                     .ok()
                     .and_then(|r| String::from_utf8_lossy(&r.stdout).trim().parse::<u64>().ok())
                     .unwrap_or(0);
-                // 3. Упаковка: tar -czvf, строка на объект — как в v3,
-                // проценты по числу строк против подсчёта.
-                let t = std::time::Duration::from_secs(600);
+                                                let t = std::time::Duration::from_secs(600);
                 let tar_id = ssh.execute_streaming(&logs_collect::build_tar_command(true), Some(t));
                 let (done_tx, done_rx) = tokio::sync::oneshot::channel::<(i32, String)>();
                 {
@@ -983,8 +903,7 @@ fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
                     finish(weak.clone(), "!", format!("{ip}: сбор логов — tar: {}", err.trim()));
                     return;
                 }
-                // 4. Размер архива, потолок.
-                let t = std::time::Duration::from_secs(30);
+                                let t = std::time::Duration::from_secs(30);
                 let arc = logs_collect::REMOTE_ARCHIVE;
                 let rep = logs_collect::REMOTE_SIZE_REPORT;
                 let bytes = match ssh.exec(&format!("wc -c < '{arc}'"), Some(t)).await {
@@ -1009,8 +928,7 @@ fn collect_kassa_logs(ui: &CashControlWindow, ip: &str) {
                     );
                     return;
                 }
-                // 5. Скачивание: прогресс по росту локального .part.
-                let dl_label = format!(
+                                let dl_label = format!(
                     "{ip}: скачивание {}",
                     logs_collect::human_size(bytes as f64)
                 );
@@ -1087,8 +1005,7 @@ fn spawn_detached(cmd: &mut std::process::Command) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW 0x08000000: паритет python creationflags.
-        cmd.creation_flags(0x0800_0000);
+                cmd.creation_flags(0x0800_0000);
     }
     cmd.spawn().is_ok()
 }
@@ -1097,19 +1014,13 @@ fn auth_password_for(ip: &str) -> Option<String> {
     APP.with(|c| c.borrow().as_ref().unwrap().auth_passwords.get(ip).cloned())
 }
 
-/// KiTTY: kitty.exe login@ip -P port [-pw пароль]. Пароль — успешный
-/// пароль вкладки; без него клиент спросит сам. Синхронизацию hostkeys
-/// KiTTY (реестр) не переносим — KiTTY спросит ключ сама.
 fn launch_kitty(ui: &CashControlWindow, ip: &str) {
-    // Встроенный терминал: основной путь кнопки SSH (окно cc-termui).
-    if ip.is_empty() {
+        if ip.is_empty() {
         notify(ui, "!", "SSH: нет активной вкладки с IP");
         return;
     }
     open_terminal(ui, ip);
-    // KiTTY — только по явно заданному пути (Настройки → Программы);
-    // без пути и без комплекта запускаем встроенный терминал.
-    let cfg_path = APP.with(|c| {
+            let cfg_path = APP.with(|c| {
         let a = c.borrow();
         let a = a.as_ref().unwrap();
         a.cfg.programs.ssh_client_path.clone()
@@ -1140,9 +1051,6 @@ fn launch_kitty(ui: &CashControlWindow, ip: &str) {
     }
 }
 
-/// WinSCP: URI scp:// (tinycore) либо sftp:// (ubuntu), пароль через
-/// временный файл (UTF-8 BOM, удаление через 30 с), hostkey — fingerprints
-/// из known_hosts; без них — предупреждение (WinSCP спросит сам).
 fn launch_winscp(ui: &CashControlWindow, ip: &str) {
     let (cfg_path, ssh_port, ssh_login) = APP.with(|c| {
         let a = c.borrow();
@@ -1155,10 +1063,7 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
     });
     let exe = cfg_path.map(std::path::PathBuf::from).filter(|p| p.is_file());
     let Some(exe) = exe else {
-        // Только явно настроенный путь: soft/ больше не подставляется молча —
-        // иначе удаление пути в настройках ничего не меняло. Не настроен —
-        // открываем встроенный файловый менеджер.
-        notify(
+                                notify(
             ui,
             "i",
             "WinSCP не настроен (Настройки → Программы) — открыт встроенный менеджер файлов",
@@ -1170,8 +1075,7 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
         notify(ui, "!", &format!("{ip}: нет пароля — сначала подключитесь к кассе"));
         return;
     };
-    // Схема по типу ОС кассы (инвентаризация): ubuntu — sftp, иначе scp.
-    let os_type = APP.with(|c| {
+        let os_type = APP.with(|c| {
         c.borrow()
             .as_ref()
             .unwrap()
@@ -1187,8 +1091,7 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
     };
     let uri = format!("{scheme}://{ip}:{ssh_port}/");
 
-    // Временный файл пароля (write_pwfile: utf-8-sig).
-    let name = std::env::temp_dir().join(format!(
+        let name = std::env::temp_dir().join(format!(
         "cashctl-pw-{}.txt",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1205,8 +1108,7 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
         let _ = std::fs::remove_file(pwfile);
     });
 
-    // hostkey: fingerprint хоста из known_hosts (формат WinSCP).
-    let host_expr = if ssh_port == 22 {
+        let host_expr = if ssh_port == 22 {
         ip.to_string()
     } else {
         format!("[{ip}]:{ssh_port}")
@@ -1233,8 +1135,6 @@ fn launch_winscp(ui: &CashControlWindow, ip: &str) {
     }
 }
 
-/// Внешний pg-клиент по шаблону db_args_template; без пути — заглушка
-/// встроенного DB Viewer (отдельный срез).
 fn launch_db(ui: &CashControlWindow, ip: &str) {
     let (cfg, conn) = APP.with(|c| {
         let a = c.borrow();
@@ -1270,7 +1170,6 @@ fn launch_db(ui: &CashControlWindow, ip: &str) {
     }
 }
 
-// ── Настройки ────────────────────────────────────────────────────────────
 
 fn open_settings(ui: &CashControlWindow) {
     let cfg = APP.with(|c| c.borrow().as_ref().unwrap().cfg.clone());
@@ -1355,21 +1254,17 @@ fn open_settings(ui: &CashControlWindow) {
     win.show().ok();
 }
 
-/// Показ главного окна с возвратом фокуса ввода (после скрытия/мастера).
 fn show_main(ui: &CashControlWindow) {
     ui.show().ok();
     ui.invoke_focus_input();
 }
 
-// ── Команды касс: меню на тулбаре, выполнение по SSH (паритет
-// actions_registry/command_loader v3, только SSH-шаги), конструктор ──
 
 thread_local! {
     static CMD_EDITOR: RefCell<Option<slint::Weak<CommandEditorWindow>>> = const { RefCell::new(None) };
     static CMD_RESULT: RefCell<Option<slint::Weak<CommandResultWindow>>> = const { RefCell::new(None) };
 }
 
-/// Состояние конструктора: список файлов, выбор, режим редактирования.
 struct EditorState {
     items: Vec<(std::path::PathBuf, String)>,
     index: i32,
@@ -1469,8 +1364,7 @@ fn run_command(ui: &CashControlWindow, idx: i32) {
                                 }
                             }
                             Err(_e) if step.ignore_disconnect => {
-                                // Обрыв после команды — ожидаемо (reboot).
-                                out.push_str("соединение оборвано после шага — продолжаем\n");
+                                                                out.push_str("соединение оборвано после шага — продолжаем\n");
                             }
                             Err(e) => {
                                 ok = false;
@@ -1556,7 +1450,6 @@ fn editor_form(cmd: Option<&commands::JsonCommand>) -> CommandFormItem {
     }
 }
 
-/// Перечитать список JSON-команд и форму выбранной.
 fn editor_refresh(win: &CommandEditorWindow, state: &Rc<RefCell<EditorState>>) {
     let mut st = state.borrow_mut();
     st.items = commands::list_json_files();
@@ -1705,9 +1598,7 @@ fn open_command_editor(_ui: &CashControlWindow) {
         let weak = win.as_weak();
         move || {
             let Some(win) = weak.upgrade() else { return };
-            // Двухступенчатое удаление вместо диалога: первый клик
-            // взводит «Точно?», второй — удаляет.
-            if !win.get_delete_armed() {
+                                    if !win.get_delete_armed() {
                 win.set_delete_armed(true);
                 return;
             }
@@ -1744,7 +1635,6 @@ fn open_command_editor(_ui: &CashControlWindow) {
     CMD_EDITOR.with(|c| *c.borrow_mut() = Some(win.as_weak()));
 }
 
-// ── Виртуальная клавиатура кассы (паритет virtual_keyboard.py v3) ──
 
 thread_local! {
     static KB_WIN: RefCell<Option<slint::Weak<KeyboardWindow>>> = const { RefCell::new(None) };
@@ -1752,8 +1642,6 @@ thread_local! {
     static HELP_WIN: RefCell<Option<slint::Weak<HelpWindow>>> = const { RefCell::new(None) };
 }
 
-/// Справка: единственное окно, переиспользуется; page — с какой
-/// страницы открыть (None — с первой).
 fn open_help(page: Option<usize>) {
     let page = page.unwrap_or(0).min(help::PAGES.len() - 1);
     if let Some(w) = HELP_WIN.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
@@ -1788,8 +1676,6 @@ fn help_show_page(win: &HelpWindow, page: usize) {
     win.set_lines(ModelRc::from(Rc::new(VecModel::<HelpLine>::from(lines))));
 }
 
-/// Модель клавиатуры активной кассы (строка «Клавиатура» из карточки
-/// оборудования). Нет данных — пустая строка, раскладка вручную.
 fn keyboard_model_of(ui: &CashControlWindow) -> String {
     let ip = active_ip(ui);
     APP.with(|c| {
@@ -1834,8 +1720,6 @@ fn kb_set_layout(win: &KeyboardWindow, stem: &str) {
     KB_LAYOUT.with(|c| *c.borrow_mut() = stem.to_string());
 }
 
-/// SSH-команда по живой сессии-подключению: одно соединение на клик —
-/// медленно, но надёжно; v3 держала сессию вкладки. Паритет по эффекту.
 fn kb_ssh_exec(ip: String, cmd: String, then: impl FnOnce(Result<String, String>) + Send + 'static) {
     let (cfg, passwords) = APP.with(|c| {
         let a = c.borrow();
@@ -1918,8 +1802,7 @@ fn open_keyboard_window(ui: &CashControlWindow) {
                 move |on| {
                     if let Some(win) = weak.upgrade() {
                         if !on {
-                            // выход из режима правки: снять выделение
-                            win.set_selected(-1);
+                                                        win.set_selected(-1);
                         }
                     }
                 }
@@ -1998,9 +1881,7 @@ fn open_keyboard_window(ui: &CashControlWindow) {
     if fresh || win.get_layout_name().is_empty() {
         kb_set_layout(&win, &stem);
     }
-    // Проверка xdotool на кассе (паритет _ensure_xdotool): проверка +
-    // установка через tce-load на TinyCore.
-    win.set_status("проверяю xdotool…".into());
+            win.set_status("проверяю xdotool…".into());
     let weak = win.as_weak();
     kb_ssh_exec(
         ip,
@@ -2019,7 +1900,6 @@ fn open_keyboard_window(ui: &CashControlWindow) {
     KB_WIN.with(|c| *c.borrow_mut() = Some(win.as_weak()));
 }
 
-// ── Просмотр логов (паритет logs_viewer.py) ──
 thread_local! {
     static LOGS_WIN: RefCell<Option<slint::Weak<LogsWindow>>> = const { RefCell::new(None) };
 }
@@ -2045,23 +1925,20 @@ fn logs_reload(win: &LogsWindow) {
 
 fn logs_load_content(win: &LogsWindow, path: Option<&std::path::PathBuf>) {
     let raw = path.map(|p| logging::read_tail(p, LOG_TAIL_BYTES)).unwrap_or_default();
-    // Фильтр по уровню: «Все»=0, ERROR=1, WARNING=2, INFO=3, DEBUG=4.
-    let min = match win.get_level_index() {
+        let min = match win.get_level_index() {
         1 => logging::Level::Error,
         2 => logging::Level::Warning,
         3 => logging::Level::Info,
         4 => logging::Level::Debug,
         _ => {
-            // «Все» или нераспознано: только текстовый поиск.
-            apply_search(&raw, &win.get_search());
+                        apply_search(&raw, &win.get_search());
             return;
         }
     };
     let search = win.get_search().to_lowercase();
     let mut out = String::new();
     for line in raw.lines() {
-        // Формат: ts | LEVEL | module | message
-        let level = line
+                let level = line
             .split('|')
             .nth(1)
             .and_then(logging::Level::parse);
@@ -2092,7 +1969,7 @@ fn apply_search(raw: &str, search: &str) -> String {
 }
 
 fn open_logs_viewer(ui: &CashControlWindow) {
-    let _ = ui; // окно самостоятельное, главное держим для контекста
+    let _ = ui;
     if let Some(w) = LOGS_WIN.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade())) {
         logs_reload(&w);
         w.show().ok();
@@ -2147,7 +2024,6 @@ fn open_logs_viewer(ui: &CashControlWindow) {
     LOGS_WIN.with(|c| *c.borrow_mut() = Some(win.as_weak()));
 }
 
-/// Мастер первого запуска: паритет is_first_launch (setup_completed=false).
 fn open_wizard(ui: &CashControlWindow) {
     let cfg = APP.with(|c| c.borrow().as_ref().unwrap().cfg.clone());
     let win = WizardWindow::new().expect("wizard window");
@@ -2156,8 +2032,7 @@ fn open_wizard(ui: &CashControlWindow) {
     win.set_ssh_port(cfg.connection.ssh_port.to_string().into());
     win.set_db_login(cfg.connection.db_login.clone().into());
     win.set_db_port(cfg.connection.db_port.to_string().into());
-    // Существующие пароли (повторный запуск мастера) — показываем.
-    if let Ok(key) = keystore::load_master_key() {
+        if let Ok(key) = keystore::load_master_key() {
         win.set_ssh_pwds(
             keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, &key)
                 .join("\n")
@@ -2237,13 +2112,11 @@ fn open_wizard(ui: &CashControlWindow) {
         }
     });
 
-    // Существующие пути программ.
-    win.set_ssh_path(cfg.programs.ssh_client_path.clone().unwrap_or_default().into());
+        win.set_ssh_path(cfg.programs.ssh_client_path.clone().unwrap_or_default().into());
     win.set_vnc_path(cfg.programs.vnc_client_path.clone().unwrap_or_default().into());
     win.set_winscp_path(cfg.programs.winscp_path.clone().unwrap_or_default().into());
 
-    // Автоопределение по soft/: заполняем только пустые поля.
-    win.on_auto_find({
+        win.on_auto_find({
         let weak = win.as_weak();
         move || {
             let Some(win) = weak.upgrade() else { return };
@@ -2296,21 +2169,17 @@ fn open_wizard(ui: &CashControlWindow) {
             let Some(win) = weak.upgrade() else { return };
             let Some(main_ui) = weak_main.upgrade() else { return };
             if save_wizard(&win, &main_ui) {
-                // Главное окно было скрыто на время мастера.
-                show_main(&main_ui);
+                                show_main(&main_ui);
                 win.hide().ok();
                 notify(&main_ui, "+", "Первичная настройка завершена");
             }
         }
     });
-    // Системный крестик: паритет v3 — мастер отменён, приложение
-    // завершается (sys.exit(0)), главное окно не показывается.
-    win.window().on_close_requested(|| {
+            win.window().on_close_requested(|| {
         slint::quit_event_loop().ok();
         slint::CloseRequestResponse::HideWindow
     });
-    // «Выход» — то же, без сохранения.
-    let weak_exit = win.as_weak();
+        let weak_exit = win.as_weak();
     win.on_exit_requested(move || {
         if let Some(win) = weak_exit.upgrade() {
             win.hide().ok();
@@ -2321,8 +2190,7 @@ fn open_wizard(ui: &CashControlWindow) {
 }
 
 fn save_wizard(win: &WizardWindow, main_ui: &CashControlWindow) -> bool {
-    // Шифрование паролей: при первом запуске создаём keystore.
-    let (key, created) = match keystore::ensure_master_key() {
+        let (key, created) = match keystore::ensure_master_key() {
         Ok(k) => (k, false),
         Err(e) => {
             notify(main_ui, "!", &format!("Мастер: {e}"));
@@ -2421,9 +2289,6 @@ fn parse_u32(v: &str, def: u32, lo: u32, hi: u32) -> u32 {
         .unwrap_or(def)
 }
 
-/// Обновление известных полей settings.json через serde_json::Value —
-/// неизвестные python-поля сохраняются. Атомарная запись + .bak
-/// (паритет config_manager.py save).
 fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
     let path = paths::config_file();
     let old_text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -2464,8 +2329,7 @@ fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
         serde_json::Value::Number(parse_u32(&win.get_vnc_port(), 5900, 1, 65535).into()),
     );
 
-    // Пароли: пустое поле — не трогаем существующие.
-    if let Ok(key) = keystore::load_master_key() {
+        if let Ok(key) = keystore::load_master_key() {
         let enc = |text: &str, old_tokens: &[String]| -> serde_json::Value {
             let list: Vec<String> = text
                 .lines()
@@ -2585,8 +2449,7 @@ fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
         notify(main_ui, "!", "Настройки: ошибка сериализации");
         return false;
     }
-    // .bak — последняя хорошая версия (паритет python).
-    if !old_text.is_empty() {
+        if !old_text.is_empty() {
         let _ = std::fs::write(path.with_extension("json.bak"), &old_text);
     }
     let tmp = path.with_extension("json.tmp");
@@ -2599,8 +2462,7 @@ fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
         return false;
     }
 
-    // Перечитываем конфиг и обновляем память приложения.
-    let cfg = config::load();
+        let cfg = config::load();
     let passwords = keystore::load_master_key()
         .ok()
         .map(|k| keystore::decrypt_passwords(&cfg.connection.ssh_passwords_encrypted, &k))
@@ -2616,8 +2478,7 @@ fn save_settings(win: &SettingsWindow, main_ui: &CashControlWindow) -> bool {
 }
 
 fn vnc_send(ip: &str, cmd: vnc::Cmd) {
-    // Ввод может идти в сессию нижней кнопки (vncs) или тулбара (vncw).
-    let has = APP.with(|c| {
+        let has = APP.with(|c| {
         let a = c.borrow();
         let a = a.as_ref().unwrap();
         a.vncs
@@ -2633,8 +2494,6 @@ fn vnc_connect(ui: &CashControlWindow, ip: &str, window_mode: bool) {
     vnc_connect_inner(ui, ip, window_mode, true)
 }
 
-/// Встроенный просмотр: start_server=false, если сервер на кассе уже
-/// поднят другой нашей сессией (перезапуск killall оборвёт его клиента).
 fn vnc_connect_ext_aware(ui: &CashControlWindow, ip: &str, start_server: bool) {
     vnc_connect_inner(ui, ip, false, start_server)
 }
@@ -2655,8 +2514,7 @@ fn vnc_connect_inner(
         )
     });
     if !window_mode {
-        // Очистка устаревшего кадра встроенного просмотра.
-        ui.set_vnc_has_frame(false);
+                ui.set_vnc_has_frame(false);
         if let Some(model) = ui
             .get_vnc_frames()
             .as_any()
@@ -2665,14 +2523,8 @@ fn vnc_connect_inner(
             model.set_vec(vec![]);
         }
     }
-    // Тулбар «VNC»: внешний vncviewer, если настроен/найден в soft/,
-    // иначе отдельное окно кастомного VNC. «Подключить» внизу — всегда
-    // встроенный просмотр. Паритет open_client из vnc_preview.py.
-    let external = window_mode.then(vnc::resolve_vnc_client).flatten();
-    // Если встроенный просмотр уже подключён — сервер на кассе не трогаем
-    // (перезапуск x11vnc оборвёт его картинку), внешний клиент подключится
-    // к тому же серверу (x11vnc -shared). Паритет _ensure_x11vnc.
-    let embedded_alive = APP.with(|c| c.borrow().as_ref().unwrap().vncs.contains_key(ip));
+                let external = window_mode.then(vnc::resolve_vnc_client).flatten();
+                let embedded_alive = APP.with(|c| c.borrow().as_ref().unwrap().vncs.contains_key(ip));
     let confirm_first_key = cfg.connection.ssh_confirm_first_key;
     let (cmds, rx, stop) = match &external {
         Some(exe) => vnc::spawn_vnc_external(
@@ -2707,10 +2559,7 @@ fn vnc_connect_inner(
         gen
     });
     if window_mode {
-        // Сессия тулбара (внешний клиент или отдельное окно): события читает
-        // собственный насос — встроенный просмотр живёт по своему каналу и
-        // с сессией тулбара не пересекается.
-        if external.is_none() {
+                                if external.is_none() {
             open_vnc_window(ip, depth);
         }
         let is_external = external.is_some();
@@ -2723,9 +2572,7 @@ fn vnc_connect_inner(
                 slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak_ev.upgrade() else { return };
                     if is_external {
-                        // Внешний клиент: в панель идут только статусы
-                        // подключения (текст, не картинка).
-                        match ev {
+                                                                        match ev {
                             vnc::VncUiEvent::State(st, ref msg) if st == "connecting" => {
                                 ui.set_vnc_state("connecting".into());
                                 ui.set_vnc_message(msg.clone().into());
@@ -2750,8 +2597,7 @@ fn vnc_connect_inner(
                             _ => {}
                         }
                     } else {
-                        // Отдельное окно кастомного VNC.
-                        handle_vnc_event_window(&weak_ev, &ip_ev, ev);
+                                                handle_vnc_event_window(&weak_ev, &ip_ev, ev);
                     }
                 })
                 .ok();
@@ -2780,11 +2626,8 @@ fn handle_vnc_event(
     ev: vnc::VncUiEvent,
 ) {
     let Some(ui) = weak.upgrade() else { return };
-    // События чужой вкладки игнорируем в показе, но кадры активной — рисуем.
-    let is_active = active_ip(&ui) == ip;
-    // Роутинг в окно — только для сессий отдельного окна (external-сессия
-    // окна не имеет: её события не должны гасить внешнего клиента).
-    let in_window = APP.with(|c| {
+        let is_active = active_ip(&ui) == ip;
+            let in_window = APP.with(|c| {
         let a = c.borrow();
         let a = a.as_ref().unwrap();
         a.vncw.get(ip).map(|r| !r.external).unwrap_or(false) && !a.vncs.contains_key(ip)
@@ -2813,9 +2656,7 @@ fn handle_vnc_event(
                 let mut a = c.borrow_mut();
                 let a = a.as_mut().unwrap();
                 let sn = a.vnc_ui.entry(ip.to_string()).or_default();
-                // Кадр — пересоздаваемый item: модель из одного элемента
-                // (см. комментарий в VncView).
-                sn.frame = Some(slint::Image::from_rgba8(buf));
+                                                sn.frame = Some(slint::Image::from_rgba8(buf));
                 sn.has_frame = true;
                 if sn.state != "connected" {
                     sn.state = "connected".into();
@@ -2840,9 +2681,7 @@ fn handle_vnc_event(
             });
         }
         vnc::VncUiEvent::HostKey { decision, fingerprint, reply } => {
-            // Вопрос TOFU VNC-туннеля — тот же диалог главного окна, что
-            // и для SSH-вкладок; канал ответа кладём в общий слот.
-            store_hostkey_channel(reply);
+                                    store_hostkey_channel(reply);
             ui.set_hostkey_fingerprint(fingerprint.into());
             ui.set_hostkey_decision(
                 if matches!(decision, cc_ssh::HostKeyDecision::Mismatch) {
@@ -2855,8 +2694,7 @@ fn handle_vnc_event(
             ui.set_hostkey_visible(true);
         }
     }
-    // Рисуем только активную вкладку; остальное ждёт переключения.
-    if is_active {
+        if is_active {
         let sn = APP.with(|c| c.borrow().as_ref().unwrap().vnc_ui.get(ip).cloned());
         if let Some(sn) = sn {
             sn.apply(&ui);
@@ -2877,7 +2715,6 @@ fn apply_cards(ui: &CashControlWindow, c: &TabCards) {
     ui.set_info_loading(false);
 }
 
-/// Очистить карточки (закрыта вкладка / выбрана без данных).
 fn clear_cards(ui: &CashControlWindow) {
     ui.set_kassa_rows(ModelRc::new(VecModel::from(vec![])));
     ui.set_hardware_rows(ModelRc::new(VecModel::from(vec![])));
@@ -2886,8 +2723,6 @@ fn clear_cards(ui: &CashControlWindow) {
     ui.set_status_event("".into());
 }
 
-/// Канал ответа TOFU-гейта: кладёт handle_event при показе диалога,
-/// забирает колбэк hostkey-answer.
 fn store_hostkey_channel(reply: mpsc::Sender<bool>) {
     HOSTKEY_REPLY.with(|cell| *cell.borrow_mut() = Some(reply));
 }
@@ -2896,7 +2731,6 @@ thread_local! {
     static HOSTKEY_REPLY: RefCell<Option<mpsc::Sender<bool>>> = const { RefCell::new(None) };
 }
 
-/// Отдельное окно VNC: слот коалесинга + обработчики событий.
 fn open_vnc_window(ip: &str, depth: i32) {
     let win = match VNC_WIN.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) {
         Some(w) => w,
@@ -2909,8 +2743,7 @@ fn open_vnc_window(ip: &str, depth: i32) {
                 vnc_send(&ip2, vnc::Cmd::Pointer { x: x as u16, y: y as u16, mask: m as u8 })
             });
             let ip2 = ip.to_string();
-            // Закрытие окна = остановка тулбар-сессии (паритет python).
-            w.window().on_close_requested(move || {
+                        w.window().on_close_requested(move || {
                 stop_window_vnc(&ip2);
                 slint::CloseRequestResponse::HideWindow
             });
@@ -2932,8 +2765,7 @@ fn handle_vnc_event_window(
     ev: vnc::VncUiEvent,
 ) {
     let Some(win) = VNC_WIN.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) else {
-        // Окно закрыто — тулбар-сессия больше не нужна.
-        stop_window_vnc(ip);
+                stop_window_vnc(ip);
         return;
     };
     match ev {
@@ -2968,9 +2800,7 @@ fn handle_vnc_event_window(
             APP.with(|c| c.borrow_mut().as_mut().unwrap().vncw.remove(ip));
         }
         vnc::VncUiEvent::HostKey { decision, fingerprint, reply } => {
-            // Вопрос TOFU отдельного окна VNC: показываем в главном окне
-            // (свой hostkey-UI в окне VNC не заводили).
-            store_hostkey_channel(reply);
+                                    store_hostkey_channel(reply);
             if let Some(ui) = weak.upgrade() {
                 ui.set_hostkey_fingerprint(fingerprint.into());
                 ui.set_hostkey_decision(
@@ -2993,8 +2823,6 @@ fn stop_vnc(ip: &str) {
     }
 }
 
-/// Остановка тулбар-сессии (vncw) и закрытие отдельного окна.
-/// Встроенный просмотр не трогает.
 fn stop_window_vnc(ip: &str) {
     if let Some(rt) = APP.with(|c| c.borrow_mut().as_mut().unwrap().vncw.remove(ip)) {
         let _ = rt.stop.send(());
@@ -3007,19 +2835,12 @@ fn stop_window_vnc(ip: &str) {
 
 
 
-// Встроенный DB Viewer (срез 16): крейт cc-dbviewer — полный порт
-// Python db_viewer (native/dbviewer/PORT_NOTES.md). Окно своё, состояния
-// не делят с главным окном ничего, кроме настроек, паролей и журнала.
 thread_local! {
-    // Сильная ссылка на окно: без неё Slint закрывает окно при drop
-    // handle, и показ без хранения работает ровно один кадр.
-    static DB_VIEWER: RefCell<Option<dbviewer::DbViewer>> = const { RefCell::new(None) };
+            static DB_VIEWER: RefCell<Option<dbviewer::DbViewer>> = const { RefCell::new(None) };
 }
 
 fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
-    // Одно окно за раз: предыдущее закрываем, состояние вкладок не
-    // переживает переоткрытие — как в python-версии.
-    DB_VIEWER.with(|w| *w.borrow_mut() = None);
+            DB_VIEWER.with(|w| *w.borrow_mut() = None);
 
     let (conn, passwords) = {
         let key = crate::keystore::load_master_key().unwrap_or_default();
@@ -3027,8 +2848,7 @@ fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
         let pw = crate::keystore::decrypt_passwords(&a.db_passwords_encrypted, &key);
         (a, pw)
     };
-    // Аудит записей на кассе — в журнал главного окна и в отладочный лог.
-    let weak = ui.as_weak();
+        let weak = ui.as_weak();
     let audit: dbviewer::AuditFn = Arc::new(move |ev| {
         let weak = weak.clone();
         let icon = if ev.result == "success" { "+" } else { "!" };
@@ -3044,8 +2864,7 @@ fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
         port: conn.db_port,
         user: conn.db_login.clone(),
         passwords,
-        // None: список баз окно запрашивает само (database=None в toolbar.py:852).
-        database: None,
+                database: None,
         data_dir: crate::paths::data_dir(),
         audit: Some(audit),
     };
@@ -3062,13 +2881,8 @@ fn open_db_viewer(ui: &CashControlWindow, ip: &str) {
     }
 }
 
-// Встроенный файловый менеджер (cc-files): двухзонный, свои профили
-// подключений в data/files. Пароли не уходят на диск; known_hosts —
-// OpenSSH-формат, общий файл с ядром. Повторный вызов — фокус. Вызывается
-// из тулбара WinSCP как фолбэк: внешний WinSCP не настроен — менеджер.
 thread_local! {
-    // Сильная ссылка на окно: без неё Slint закрывает окно при drop.
-    static FILE_MANAGER: RefCell<Option<ccfiles::FileManager>> = const { RefCell::new(None) };
+        static FILE_MANAGER: RefCell<Option<ccfiles::FileManager>> = const { RefCell::new(None) };
 }
 
 fn open_file_manager(ui: &CashControlWindow, ip: &str) {
@@ -3082,11 +2896,8 @@ fn open_file_manager(ui: &CashControlWindow, ip: &str) {
         return;
     }
     let mut params = ccfiles::AppParams::new(crate::paths::data_dir().join("files"));
-    // Демо-кассы в боевом приложении не нужны: только реальные профили.
-    params.demo_profiles = false;
-    // Активная касса: её содержимое — сразу справа. Пароль берём из
-    // активной сессии; без подключения менеджер открывается локальным.
-    if !ip.is_empty() {
+        params.demo_profiles = false;
+            if !ip.is_empty() {
         if let Some(password) = auth_password_for(ip) {
             let conn = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.clone());
             params.bootstrap = Some(ccfiles::Bootstrap {
@@ -3095,9 +2906,7 @@ fn open_file_manager(ui: &CashControlWindow, ip: &str) {
                 user: conn.ssh_login.clone(),
                 password,
                 zone: 1,
-                // Сразу каталог кассового ПО, а не домашняя папка tc;
-                // нет такого пути — менеджер сам откатится на home.
-                start_dir: "/home/tc/storage/crystal-cash".into(),
+                                                start_dir: "/home/tc/storage/crystal-cash".into(),
             });
         } else {
             notify(ui, "i", &format!("{ip}: нет пароля сессии — открываю только этот ПК"));
@@ -3116,9 +2925,6 @@ fn open_file_manager(ui: &CashControlWindow, ip: &str) {
     }
 }
 
-// Окна терминала (cc-termui): по окну на IP; повторный вызов — фокус.
-// Окно держит само себя (сильная ссылка утекает в open_terminal_window),
-// поэтому в реестре достаточно слабых ссылок.
 thread_local! {
     static TERMINALS: RefCell<HashMap<String, slint::Weak<cc_termui::TermWindow>>> =
         RefCell::new(HashMap::new());
@@ -3137,6 +2943,7 @@ fn open_terminal(ui: &CashControlWindow, ip: &str) {
         (a.cfg.connection.clone(), a.passwords.clone())
     });
     let confirm_first_key = APP.with(|c| c.borrow().as_ref().unwrap().cfg.connection.ssh_confirm_first_key);
+    let theme = APP.with(|c| c.borrow().as_ref().unwrap().cfg.general.theme.clone());
     let params = cc_termui::TermParams {
         host: ip.to_string(),
         ssh_port: conn.ssh_port,
@@ -3144,6 +2951,7 @@ fn open_terminal(ui: &CashControlWindow, ip: &str) {
         passwords,
         known_hosts: paths::known_hosts_file(),
         confirm_first_key,
+        theme,
     };
     match cc_termui::open_terminal_window(params) {
         Ok(weak) => {

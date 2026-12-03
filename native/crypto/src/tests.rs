@@ -1,4 +1,3 @@
-//! Тесты DPAPI-пары (только Windows: вызовы crypt32).
 
 use super::*;
 
@@ -24,8 +23,7 @@ fn garbage_blob_yields_none() {
 
 #[test]
 fn large_blob_round_trip() {
-    // 1 МБ: проверка BLOB-размера и копирования буфера.
-    let data: Vec<u8> = (0..1_048_576).map(|i| (i % 251) as u8).collect();
+        let data: Vec<u8> = (0..1_048_576).map(|i| (i % 251) as u8).collect();
     let sealed = dpapi_protect(&data, b"entropy").unwrap();
     assert_eq!(
         dpapi_unprotect(&sealed, b"entropy").as_deref(),
@@ -33,7 +31,6 @@ fn large_blob_round_trip() {
     );
 }
 
-/// Пустые данные: CryptProtectData принимает, unprotect возвращает пустое.
 #[test]
 fn empty_payload_round_trip() {
     let sealed = dpapi_protect(b"", b"entropy").unwrap();

@@ -1,9 +1,3 @@
-//! Парсер escape-последовательностей — порт pyte.streams.Stream 0.8.2.
-//!
-//! Генератор-корутина pyte заменён явным автоматом. Таблицы
-//! диспетчеризации соответствуют pyte.Stream (basic/escape/sharp/csi),
-//! keypad `=`/`>` из кастомной escape-таблицы CashControl отдаётся
-//! событием Keypad.
 
 use crate::screen::Screen;
 
@@ -26,7 +20,6 @@ pub const OSC_C1: char = '\u{9d}';
 pub const ST_C0: &str = "\x1b\\";
 pub const ST_C1: char = '\u{9c}';
 
-/// События верхнего уровня, которые pyte-экран отдал бы слушателю.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Title(String),
@@ -43,8 +36,7 @@ enum State {
     Sharp,
     Charset(char),
     Csi,
-    /// Сразу после CSI/ESC]: следующий символ — код OSC.
-    OscIntro,
+        OscIntro,
     Osc {
         code: char,
         param: String,
@@ -60,8 +52,7 @@ pub struct Stream {
     csi_params: Vec<u32>,
     csi_current: String,
     csi_private: bool,
-    /// Следующий символ пропускается без действий (после `CSI ... $`).
-    skip_next: bool,
+        skip_next: bool,
 }
 
 const ALLOWED_IN_CSI: [char; 7] = [BEL, BS, HT, LF, VT, FF, CR];
@@ -77,9 +68,7 @@ impl Stream {
         }
     }
 
-    /// Прогнать один чанк вывода. Экран переключается снаружи
-    /// (Emulator решает, primary или alternate активен).
-    pub fn feed(&mut self, data: &str, screen: &mut Screen) -> Vec<Event> {
+            pub fn feed(&mut self, data: &str, screen: &mut Screen) -> Vec<Event> {
         let mut events = Vec::new();
         for ch in data.chars() {
             if self.skip_next {
@@ -92,10 +81,7 @@ impl Stream {
     }
 
     fn step(&mut self, ch: char, screen: &mut Screen, events: &mut Vec<Event>) {
-        // Клон, а не replace: ветки, которые остаются в своём состоянии
-        // (накопление параметров CSI, тело OSC), не обязаны переписывать
-        // self.state — он сохраняется до следующей явной смены.
-        let state = self.state.clone();
+                                let state = self.state.clone();
         match state {
             State::Ground => self.ground(ch, screen, events),
             State::Escape => self.escape(ch, screen, events),
@@ -107,16 +93,12 @@ impl Stream {
             }
             State::Charset(mode) => {
                 self.state = State::Ground;
-                // pyte в UTF-8-режиме игнорирует выбор кодировки — noop.
-                let _ = (mode, ch);
+                                let _ = (mode, ch);
             }
             State::Csi => self.csi(ch, screen, events),
             State::OscIntro => {
                 if ch == 'R' || ch == 'P' {
-                    // Палитра не поддерживается — pyte молча ждёт
-                    // терминатор? Нет: pyte сразу делает continue,
-                    // пропуская OSC целиком (следующий символ — данные).
-                    self.state = State::Ground;
+                                                                                self.state = State::Ground;
                 } else {
                     self.state = State::Osc {
                         code: ch,
@@ -177,7 +159,7 @@ impl Stream {
             HT => screen.tab(),
             LF | VT | FF => screen.linefeed(),
             CR => screen.carriage_return(),
-            SO | SI => {} // игнор в UTF-8-режиме, как в pyte
+            SO | SI => {}
             _ => screen.draw(&ch.to_string()),
         }
     }
@@ -233,8 +215,7 @@ impl Stream {
                 self.state = State::Ground;
             }
             _ => {
-                // Неопознанные — как pyte.debug: noop.
-                self.state = State::Ground;
+                                self.state = State::Ground;
             }
         }
     }
@@ -245,9 +226,7 @@ impl Stream {
             return;
         }
         if ALLOWED_IN_CSI.contains(&ch) {
-            // Внутри CSI управляющие символы исполняются немедленно
-            // (поведение pyte).
-            match ch {
+                                    match ch {
                 BEL => events.push(Event::Bell),
                 BS => screen.backspace(),
                 HT => screen.tab(),
@@ -258,7 +237,7 @@ impl Stream {
             return;
         }
         if ch == ' ' || ch == '>' {
-            return; // Secondary DA не поддерживается, как в pyte.
+            return;
         }
         if ch == CAN || ch == SUB {
             screen.draw(&ch.to_string());
@@ -270,15 +249,13 @@ impl Stream {
             return;
         }
         if ch == ';' {
-            // Разделитель параметров: pyte копит дальше, CSI живёт.
-            let value = self.csi_current.parse::<u32>().unwrap_or(0).min(9999);
+                        let value = self.csi_current.parse::<u32>().unwrap_or(0).min(9999);
             self.csi_params.push(value);
             self.csi_current.clear();
             return;
         }
         if ch == '$' {
-            // XTerm-специфичные ESC]...$[a-z] — проглотить следующий.
-            self.state = State::Ground;
+                        self.state = State::Ground;
             self.skip_next = true;
             return;
         }
@@ -315,8 +292,8 @@ impl Stream {
                         events.push(Event::PrivateMode(m, false));
                     }
                 }
-                'c' => {} // private DA — noop, как в pyte
-                _ => {}   // прочие private — noop (pyte.debug)
+                'c' => {}
+                _ => {}
             }
             return;
         }
@@ -344,13 +321,13 @@ impl Stream {
             'n' => screen.report_device_status(how(params, 0)),
             'r' => screen.set_margins(param(params, 0), param(params, 1)),
             'c' => screen.report_device_attributes(how(params, 0), false),
-            _ => {} // неизвестные — noop (pyte.debug)
+            _ => {}
         }
     }
 
     fn osc_finish(&mut self, code: char, mut param: String, events: &mut Vec<Event>) {
         if code == 'R' || code == 'P' {
-            return; // Палитра не поддерживается, как в pyte.
+            return;
         }
         if param.starts_with(';') {
             param = param[1..].to_string();
@@ -374,8 +351,6 @@ fn param(params: &[u32], index: usize) -> Option<usize> {
     params.get(index).map(|&v| v as usize).filter(|&v| v != 0)
 }
 
-/// Явный параметр-код (0 = отсутствие параметра), как pyte передаёт
-/// how/mode-аргументы экранам.
 fn how(params: &[u32], index: usize) -> u32 {
     params.get(index).copied().unwrap_or(0)
 }

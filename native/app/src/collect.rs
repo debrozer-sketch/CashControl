@@ -1,6 +1,3 @@
-//! Сбор информации о кассе: probe+HW-батчи cc-info, добор-батч и парсеры
-//! карточек. Форматы строк — порты питоновских коллекторов
-//! (internal/collectors/*, core/info/collectors/*), сверены дословно.
 
 use std::collections::HashMap;
 
@@ -10,7 +7,7 @@ use cc_ssh::SshSession;
 pub struct UiRow {
     pub label: String,
     pub value: String,
-    pub style: &'static str, // normal | link | muted | warning
+    pub style: &'static str,
 }
 
 impl UiRow {
@@ -29,8 +26,6 @@ pub struct SessionInfo {
     pub cards: Vec<(String, Vec<UiRow>)>,
 }
 
-/// usb_id_mapping.json (формат _usb_mapper.py:1-19): device_paths → имя,
-/// usb_ids → имя. Отсутствующий файл — пустая карта.
 #[derive(Debug, Default)]
 pub struct UsbMap {
     by_path: HashMap<String, String>,
@@ -74,9 +69,7 @@ pub fn load_usb_map() -> UsbMap {
     map
 }
 
-// ── Ручной XML-скан: теги с key="…" → value="…" (плоские конфиги Crystal) ──
 
-/// Значение value= у тега, у которого key="wanted".
 fn xml_prop(xml: &str, wanted: &str) -> Option<String> {
     let mut i = 0;
     while let Some(rel) = xml[i..].find('<') {
@@ -100,7 +93,6 @@ fn tag_contains_key(tag: &str, wanted: &str) -> bool {
     tag_attr(tag, "key").map(|k| k == wanted).unwrap_or(false)
 }
 
-/// Значение атрибута name из тега (первое вхождение, кавычки " или ').
 fn tag_attr(tag: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=");
     let pos = tag.find(&needle)?;
@@ -114,7 +106,6 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
     Some(after[..close].to_string())
 }
 
-/// Значения value= у всех тегов с key="port" (scanner-конфиг многопортовый).
 fn xml_props_all(xml: &str, wanted: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -134,15 +125,12 @@ fn xml_props_all(xml: &str, wanted: &str) -> Vec<String> {
     out
 }
 
-// ── Парсеры строк (форматы — дословно из питоновских коллекторов) ──
 
-/// keyboard.py: localizedName → имя модели («ШК2008-РФ», «QWERTY клавиатура»).
 pub fn keyboard_row(xml: &str) -> Option<UiRow> {
     let name = xml_prop(xml, "localizedName")?;
     Some(UiRow::new("Клавиатура", name.trim().to_string(), "normal"))
 }
 
-/// customer_display.py: port → «USB (Штрих-Т)» / «COM{n+1} (Штрих-Т)» / raw.
 pub fn display_row(xml: &str) -> Option<UiRow> {
     let raw = xml_prop(xml, "port")?.trim().to_string();
     let value = if raw.starts_with("/dev/usbS") || raw.to_lowercase().contains("/usb") {
@@ -158,7 +146,6 @@ pub fn display_row(xml: &str) -> Option<UiRow> {
     Some(UiRow::new("Дисплей покупателя", value, "normal"))
 }
 
-/// fiscal_printer.py: ComProxy.ini physical_port → COM/USB (PIRIT)/USB.
 pub fn fr_row(ini: &str) -> Option<UiRow> {
     let raw = ini
         .lines()
@@ -184,7 +171,6 @@ pub fn fr_row(ini: &str) -> Option<UiRow> {
     Some(UiRow::new("ФР подключён", value, "normal"))
 }
 
-/// bank_terminal.py: pinpad.ini ComPort (+EnableUSB) → «USB (EnableUSB)»/COM{n}.
 pub fn pinpad_row(ini: &str) -> Option<UiRow> {
     let mut com_port: Option<String> = None;
     let mut enable_usb = false;
@@ -212,7 +198,6 @@ pub fn pinpad_row(ini: &str) -> Option<UiRow> {
     Some(UiRow::new("Банк", value, "normal"))
 }
 
-/// loymax.py: loymax.login=… из loymax.properties.
 pub fn loymax_row(props: &str) -> Option<UiRow> {
     let value = props
         .lines()
@@ -225,8 +210,6 @@ pub fn loymax_row(props: &str) -> Option<UiRow> {
     Some(UiRow::new("Loymax", value, "normal"))
 }
 
-/// qrid.py: cashLinkQrId из bank-gazprom_sbp-config.xml; пустой → muted
-/// «cashLinkQrId пустой».
 pub fn qrid_row(xml: &str) -> Option<UiRow> {
     let value = xml_prop(xml, "cashLinkQrId")
         .or_else(|| tag_attr_first(xml, "cashLinkQrId"))
@@ -261,7 +244,6 @@ fn tag_attr_first(xml: &str, name: &str) -> Option<String> {
     None
 }
 
-/// dns_info.py: nameserver-строки /etc/resolv.conf через «, ».
 pub fn dns_servers(conf: &str) -> Vec<String> {
     conf.lines()
         .filter_map(|l| l.trim().strip_prefix("nameserver "))
@@ -271,10 +253,6 @@ pub fn dns_servers(conf: &str) -> Vec<String> {
         .collect()
 }
 
-/// barcode_scanner.py: порты из scanner-XML; имя — usb_id_mapping по
-/// device_paths, фолбэк ttyS{n}→COM{n+1}, ttyUSB{n}→USB{n}; статус
-/// подключения — usb-ids из HW-батча. Формат хвоста — как в рендере
-/// внутренней секции («— подключено»/«— отключено»).
 pub fn scanner_rows(xml: &str, map: &UsbMap, found_ids: &[String]) -> Vec<UiRow> {
     let ports = xml_props_all(xml, "port");
     let multi = ports.len() > 1;
@@ -303,9 +281,6 @@ pub fn scanner_rows(xml: &str, map: &UsbMap, found_ids: &[String]) -> Vec<UiRow>
     rows
 }
 
-/// lookup_device_by_path (_usb_mapper.py): device_paths → имя; фолбэк
-/// /dev/ttyS{n} → COM{n+1}, /dev/ttyUSB{n} → USB{n}, иначе сырой путь.
-/// Второй элемент — usb_ids устройства (для проверки подключения).
 fn lookup(port: &str, map: &UsbMap) -> (String, Option<Vec<String>>) {
     if let Some(name) = map.by_path.get(port) {
         let ids: Vec<String> = map
@@ -329,7 +304,6 @@ fn lookup(port: &str, map: &UsbMap) -> (String, Option<Vec<String>>) {
     (port.to_string(), None)
 }
 
-// ── Добор-батч: маркеры ===CC4APP:<key>=== (по образцу batch.rs) ──
 
 const APP_PREFIX: &str = "===CC4APP:";
 const APP_END: &str = "===CC4APP:END===";
@@ -370,21 +344,14 @@ pub fn extras_script() -> String {
     s
 }
 
-/// Целевые значения DNS в базе (паритет DNSFix.TARGET_VALUES из fixer.py).
-/// Источник истины для регистрации DNS — база catalog; /etc/resolv.conf
-/// udev переписывает при перезагрузке.
 pub const DNS_TARGETS: [(&str, &str); 2] = [("DNS1", "77.88.8.8"), ("DNS2", "192.168.0.254")];
 const PUBLIC_DNS: &str = "8.8.8.8";
 
-/// Значения DNS-ключей из catalog: значения либо причина отказа целиком.
 pub struct DnsDb {
     pub values: [String; 2],
     pub error: Option<String>,
 }
 
-/// Чтение DNS1/DNS2 из catalog через psql (порт _read_db из dns_info.py).
-/// «Ключа нет в таблице» — пустое значение, не ошибка; любой другой сбой
-/// psql — причина целиком, частичные данные не отдаём.
 pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
     let mut values = [String::new(), String::new()];
     for (i, (key, _)) in DNS_TARGETS.iter().enumerate() {
@@ -424,9 +391,6 @@ pub async fn read_dns_db(ssh: &SshSession) -> DnsDb {
     }
 }
 
-/// Строка DNS для карточки «Прочее» с проверкой по базе (порт DnsCheck).
-/// База верна → обычная строка; расхождение → warning-fix с кнопкой
-/// «Исправить»; база недоступна → проверки по resolv.conf (8.8.8.8/пусто).
 pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
     let servers = dns_servers(conf);
     if db.error.is_none() {
@@ -437,9 +401,7 @@ pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
         if all_match {
             return UiRow::new("DNS", servers.join(", "), "normal");
         }
-        // База не в целевом состоянии: результат предсказуем (перезагрузка
-        // вернёт 8.8.8.8), поэтому дублируем факты без анализа resolv.
-        let mut wrong: Vec<String> = vec![];
+                        let mut wrong: Vec<String> = vec![];
         if servers.iter().any(|s| s == PUBLIC_DNS) {
             wrong.push(PUBLIC_DNS.to_string());
         }
@@ -462,9 +424,7 @@ pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
         }
         return UiRow::new("DNS", parts.join(", "), "warning-fix");
     }
-    // База недоступна (пgresql нет, psql нет, SSH умер) — проверяем
-    // фактический resolv.conf, это единственный источник.
-    if servers.is_empty() {
+            if servers.is_empty() {
         return UiRow::new("DNS", "Серверы DNS не заданы", "error");
     }
     if servers.iter().any(|s| s == PUBLIC_DNS) {
@@ -477,7 +437,6 @@ pub fn dns_check_row(conf: &str, db: &DnsDb) -> UiRow {
     UiRow::new("DNS", servers.join(", "), "normal")
 }
 
-/// Разрез вывода добор-батча: key → содержимое секции (пустые отброшены).
 pub fn parse_extras(stdout: &str) -> HashMap<String, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     let mut current: Option<String> = None;
@@ -499,7 +458,6 @@ pub fn parse_extras(stdout: &str) -> HashMap<String, String> {
     out
 }
 
-// ── Сбор: три execute → SessionInfo ──
 
 use std::time::Duration;
 
@@ -601,7 +559,6 @@ pub async fn collect_all(ssh: &SshSession, usb: &UsbMap) -> SessionInfo {
     }
 }
 
-// ── Тесты парсеров (без сети) ──
 
 #[cfg(test)]
 mod tests {
@@ -681,8 +638,7 @@ mod tests {
     #[test]
     fn test_dns_check_row() {
         let conf = "nameserver 172.18.0.202\nnameserver 77.88.8.8\n";
-        // база в целевом состоянии — обычная строка
-        let ok = DnsDb {
+                let ok = DnsDb {
             values: ["77.88.8.8".into(), "192.168.0.254".into()],
             error: None,
         };
@@ -691,23 +647,20 @@ mod tests {
             (r.value.as_str(), r.style),
             ("172.18.0.202, 77.88.8.8", "normal")
         );
-        // в базе 8.8.8.8 и пустой DNS2 — warning-fix с кнопкой
-        let bad = DnsDb {
+                let bad = DnsDb {
             values: ["8.8.8.8".into(), String::new()],
             error: None,
         };
         let r = dns_check_row(conf, &bad);
         assert_eq!(r.style, "warning-fix");
         assert_eq!(r.value, "Некорректный DNS 8.8.8.8, в БД записи нет");
-        // чужой сервер в базе — он и в тексте
-        let other = DnsDb {
+                let other = DnsDb {
             values: ["1.2.3.4".into(), "192.168.0.254".into()],
             error: None,
         };
         let r = dns_check_row(conf, &other);
         assert_eq!(r.value, "Некорректный DNS 1.2.3.4");
-        // база недоступна: фолбэк на resolv — 8.8.8.8 → warning
-        let err = DnsDb {
+                let err = DnsDb {
             values: [String::new(), String::new()],
             error: Some("psql не найден".into()),
         };
@@ -716,14 +669,12 @@ mod tests {
             (r.value.as_str(), r.style),
             ("Используется 8.8.8.8, нужно перенастроить", "warning")
         );
-        // база недоступна и resolv пуст → error
-        let r = dns_check_row("", &err);
+                let r = dns_check_row("", &err);
         assert_eq!(
             (r.value.as_str(), r.style),
             ("Серверы DNS не заданы", "error")
         );
-        // база недоступна, resolv нормальный → normal
-        let r = dns_check_row(conf, &err);
+                let r = dns_check_row(conf, &err);
         assert_eq!(r.style, "normal");
     }
 

@@ -1,5 +1,3 @@
-//! Контроллер окна: состояние двух зон, отрисовка, навигация, вкладки.
-//! Остальное — в `ops` (файловые операции), `conn` (подключения), `keys`, `bind`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -29,15 +27,12 @@ pub const ERROR: i32 = 3;
 
 pub type Cont = Box<dyn FnOnce(&Rc<App>)>;
 pub type SrcCont = Box<dyn FnOnce(&Rc<App>, Result<Source, String>)>;
-/// Как открыть локальный файл во внешней программе (F4/Enter).
 pub type Opener = Arc<dyn Fn(&std::path::Path) + Send + Sync>;
 pub type InputCont = Box<dyn FnOnce(&Rc<App>, String)>;
 pub type InputValidator = Box<dyn Fn(&str) -> Result<(), String>>;
 pub type CopyCont = Box<dyn FnOnce(&Rc<App>, String, i32)>;
 pub type PasswordCont = Box<dyn FnOnce(&Rc<App>, Option<(String, bool)>)>;
 
-/// Открыть локальный файл системной программой (F4/Enter). Без крейта
-/// opener: на Windows его нет в офлайн-кэше, `start` справляется.
 fn open_with_system(path: &std::path::Path) {
     #[cfg(windows)]
     let result = std::process::Command::new("cmd")
@@ -51,35 +46,24 @@ fn open_with_system(path: &std::path::Path) {
     }
 }
 
-/// Подключение, которое хост-приложение уже установило: менеджер
-/// открывает его во вкладке без вопроса о пароле (пароль остаётся
-/// только в памяти процесса).
 #[derive(Clone, Debug)]
 pub struct Bootstrap {
     pub host: String,
     pub port: u16,
     pub user: String,
     pub password: String,
-    /// Зона для вкладки: 0 — левая, 1 — правая.
-    pub zone: usize,
-    /// Стартовый каталог вкладки (например, каталог кассового ПО);
-    /// пусто — домашний каталог пользователя SFTP.
-    pub start_dir: String,
+        pub zone: usize,
+            pub start_dir: String,
 }
 
 pub struct AppParams {
     pub data_dir: PathBuf,
     pub secrets: Option<Arc<dyn SecretStore>>,
-    /// добавить демо-профили «Касса-1/2» при пустом списке
-    pub demo_profiles: bool,
-    /// восстановить вкладки прошлой сессии
-    pub restore_session: bool,
-    /// как открыть локальный файл во внешней программе (F4/Enter); по умолчанию — система
-    pub opener: Option<Opener>,
-    /// сразу открыть соединение хоста во вкладке зоны
-    pub bootstrap: Option<Bootstrap>,
-    /// имя темы CashControl: light / dark / vice-light / vice-dark
-    pub theme: String,
+        pub demo_profiles: bool,
+        pub restore_session: bool,
+        pub opener: Option<Opener>,
+        pub bootstrap: Option<Bootstrap>,
+        pub theme: String,
 }
 
 impl AppParams {
@@ -125,8 +109,7 @@ pub enum Hist {
 pub struct ZoneRender {
     pub tab_id: u64,
     pub rows: Vec<FileRow>,
-    /// имя -> номер строки (с учётом «..»): диффы выделения за O(изменений), а не O(строк)
-    pub index: HashMap<String, usize>,
+        pub index: HashMap<String, usize>,
     pub prev_sel: std::collections::BTreeSet<String>,
     pub prev_cursor: usize,
     pub summary: Summary,
@@ -159,8 +142,7 @@ pub struct State {
     pub render: [Option<ZoneRender>; 2],
     pub dir_sizes: HashMap<(u64, String), u64>,
     pub closing: bool,
-    // диалоги
-    pub confirm_cont: Option<Cont>,
+        pub confirm_cont: Option<Cont>,
     pub input_cont: Option<InputCont>,
     pub input_validate: Option<InputValidator>,
     pub copy_cont: Option<CopyCont>,
@@ -223,10 +205,7 @@ impl App {
     }
 
     pub fn new(win: &MainWindow, mut p: AppParams) -> Rc<App> {
-        // Bootstrap с паролем от хоста: восстановление прошлой сессии
-        // начнёт дозвон по профилю без секрета и вызовет запрос пароля
-        // раньше самого bootstrap — не восстанавливаем.
-        if p.bootstrap.is_some() {
+                                if p.bootstrap.is_some() {
             p.restore_session = false;
         }
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
@@ -348,10 +327,8 @@ impl App {
         ui.set_queue_text("Очередь".into());
     }
 
-    // ---------- асинхронность ----------
 
-    /// Выполнить future на фоновом runtime, результат применить в UI-потоке.
-    pub fn spawn_ui<T, Fut, F>(self: &Rc<Self>, fut: Fut, then: F)
+        pub fn spawn_ui<T, Fut, F>(self: &Rc<Self>, fut: Fut, then: F)
     where
         T: Send + 'static,
         Fut: Future<Output = T> + Send + 'static,
@@ -368,7 +345,6 @@ impl App {
         });
     }
 
-    // ---------- уведомления ----------
 
     pub fn notify(&self, text: &str, level: i32) {
         self.toasts.push(Toast {
@@ -391,7 +367,6 @@ impl App {
         self.ui().set_status_text(text.into());
     }
 
-    // ---------- доступ к вкладкам ----------
 
     pub fn active_zone(&self) -> usize {
         self.st.borrow().active
@@ -426,7 +401,6 @@ impl App {
         self.st.borrow().zones[zone].current().map(|t| t.id)
     }
 
-    // ---------- отрисовка ----------
 
     fn row_of(t: &TabState, idx: usize, sizes: &HashMap<(u64, String), u64>) -> FileRow {
         let cursor = idx == t.cursor_index();
@@ -484,8 +458,7 @@ impl App {
         };
         let sum = match s.render[zone].as_ref() {
             Some(r) if r.tab_id == t.id => {
-                // базовые величины каталога — из кэша; выбранное — по самому выделению (O(выбранных))
-                let mut sm = r.summary.clone();
+                                let mut sm = r.summary.clone();
                 sm.sel_dirs = 0;
                 sm.sel_files = 0;
                 sm.sel_bytes = 0;
@@ -557,8 +530,7 @@ impl App {
         }
     }
 
-    /// Полная отрисовка зоны: вкладки, крошки, строки, статус.
-    pub fn render_zone(&self, zone: usize) {
+        pub fn render_zone(&self, zone: usize) {
         let ui = self.ui();
         let (tabs, cur, crumbs, rows, rid, filter) = {
             let s = self.st.borrow();
@@ -643,9 +615,7 @@ impl App {
         self.sync_ctx_bar();
     }
 
-    /// Лёгкая отрисовка: только изменившиеся флаги курсора/выделения и статус.
-    /// Стоимость пропорциональна числу изменённых строк, а не размеру каталога.
-    pub fn render_flags(&self, zone: usize) {
+            pub fn render_flags(&self, zone: usize) {
         let ok = {
             let s = self.st.borrow();
             match (s.zones[zone].current(), s.render[zone].as_ref()) {
@@ -709,7 +679,6 @@ impl App {
         self.render_zone(1);
     }
 
-    // ---------- вкладки ----------
 
     pub fn new_tab_id(&self) -> u64 {
         let mut s = self.st.borrow_mut();
@@ -718,8 +687,7 @@ impl App {
         id
     }
 
-    /// Открыть вкладку в зоне и загрузить `path`.
-    pub fn open_tab(
+        pub fn open_tab(
         self: &Rc<Self>,
         zone: usize,
         source: Source,
@@ -772,7 +740,7 @@ impl App {
         let tab = {
             let mut s = self.st.borrow_mut();
             if s.zones[zone].tabs.len() <= 1 && s.zones[1 - zone].tabs.is_empty() {
-                return; // последнюю вкладку приложения не закрываем
+                return;
             }
             s.zones[zone].close(idx)
         };
@@ -782,8 +750,7 @@ impl App {
                 .dir_sizes
                 .retain(|(id, _), _| *id != t.id);
         }
-        // зона без вкладок получает локальную, чтобы не оставаться пустой
-        if self.st.borrow().zones[zone].tabs.is_empty() {
+                if self.st.borrow().zones[zone].tabs.is_empty() {
             let local = self.st.borrow().local.clone();
             self.open_tab(zone, local, None, "/");
             self.spawn_home(zone);
@@ -832,7 +799,7 @@ impl App {
         let moved = {
             let mut s = self.st.borrow_mut();
             if s.zones[zone].tabs.len() <= 1 {
-                None // зона не должна остаться без вкладок
+                None
             } else {
                 s.zones[zone].close(idx)
             }
@@ -864,8 +831,7 @@ impl App {
         self.render_all();
     }
 
-    /// Контекстная панель действий + заголовок окна (по активной зоне).
-    pub fn sync_ctx_bar(&self) {
+        pub fn sync_ctx_bar(&self) {
         let ui = self.ui();
         let z = self.active_zone();
         let (mode, count, title) = {
@@ -913,10 +879,8 @@ impl App {
         }
     }
 
-    // ---------- навигация ----------
 
-    /// Загрузить каталог во вкладке. `focus` — имя, на которое поставить курсор.
-    pub fn load_dir(self: &Rc<Self>, tab_id: u64, path: &str, hist: Hist, focus: Option<String>) {
+        pub fn load_dir(self: &Rc<Self>, tab_id: u64, path: &str, hist: Hist, focus: Option<String>) {
         let np = path::normalize(path);
         let Some((src, gen)) = self.with_tab(tab_id, |t| {
             t.gen += 1;
@@ -969,7 +933,7 @@ impl App {
         };
         let stale = self.with_tab(tab_id, |t| t.gen != gen).unwrap_or(true);
         if stale {
-            return; // пришёл ответ на устаревший запрос
+            return;
         }
         match res {
             Ok(entries) => {
@@ -1101,7 +1065,6 @@ impl App {
         });
     }
 
-    // ---------- фильтр / сортировка / скрытые ----------
 
     pub fn filter_edited(self: &Rc<Self>, zone: usize, text: String) {
         self.with_cur(zone, |t| {
@@ -1131,7 +1094,6 @@ impl App {
         self.schedule_save();
     }
 
-    // ---------- клики ----------
 
     pub fn row_clicked(self: &Rc<Self>, zone: usize, row: usize, ctrl: bool, shift: bool) {
         self.set_active_zone(zone);
@@ -1139,8 +1101,7 @@ impl App {
             t.quick.clear();
             t.click(row, ctrl, shift);
         });
-        // двойной клик = открыть
-        let now = Instant::now();
+                let now = Instant::now();
         let dbl = {
             let mut s = self.st.borrow_mut();
             let d = matches!(s.last_click, Some((z, r, at)) if z == zone && r == row && now.duration_since(at) < Duration::from_millis(450))
@@ -1164,7 +1125,6 @@ impl App {
         self.navigate(zone, t);
     }
 
-    // ---------- сохранение сессии ----------
 
     pub fn schedule_save(self: &Rc<Self>) {
         let id = self.id;

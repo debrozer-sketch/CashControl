@@ -1,4 +1,3 @@
-//! Интеграционные тесты против живого PostgreSQL (PG_TEST_PORT, по умолчанию 54329).
 use dbviewer::db::*;
 use dbviewer::format::fmt;
 use dbviewer::sql::*;
@@ -10,9 +9,7 @@ fn factory() -> ConnFactory {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(54329);
-    // Первый кандидат заведомо неверный (перебор паролей), второй —
-    // реальный пароль сервера: на trust-сервере это пустая строка.
-    let good = std::env::var("PG_TEST_PASSWORD").unwrap_or_default();
+            let good = std::env::var("PG_TEST_PASSWORD").unwrap_or_default();
     ConnFactory::new(
         "127.0.0.1",
         port,
@@ -58,8 +55,7 @@ fn types_roundtrip() {
     assert_eq!(t[10], "2026-05-06");
     assert_eq!(t[11], "10:20:30");
     assert_eq!(t[12], "2026-05-06 01:02:03");
-    // timestamptz показывается в UTC (SET TimeZone='UTC')
-    assert_eq!(t[13], "2026-05-05 22:02:03");
+        assert_eq!(t[13], "2026-05-05 22:02:03");
     assert_eq!(t[14], r#"{"a": [1, 2]}"#);
     assert_eq!(t[15], r#"{"b": 1}"#);
     assert_eq!(t[16], "\\xdead");
@@ -100,8 +96,7 @@ fn page_filters_edits_import_export() {
     })
     .unwrap();
 
-    // мета + составной PK
-    let meta = run(|c| load_meta(c, "vt", "items")).unwrap();
+        let meta = run(|c| load_meta(c, "vt", "items")).unwrap();
     assert_eq!(meta.pk, vec!["a", "b"]);
     assert_eq!(meta.columns.len(), 5);
     assert_eq!(meta.columns[2].type_, "numeric(8,2)");
@@ -128,8 +123,7 @@ fn page_filters_edits_import_export() {
         run(move |c| load_page(c, &req(Some(20), 0, PageOrder::LastByPk, "", "", None))).unwrap();
     assert_eq!(p.rows.len(), 20);
     assert_eq!(fmt(&p.rows[0][0]), "501");
-    // фильтр: IN-список, LIKE, IS NULL
-    let p = run(move |c| {
+        let p = run(move |c| {
         load_page(
             c,
             &req(
@@ -152,8 +146,7 @@ fn page_filters_edits_import_export() {
     })
     .unwrap();
     assert_eq!(p.count, 2);
-    // поиск по подстроке (в т.ч. jsonb::text) и спецсимволам
-    let p =
+        let p =
         run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "o'k", None))).unwrap();
     assert_eq!(p.count, 1);
     let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "%", None))).unwrap();
@@ -161,8 +154,7 @@ fn page_filters_edits_import_export() {
     let p = run(move |c| load_page(c, &req(Some(100), 0, PageOrder::None, "", "\"k\": 7", None)))
         .unwrap();
     assert!(p.count >= 1);
-    // быстрый фильтр «Пустые»
-    let p = run(move |c| {
+        let p = run(move |c| {
         load_page(
             c,
             &req(Some(100), 0, PageOrder::None, "", "", Some(Quick::Empty)),
@@ -170,13 +162,11 @@ fn page_filters_edits_import_export() {
     })
     .unwrap();
     assert_eq!(p.count, 2);
-    // «Все»: без лимита, не усечено
-    let p = run(move |c| load_page(c, &req(None, 0, PageOrder::None, "", "", None))).unwrap();
+        let p = run(move |c| load_page(c, &req(None, 0, PageOrder::None, "", "", None))).unwrap();
     assert_eq!(p.rows.len(), 122);
     assert!(!p.truncated);
 
-    // UPDATE по составному PK, одной транзакцией, mismatch = 0
-    let m2 = meta.clone();
+        let m2 = meta.clone();
     let n = run(move |c| {
         run_updates(
             c,
@@ -208,8 +198,7 @@ fn page_filters_edits_import_export() {
         (fmt(&v[0]), fmt(&v[1])),
         ("99.50".into(), "{\"z\": 1}".into())
     );
-    // откат при ошибке типа: ничего не применилось
-    let m2 = meta.clone();
+        let m2 = meta.clone();
     let e = run(move |c| {
         run_updates(
             c,
@@ -242,8 +231,7 @@ fn page_filters_edits_import_export() {
         "первая правка откатилась вместе со второй"
     );
 
-    // DELETE
-    let m2 = meta.clone();
+        let m2 = meta.clone();
     let n = run(move |c| {
         run_deletes(
             c,
@@ -257,8 +245,7 @@ fn page_filters_edits_import_export() {
     .unwrap();
     assert_eq!(n, 1);
 
-    // INSERT параметризованно + атомарность: плохая строка в конце -> ничего
-    let ok = run(|c| {
+        let ok = run(|c| {
         c.batch_execute("BEGIN")?;
         let r = insert_batch(
             c,
@@ -316,8 +303,7 @@ fn page_filters_edits_import_export() {
     .unwrap();
     assert_eq!(fmt(&v[0]), "0");
 
-    // консольные сценарии: запись / multi / ошибка
-    let r = run(|c| c.query("UPDATE vt.items SET c = 1 WHERE a = 3")).unwrap();
+        let r = run(|c| c.query("UPDATE vt.items SET c = 1 WHERE a = 3")).unwrap();
     assert!(r.columns.is_empty());
     assert_eq!(r.affected, 1);
     run(|c| c.batch_execute("INSERT INTO vt.nopk VALUES (1); INSERT INTO vt.nopk VALUES (2)"))
@@ -340,8 +326,7 @@ fn cancel_kills_long_query_quickly() {
     std::thread::sleep(std::time::Duration::from_millis(800));
     let t0 = std::time::Instant::now();
     h.cancel();
-    // отменённая задача результат не доставляет; поток должен завершиться быстро
-    while h.is_running() && t0.elapsed().as_secs() < 10 {
+        while h.is_running() && t0.elapsed().as_secs() < 10 {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(!h.is_running(), "поток не завершился после cancel");

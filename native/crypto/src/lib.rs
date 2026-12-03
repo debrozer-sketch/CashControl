@@ -1,9 +1,3 @@
-//! DPAPI (CryptProtectData/CryptUnprotectData) — паритет с
-//! core/security/dpapi.py в CashControl_3 (ctypes-реализация).
-//!
-//! Описание блоба всегда «CashControl»; энтропия приходит полной
-//! (дефолт резолвит мост). Флаги 0 — как в _3; формат блоба
-//! стандартный DPAPI, блобы взаимно читаемы с ctypes/win32crypt.
 
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree, HLOCAL};
 use windows_sys::Win32::Security::Cryptography::{
@@ -18,12 +12,10 @@ pub enum CryptoError {
     Unprotect(u32),
 }
 
-/// Описание блоба — «CashControl» в UTF-16 с завершающим нулём.
 const DATA_DESCR: &[u16] = &utf16_null("CashControl");
 
 const fn utf16_null(text: &str) -> [u16; 12] {
-    // "CashControl" — 11 символов + нуль.
-    let mut out = [0u16; 12];
+        let mut out = [0u16; 12];
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -40,7 +32,6 @@ fn blob_of(data: &[u8]) -> CRYPT_INTEGER_BLOB {
     }
 }
 
-/// Запечатать данные DPAPI текущего пользователя.
 pub fn dpapi_protect(data: &[u8], entropy: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let input = blob_of(data);
     let entropy_blob = blob_of(entropy);
@@ -65,8 +56,6 @@ pub fn dpapi_protect(data: &[u8], entropy: &[u8]) -> Result<Vec<u8>, CryptoError
     Ok(take_blob(output))
 }
 
-/// Распаковать DPAPI-блоб. None — неверная энтропия/чужие данные/сбой
-/// (паритет с _3: вызывающий код решает, что делать дальше).
 pub fn dpapi_unprotect(blob: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
     if blob.is_empty() {
         return None;
@@ -94,7 +83,6 @@ pub fn dpapi_unprotect(blob: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
     Some(take_blob(output))
 }
 
-/// Скопировать содержимое блоба и освободить буфер crypt32.
 fn take_blob(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     unsafe {
         let out = std::slice::from_raw_parts(blob.pbData, blob.cbData as usize).to_vec();

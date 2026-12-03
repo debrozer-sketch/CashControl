@@ -1,15 +1,4 @@
-//! Probe-батч os+cpu: один shell-скрипт вместо 8 exec.
-//!
-//! Скрипт — байт-паритет логики os_info.py (_detect_os_type/
-//! _detect_os_version) и cpu_info.py: tinycore по `tinycore` в kernel
-//! или /etc/sysconfig/tcedir, ubuntu по /etc/lsb-release, версия —
-//! release.txt → `(\d+\.\d+)` из kernel → unknown; cpu — model name
-//! из /proc/cpuinfo и nproc с fallback на grep -c. Финальный echo
-//! гарантирует exit 0: пустая ветка unknown без os-release не должна
-//! выглядеть неуспехом execute.
 
-/// Скрипт probe: вывод KEY=VALUE (KERNEL, ARCHITECTURE, HOSTNAME,
-/// OS_TYPE, OS_VERSION, CPU_MODEL, CPU_CORES).
 pub fn script() -> String {
     r#"KERNEL=$(uname -r)
 ARCH=$(uname -m)
@@ -37,8 +26,6 @@ echo "CPU_MODEL=$CPU_MODEL"; echo "CPU_CORES=$CORES""#
         .to_string()
 }
 
-/// Разобранный вывод probe: отсутствие строки или пустое значение —
-/// None (секция не валится целиком).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Probe {
     pub kernel: Option<String>,
@@ -50,8 +37,6 @@ pub struct Probe {
     pub cpu_cores: Option<String>,
 }
 
-/// Разбор KEY=VALUE: сплит только по первому `=` (значения содержат
-/// `=` и пробелы), неизвестные строки игнорируются.
 pub fn parse(stdout: &str) -> Probe {
     let mut probe = Probe::default();
     for line in stdout.lines() {

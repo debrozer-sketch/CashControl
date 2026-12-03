@@ -1,5 +1,3 @@
-//! Абстракция файловых систем: локальная, SFTP, демо в памяти.
-//! Потоковый ввод-вывод (не «файл целиком в память»), ошибки с типом.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -18,13 +16,10 @@ pub struct Entry {
     pub name: String,
     pub kind: EntryKind,
     pub size: u64,
-    /// unix-секунды UTC
-    pub modified: i64,
-    /// unix-права (rwx...), если источник их знает
-    pub mode: Option<u32>,
+        pub modified: i64,
+        pub mode: Option<u32>,
     pub owner: Option<String>,
-    /// символическая ссылка указывает на каталог
-    pub link_to_dir: bool,
+        pub link_to_dir: bool,
 }
 
 impl Entry {
@@ -50,8 +45,7 @@ impl Entry {
             link_to_dir: false,
         }
     }
-    /// Папка для навигации: каталог или ссылка на каталог.
-    pub fn is_dir(&self) -> bool {
+        pub fn is_dir(&self) -> bool {
         self.kind == EntryKind::Dir || (self.kind == EntryKind::Symlink && self.link_to_dir)
     }
     pub fn is_hidden(&self) -> bool {
@@ -113,23 +107,18 @@ pub enum SourceKind {
 #[async_trait::async_trait]
 pub trait FsSource: Send + Sync {
     fn kind(&self) -> SourceKind;
-    /// Идентификатор соединения: одинаков у двух вкладок на один сервер.
-    fn id(&self) -> String;
-    /// Человеческое имя для заголовков.
-    fn label(&self) -> String;
+        fn id(&self) -> String;
+        fn label(&self) -> String;
 
-    /// Стартовый каталог (домашний).
-    async fn home(&self) -> FsResult<String>;
+        async fn home(&self) -> FsResult<String>;
     async fn list(&self, path: &str) -> FsResult<Vec<Entry>>;
     async fn stat(&self, path: &str) -> FsResult<Entry>;
     async fn mkdir(&self, path: &str) -> FsResult<()>;
     async fn remove_file(&self, path: &str) -> FsResult<()>;
-    /// Пустой каталог.
-    async fn remove_dir(&self, path: &str) -> FsResult<()>;
+        async fn remove_dir(&self, path: &str) -> FsResult<()>;
     async fn rename(&self, from: &str, to: &str) -> FsResult<()>;
     async fn open_read(&self, path: &str, offset: u64) -> FsResult<Reader>;
-    /// `truncate` — создать/обнулить; иначе дозапись с `offset` (докачка).
-    async fn open_write(&self, path: &str, offset: u64, truncate: bool) -> FsResult<Writer>;
+        async fn open_write(&self, path: &str, offset: u64, truncate: bool) -> FsResult<Writer>;
     async fn set_mtime(&self, _path: &str, _unix: i64) -> FsResult<()> {
         Ok(())
     }
@@ -138,12 +127,10 @@ pub trait FsSource: Send + Sync {
             "Изменение прав не поддерживается этим источником",
         ))
     }
-    /// Корни верхнего уровня (диски для локальной Windows); пусто — один корень `/`.
-    async fn roots(&self) -> Vec<String> {
+        async fn roots(&self) -> Vec<String> {
         vec![]
     }
-    /// Освободить сетевые ресурсы.
-    async fn close(&self) {}
+        async fn close(&self) {}
     fn is_alive(&self) -> bool {
         true
     }
@@ -151,7 +138,6 @@ pub trait FsSource: Send + Sync {
 
 pub type Source = Arc<dyn FsSource>;
 
-/// Сортировка имён «по-человечески»: `file2` < `file10`, регистр не важен.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (la, lb) = (a.to_lowercase(), b.to_lowercase());
     let (mut ia, mut ib) = (la.chars().peekable(), lb.chars().peekable());

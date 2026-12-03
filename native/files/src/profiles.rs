@@ -1,6 +1,3 @@
-//! Профили подключений, известные хосты, состояние сессии (вкладки).
-//! Пароли на диск НЕ пишутся: хост приложения даёт `SecretStore`
-//! (по умолчанию — только память процесса).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,7 +52,6 @@ pub fn read_json<T: for<'de> Deserialize<'de>>(p: &Path) -> Option<T> {
     serde_json::from_str(s.strip_prefix('\u{feff}').unwrap_or(&s)).ok()
 }
 
-/// Запись через временный файл + rename: оборванная запись не портит настройки.
 pub fn write_json<T: Serialize>(p: &Path, v: &T) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(v).map_err(std::io::Error::other)?;
     if let Some(d) = p.parent() {
@@ -108,8 +104,7 @@ impl Profiles {
         }
         id
     }
-    /// Добавить или обновить (по id).
-    pub fn upsert(&mut self, p: Profile) {
+        pub fn upsert(&mut self, p: Profile) {
         match self.list.iter_mut().find(|x| x.id == p.id) {
             Some(x) => *x = p,
             None => self.list.push(p),
@@ -136,7 +131,6 @@ impl Profiles {
     }
 }
 
-// ---------- секреты ----------
 
 pub trait SecretStore: Send + Sync {
     fn get(&self, profile_id: &str) -> Option<String>;
@@ -163,18 +157,11 @@ impl SecretStore for MemorySecrets {
     }
 }
 
-// ---------- known_hosts ----------
-//
-// Ключи хостов с версии адаптера cc-ssh хранит ядро cc-ssh в формате
-// OpenSSH known_hosts (один файл с основным приложением). Здесь остаётся
-// только контракт вопроса пользователю — см. crate::sftp.
 
-// ---------- сессия ----------
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SavedTab {
-    /// None — локальный ПК
-    pub profile: Option<String>,
+        pub profile: Option<String>,
     pub path: String,
     #[serde(default)]
     pub sort: String,

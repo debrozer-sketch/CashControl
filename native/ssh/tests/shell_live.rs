@@ -1,5 +1,3 @@
-//! Живая приёмка shell/SCP ядра (кусочек 8): CC4_SSH_HOST, CC4_SSH_PASS.
-//! Только /tmp и echo; удаление за собой. Без env — пропуск.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -55,16 +53,13 @@ async fn shell_run_ten_commands_and_rc() {
     );
     assert!(String::from_utf8_lossy(&r.stdout).contains("привет"));
 
-    // Ненулевой код выхода через подкосный exit: сам persist-shell
-    // остаётся жив ("exit 7" убил бы канал — так и в _3).
-    let r = session
+            let r = session
         .shell_run("sh -c 'exit 7'", None)
         .await
         .expect("rc 7");
     assert_eq!(r.exit_code, 7);
 
-    // Каприз dropbear: много команд подряд одним каналом.
-    for i in 0..10 {
+        for i in 0..10 {
         let r = session
             .shell_run(&format!("echo n{i}"), None)
             .await
@@ -72,8 +67,7 @@ async fn shell_run_ten_commands_and_rc() {
         assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), format!("n{i}"));
     }
 
-    // scp туда-обратно
-    let tmp = std::env::temp_dir().join("cc4_scp_live");
+        let tmp = std::env::temp_dir().join("cc4_scp_live");
     std::fs::create_dir_all(&tmp).unwrap();
     let local = tmp.join("probe.txt");
     std::fs::write(&local, "scp probe 12345\n".repeat(100)).unwrap();
@@ -104,8 +98,6 @@ fn assert_send<T: Send>() {}
 
 #[test]
 fn scp_error_mentions_remote_message() {
-    // Чистая проверка разбора ack-кода ошибки вынесена в scp_tests;
-    // здесь — сигнатурный smoke, чтобы модуль не сгнил без env.
-    let _ = Path::new("x");
+            let _ = Path::new("x");
     let _: Option<SshError> = None;
 }

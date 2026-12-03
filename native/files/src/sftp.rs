@@ -1,7 +1,3 @@
-//! SFTP поверх cc-ssh: транспорт — `SshSession` (TOFU через `HostKeyGate`,
-//! известные хосты — OpenSSH known_hosts), данные — `KernelSftp`.
-//! Обрыв связи → прозрачное переподключение на хранимом пароле; потоковые
-//! передачи — через handle-операции ядра, файл целиком в память не читается.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -19,43 +15,32 @@ use tokio::sync::Mutex;
 use crate::path;
 use crate::vfs::*;
 
-/// Кусок потоковой передачи (паритет cc-ssh CHUNK).
 const CHUNK: usize = 256 * 1024;
 
-/// Вопрос пользователю о ключе хоста (перевод из гейта cc-ssh).
 #[derive(Clone, Debug)]
 pub struct HostKeyQuestion {
     pub host: String,
     pub port: u16,
     pub algorithm: String,
     pub fingerprint: String,
-    /// Some — ключ отличается от сохранённого: возможная подмена сервера.
-    pub changed_from: Option<String>,
+        pub changed_from: Option<String>,
 }
 
-/// Ответ пользователя из диалога ключа хоста.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptAnswer {
-    /// Доверять и запомнить.
-    Trust,
-    /// Доверять только на это соединение.
-    TrustOnce,
+        Trust,
+        TrustOnce,
     Reject,
 }
 
 pub type PromptFn = Arc<dyn Fn(HostKeyQuestion) -> PromptAnswer + Send + Sync>;
 
-/// Мост гейта cc-ssh в вопрос пользователю. Известные хосты хранит сам
-/// `SshSession` (OpenSSH known_hosts); гейт спрашивает только FirstUse и
-/// Mismatch. Ответ мостится из blocking-потока (диалог может ждать).
 struct GateBridge {
     prompt: PromptFn,
     host: String,
     port: u16,
     rejected: Arc<AtomicBool>,
-    /// «доверить один раз» на FirstUse: cc-ssh при Accept сам пишет ключ в
-    /// known_hosts, поэтому после успешного входа запись снимается.
-    once: Arc<AtomicBool>,
+            once: Arc<AtomicBool>,
 }
 
 #[async_trait::async_trait]
@@ -131,17 +116,14 @@ impl SftpConfig {
 
 struct Link {
     session: Arc<SshSession>,
-    /// None — сервер без sftp-server (TinyCore/Dropbear): работаем через
-    /// SCP + shell-команды.
-    kernel: Option<Arc<KernelSftp>>,
+            kernel: Option<Arc<KernelSftp>>,
 }
 
 pub struct SftpFs {
     cfg: SftpConfig,
     known_hosts: PathBuf,
     prompt: PromptFn,
-    /// Пароль остаётся только в памяти процесса (Zeroizing в ядре).
-    password: std::sync::Mutex<Option<zeroize::Zeroizing<String>>>,
+        password: std::sync::Mutex<Option<zeroize::Zeroizing<String>>>,
     link: Mutex<Option<Link>>,
     alive: AtomicBool,
 }
@@ -158,9 +140,7 @@ impl SftpFs {
         })
     }
 
-    /// Установить соединение с заданным паролем (он остаётся в памяти
-    /// для автопереподключения).
-    pub async fn connect(&self, password: &str) -> FsResult<()> {
+            pub async fn connect(&self, password: &str) -> FsResult<()> {
         *self.password.lock().unwrap() = Some(zeroize::Zeroizing::new(password.to_string()));
         let mut g = self.link.lock().await;
         *g = Some(self.dial().await?);
@@ -199,9 +179,7 @@ impl SftpFs {
             3,
             Duration::from_secs(1),
         ));
-        // Разрыв транспорта гасит живость: следующая операция перепод-
-        // ключится. Приёмник обязан вычитываться — отправка блокирующая.
-        let alive = Arc::new(AtomicBool::new(false));
+                        let alive = Arc::new(AtomicBool::new(false));
         let alive2 = alive.clone();
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
@@ -231,8 +209,7 @@ impl SftpFs {
         let kernel = match session.sftp_open().await {
             Ok(k) => Some(k),
             Err(sftp_err) => {
-                // Фолбэк на SCP + shell (TinyCore/Dropbear без sftp-server)
-                let check = session.exec("pwd", Some(c.op_timeout)).await;
+                                let check = session.exec("pwd", Some(c.op_timeout)).await;
                 if check.is_err() {
                     return Err(FsError::new(
                         ErrKind::Disconnected,
@@ -249,9 +226,7 @@ impl SftpFs {
         Ok(Link { session, kernel })
     }
 
-    /// Рабочая пара (сессия, ядро SFTP); при мёртвом соединении — одна
-    /// переподключалка. Ядро может отсутствовать (SCP-фолбэк).
-    async fn link(&self) -> FsResult<(Arc<SshSession>, Option<Arc<KernelSftp>>)> {
+            async fn link(&self) -> FsResult<(Arc<SshSession>, Option<Arc<KernelSftp>>)> {
         let mut g = self.link.lock().await;
         let dead = match g.as_ref() {
             Some(l) => !self.alive.load(Ordering::SeqCst) || !l.session.is_connected(),
@@ -266,8 +241,7 @@ impl SftpFs {
         Ok((l.session.clone(), l.kernel.clone()))
     }
 
-    /// Операция; при обрыве связи — одна попытка с переподключением.
-    async fn with_retry<T, F, Fut>(&self, f: F) -> FsResult<T>
+        async fn with_retry<T, F, Fut>(&self, f: F) -> FsResult<T>
     where
         F: Fn(Arc<KernelSftp>) -> Fut,
         Fut: Future<Output = Result<T, KernelError>>,
@@ -330,7 +304,6 @@ fn is_disconnect_text(m: &str) -> bool {
         || m.contains("not connected")
 }
 
-// ---------- shell/SCP-фолбэк (серверы без sftp-server) ----------
 
 fn sh_quote(p: &str) -> String {
     format!("'{}'", p.replace('\'', r"'\''"))
@@ -387,7 +360,6 @@ fn parse_ls_line(line: &str) -> Option<Entry> {
     })
 }
 
-/// Чтение через SCP: файл целиком качается во временный, удаляется в Drop.
 struct ScpTempReader {
     file: tokio::fs::File,
     tmp: PathBuf,
@@ -407,8 +379,6 @@ impl AsyncRead for ScpTempReader {
     }
 }
 
-/// Запись через SCP: куски идут во временный файл, при закрытии (poll_shutdown)
-/// он заливается на сервер scp_upload; недописанный файл удаляется в Drop.
 struct ScpTempWriter {
     file: Option<tokio::fs::File>,
     tmp: PathBuf,
@@ -491,19 +461,15 @@ fn entry_from(
     }
 }
 
-// ---------- потоковый reader/writer поверх handle-операций ----------
 
-/// Незавершённая операция чтения куска (поллинг AsyncRead).
 type PendingRead = Pin<Box<dyn Future<Output = Result<Vec<u8>, KernelError>> + Send>>;
-/// Незавершённая операция записи куска или закрытия handle (AsyncWrite).
 type PendingWrite = Pin<Box<dyn Future<Output = Result<(), KernelError>> + Send>>;
 
 struct RemoteReader {
     kernel: Arc<KernelSftp>,
     handle: String,
     offset: u64,
-    /// Недочитанный кусок: read_chunk отдаёт до CHUNK, буфер мог быть меньше.
-    buf: Vec<u8>,
+        buf: Vec<u8>,
     pos: usize,
     pending: Option<PendingRead>,
 }
@@ -525,9 +491,7 @@ impl Drop for RemoteReader {
     fn drop(&mut self) {
         let kernel = self.kernel.clone();
         let handle = self.handle.clone();
-        // Хвост не дочитан — handle надо закрыть; вне рантайма handle
-        // умрёт вместе с сессией (закрытие сокета).
-        if let Ok(h) = tokio::runtime::Handle::try_current() {
+                        if let Ok(h) = tokio::runtime::Handle::try_current() {
             h.spawn(async move {
                 let _ = kernel.close_handle(&handle).await;
             });
@@ -559,7 +523,7 @@ impl AsyncRead for RemoteReader {
                     Poll::Ready(Ok(chunk)) => {
                         this.pending = None;
                         if chunk.is_empty() {
-                            return Poll::Ready(Ok(())); // EOF
+                            return Poll::Ready(Ok(()));
                         }
                         this.offset += chunk.len() as u64;
                         this.buf = chunk;
@@ -699,8 +663,7 @@ impl FsSource for SftpFs {
                 .await
                 .map(|s| s.trim().to_string());
         }
-        // Канонизация не критична: без неё навигация начинается от «/».
-        Ok(self
+                Ok(self
             .with_retry(|k| async move { k.canonicalize(".").await })
             .await
             .unwrap_or_else(|_| "/".into()))
@@ -741,9 +704,7 @@ impl FsSource for SftpFs {
             }
             let mut entry = entry_from(name.clone(), size, mtime, permissions, is_dir, is_symlink);
             if entry.kind == EntryKind::Symlink {
-                // ссылка на каталог ведёт себя как папка; резолвим цель
-                // через stat_follow (k.stat — это lstat, по ссылке не идёт)
-                if let Ok(target) = self
+                                                if let Ok(target) = self
                     .with_retry({
                         let full = path::join(&np, &name);
                         move |k| {
@@ -890,8 +851,7 @@ impl FsSource for SftpFs {
             .await
             .map(|_| ());
         }
-        // SFTP v3 rename не перезаписывает: пусть вызывающий сам удалит цель
-        self.with_retry(move |k| {
+                self.with_retry(move |k| {
             let (a, b) = (a.clone(), b.clone());
             async move { k.rename(&a, &b).await }
         })
@@ -1006,10 +966,7 @@ impl FsSource for SftpFs {
             if let Some(k) = &l.kernel {
                 k.close();
             }
-            // close() — async-задача на рантайме: синхронный abort() с
-            // blocking_lock() здесь паникует («cannot block from within
-            // a runtime»), поэтому мягкий асинхронный disconnect.
-            l.session.disconnect().await;
+                                                l.session.disconnect().await;
         }
     }
 }
@@ -1030,7 +987,6 @@ mod tests {
         );
         assert_eq!(f.id(), "sftp://tc@10.0.0.5:22");
         assert_eq!(f.kind(), SourceKind::Sftp);
-        // До соединения живости нет, но trait-методы доступны.
-        assert!(!f.is_alive());
+                assert!(!f.is_alive());
     }
 }

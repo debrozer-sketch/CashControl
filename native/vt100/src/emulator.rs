@@ -1,9 +1,3 @@
-//! Эмулятор терминала — надстройка над Stream+Screen, повторяющая
-//! поведение TerminalEmulator из builtin/terminal (кусок 11).
-//!
-//! В ядре живут: парсер, экраны (primary/alternate), scrollback,
-//! alt-screen-переключение, DA/DSR-ответы. Мышь/paste/keypad-клавиши
-//! остаются в питоне (тонкая логика без pyte).
 
 use std::collections::VecDeque;
 
@@ -84,15 +78,13 @@ impl Emulator {
                 }
             }
         }
-        // DA/DSR-ответы экранов (python патчил write_process_input).
-        let mut screen_events: Vec<ScreenEvent> = std::mem::take(&mut self.primary.events);
+                let mut screen_events: Vec<ScreenEvent> = std::mem::take(&mut self.primary.events);
         screen_events.extend(std::mem::take(&mut self.alternate.events));
         for ev in screen_events {
             let ScreenEvent::WriteProcessInput(s) = ev;
             self.pending.push(EmuEvent::WriteProcessInput(s));
         }
-        // Уход строк primary за экран -> scrollback.
-        let scrolled: Vec<Vec<Cell>> = std::mem::take(&mut self.primary.scrolled_lines);
+                let scrolled: Vec<Vec<Cell>> = std::mem::take(&mut self.primary.scrolled_lines);
         for line in scrolled {
             if self.scrollback_max == 0 {
                 continue;
@@ -125,8 +117,7 @@ impl Emulator {
                 }
             }
         }
-        // Режимы 1 (DECCKM), 2004, мышь — python-состояние из событий.
-    }
+            }
 
     pub fn resize(&mut self, rows: usize, cols: usize) {
         if rows == self.rows && cols == self.cols {
@@ -151,8 +142,7 @@ impl Emulator {
         self.in_alternate
     }
 
-    /// Строка для рендера: в alt — экран; иначе scrollback, затем primary.
-    pub fn line_at(&mut self, index: usize) -> Option<Vec<Cell>> {
+        pub fn line_at(&mut self, index: usize) -> Option<Vec<Cell>> {
         if self.in_alternate {
             if index < self.rows {
                 return Some(self.alternate.buffer[index].clone());
@@ -160,9 +150,7 @@ impl Emulator {
             return None;
         }
         if index < self.scrollback.len() {
-            // Строки scrollback могли остаться от другой ширины:
-            // нормализуем к текущей ширине (защита рендера).
-            let cols = self.cols;
+                                    let cols = self.cols;
             let mut line = self.scrollback[index].clone();
             if line.len() < cols {
                 let def = self.primary.default_char();
@@ -185,8 +173,7 @@ impl Emulator {
         self.scrollback.len() + self.rows
     }
 
-    /// Прокрутка viewport: положительное — к живому экрану.
-    pub fn scroll_view(&mut self, delta: i64) {
+        pub fn scroll_view(&mut self, delta: i64) {
         if self.in_alternate {
             return;
         }
@@ -203,8 +190,7 @@ impl Emulator {
         self.scroll_offset = 0;
     }
 
-    /// Полный сброс (python TerminalEmulator.reset).
-    pub fn reset(&mut self) {
+        pub fn reset(&mut self) {
         self.primary.reset();
         self.alternate.reset();
         self.in_alternate = false;
@@ -212,8 +198,7 @@ impl Emulator {
         self.scroll_offset = 0;
         self.saved_cursor = None;
         self.pending.clear();
-        // Stream-автомат не трогаем — python тоже сохраняет его состояние.
-    }
+            }
 
     pub fn drain_events(&mut self) -> Vec<EmuEvent> {
         std::mem::take(&mut self.pending)

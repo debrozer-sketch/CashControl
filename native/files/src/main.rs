@@ -1,7 +1,3 @@
-//! Точка входа отдельного процесса файлового менеджера cc-files.
-//! Параметры передаются через переменные окружения:
-//! CC_FILES_DATA_DIR, CC_FILES_HOST, CC_FILES_PORT (22),
-//! CC_FILES_LOGIN (tc), CC_FILES_PASS, CC_FILES_START_DIR.
 
 use std::path::PathBuf;
 

@@ -452,26 +452,31 @@ async fn launch_file_manager(ip: String, theme: Option<String>) -> Result<String
     cash_ops::launch_file_manager(&ip, theme.as_deref(), &app_root(), &data_dir()).await
 }
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 async fn collect_cash_logs(app: AppHandle, ip: String) -> Result<String, String> {
     cash_ops::collect_cash_logs(&app, &ip, &data_dir()).await
 }
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 fn kb_get_layouts(model_hint: Option<String>) -> cash_ops::KbLayoutDto {
     cash_ops::kb_get_layouts(&data_dir(), model_hint.as_deref())
 }
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 fn kb_load_layout(stem: String) -> cash_ops::KbLayoutDto {
     cash_ops::kb_load_layout(&data_dir(), &stem)
 }
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 fn kb_save_layout(stem: String, buttons: Vec<cash_ops::KeyBtnDto>) -> Result<(), String> {
     cash_ops::kb_save_layout(&data_dir(), &stem, buttons)
 }
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 async fn kb_send_key(ip: String, action: String) -> Result<String, String> {
     cash_ops::kb_send_key(&ip, &action, &data_dir()).await
@@ -601,6 +606,7 @@ async fn vnc_set_depth(ip: String, depth: u8) {
 }
 
 
+#[cfg(not(feature = "public"))]
 #[tauri::command]
 async fn open_keyboard_window(
     app: AppHandle,
@@ -851,6 +857,11 @@ async fn db_delete_rows(
 }
 
 #[tauri::command]
+fn is_public_build() -> bool {
+    cfg!(feature = "public")
+}
+
+#[tauri::command]
 fn get_app_info() -> serde_json::Value {
     serde_json::json!({
         "name": "CashControl",
@@ -894,10 +905,15 @@ pub fn run() {
             alias_delete,
             launch_terminal,
             launch_file_manager,
+            #[cfg(not(feature = "public"))]
             collect_cash_logs,
+            #[cfg(not(feature = "public"))]
             kb_get_layouts,
+            #[cfg(not(feature = "public"))]
             kb_load_layout,
+            #[cfg(not(feature = "public"))]
             kb_save_layout,
+            #[cfg(not(feature = "public"))]
             kb_send_key,
             cmd_list_files,
             cmd_save_file,
@@ -923,6 +939,7 @@ pub fn run() {
             vnc_pointer,
             vnc_key,
             vnc_set_depth,
+            #[cfg(not(feature = "public"))]
             open_keyboard_window,
             open_db_window,
             db_list_databases,
@@ -933,6 +950,7 @@ pub fn run() {
             db_table_meta,
             db_foreign_keys,
             db_delete_rows,
+            is_public_build,
             get_app_info
         ])
         .setup(|app| {

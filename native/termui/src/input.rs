@@ -1,7 +1,4 @@
-//! Кодирование клавиатурного ввода в escape-последовательности
-//! (паритет базовых раскладок PuTTY/xterm).
 
-/// Состав нажатия: код клавиши, текст (Unicode) и модификаторы.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInput {
     pub key: KeyCode,
@@ -31,13 +28,11 @@ pub enum KeyCode {
     F(u8),
 }
 
-/// Закодировать нажатие; None — клавиша не посылается на сервер.
 pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
     use KeyCode::*;
     let ctrl = input.control;
 
-    // Функциональные и навигационные клавиши.
-    let seq: Option<&str> = match input.key {
+        let seq: Option<&str> = match input.key {
         Enter => Some("\r"),
         Backspace => Some("\x7f"),
         Tab => {
@@ -55,8 +50,7 @@ pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
         Home => Some(if app_cursor { "\x1bOH" } else { "\x1b[H" }),
         End => Some(if app_cursor { "\x1bOF" } else { "\x1b[F" }),
         Up | Down | Right | Left => {
-            // Базовые последовательности; модификаторы — CSI 1;M<код>.
-            let code = match input.key {
+                        let code = match input.key {
                 Up => b"A",
                 Down => b"B",
                 Right => b"C",
@@ -73,8 +67,7 @@ pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
             });
         }
         F(n) => {
-            // F1–F4: SS3 (или CSI с модификатором), F5–F12: CSI ~.
-            return Some(encode_fn(n, input));
+                        return Some(encode_fn(n, input));
         }
         Char => None,
     };
@@ -88,8 +81,7 @@ pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
         return Some(bytes);
     }
 
-    // Печатные символы: Ctrl+буква → управляющий байт.
-    if ctrl && !input.text.is_empty() {
+        if ctrl && !input.text.is_empty() {
         let c = input.text.chars().next().unwrap_or('\0');
         let code = match c.to_ascii_lowercase() {
             ' ' => 0u8,
@@ -120,7 +112,6 @@ pub fn encode(input: &KeyInput, app_cursor: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Параметр модификатора в CSI 1;M (xterm: 1+{1=shift,2=alt,4=ctrl}).
 fn modifier_param(control: bool, alt: bool, shift: bool) -> u8 {
     let mut m = 1u8;
     if shift {
@@ -155,9 +146,7 @@ fn encode_fn(n: u8, input: &KeyInput) -> Vec<u8> {
     if input.control || input.alt || input.shift {
         let m = modifier_param(input.control, input.alt, input.shift);
         if n <= 4 {
-            // Номер функциональной клавиши в xterm для F1..F4 при
-            // модификаторах остаётся P/Q/R/S.
-            let code = match n {
+                                    let code = match n {
                 2 => b"Q",
                 3 => b"R",
                 4 => b"S",

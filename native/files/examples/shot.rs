@@ -1,5 +1,3 @@
-//! Рендер окна в PNG через программный рендерер (для проверки компоновки без дисплея).
-//! cargo run --example shot -- <outdir>
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -173,8 +171,7 @@ fn main() {
         ui.invoke_path_submitted(0, left.clone().into());
         ui.invoke_path_submitted(1, right.into());
         wait(|| ui.get_left_rows().row_count() > 5).await;
-        // вкладки: ещё локальная слева, демо-сервер справа
-        ui.invoke_tab_new(0);
+                ui.invoke_tab_new(0);
         let pid = app
             .st
             .borrow()
@@ -197,8 +194,7 @@ fn main() {
             sleep().await;
         }
         shot(format!("{out}/1_zones.raw")).await;
-        // очередь + копирование на демо-сервер
-        ui.set_queue_open(true);
+                ui.set_queue_open(true);
         ui.invoke_row_clicked(0, 3, false, false);
         ui.invoke_key(
             char::from(slint::platform::Key::F5).to_string().into(),

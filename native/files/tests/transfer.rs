@@ -1,4 +1,3 @@
-//! Интеграционные тесты движка переносов: локальная ФС, демо, очередь.
 use std::sync::{Arc, Mutex};
 
 use ccfiles::demo::DemoFs;
@@ -8,7 +7,6 @@ use ccfiles::queue::*;
 use ccfiles::transfer::*;
 use ccfiles::vfs::*;
 
-/// Источник с задержкой на чтение: делает отмену/паузу детерминированными.
 struct SlowFs(LocalFs, u64);
 
 struct Throttled {
@@ -234,16 +232,14 @@ async fn conflicts_all_policies() {
         std::fs::read_to_string(d.path().join("b/f.txt")).unwrap(),
         "NEW"
     );
-    // «только новее»: источник не новее — пропуск
-    std::fs::write(d.path().join("b/f.txt"), "keep").unwrap();
+        std::fs::write(d.path().join("b/f.txt"), "keep").unwrap();
     let o = run(ConflictPolicy::IfNewer, Decision::Skip).await;
     assert_eq!(o.skipped, 1);
     assert_eq!(
         std::fs::read_to_string(d.path().join("b/f.txt")).unwrap(),
         "keep"
     );
-    // Ask -> решение резолвера, отмена прерывает всё
-    let o = run(ConflictPolicy::Ask, Decision::Cancel).await;
+        let o = run(ConflictPolicy::Ask, Decision::Cancel).await;
     assert!(o.cancelled);
     assert_eq!(
         std::fs::read_to_string(d.path().join("b/f.txt")).unwrap(),
@@ -264,8 +260,7 @@ async fn copy_onto_itself_and_into_itself() {
     mk_tree(d.path());
     let fs: Source = Arc::new(LocalFs);
     let base = lp(d.path());
-    // папку внутрь себя — запрещено, ничего не создаётся
-    let r = roots(fs.as_ref(), &base, &["src"]).await;
+        let r = roots(fs.as_ref(), &base, &["src"]).await;
     let o = run_copy(
         fs.clone(),
         r,
@@ -279,8 +274,7 @@ async fn copy_onto_itself_and_into_itself() {
     .await;
     assert!(o.errors[0].contains("внутрь самой себя"), "{:?}", o.errors);
     assert!(!d.path().join("src/deep/src").exists());
-    // файл сам на себя: не затирается нулями, создаётся копия
-    let r = roots(fs.as_ref(), &base, &["single.dat"]).await;
+        let r = roots(fs.as_ref(), &base, &["single.dat"]).await;
     let o = run_copy(
         fs.clone(),
         r,
@@ -338,8 +332,7 @@ async fn move_same_fs_is_rename_and_cross_fs_copies_then_deletes() {
         before,
         "тот же inode: данные не копировались"
     );
-    // между разными источниками: копия + удаление источника, пустые папки убираются
-    let demo = DemoFs::empty("x");
+        let demo = DemoFs::empty("x");
     demo.put("/in", true, 1, &[]);
     let dsrc: Source = demo.clone();
     let r = roots(fs.as_ref(), &base, &["dest"]).await;
@@ -379,9 +372,7 @@ async fn move_keeps_source_when_part_failed() {
     std::fs::write(d.path().join("t/s/skip.txt"), "existing").unwrap();
     let fs: Source = Arc::new(LocalFs);
     let base = lp(d.path());
-    // разные «ФС» (id разный) принудим копированием через демо-обёртку: используем два LocalFs нельзя (id совпал),
-    // поэтому проверяем сценарий на одной ФС: пропущенный файл остаётся в источнике, папка не удаляется
-    let r = roots(fs.as_ref(), &base, &["s"]).await;
+            let r = roots(fs.as_ref(), &base, &["s"]).await;
     let o = run_copy(
         fs.clone(),
         r,
@@ -447,8 +438,7 @@ async fn delete_tree_and_symlinks() {
         d.path().join("single.dat").exists(),
         "цель ссылки на файл не тронута"
     );
-    // удаление самой ссылки на папку
-    #[cfg(unix)]
+        #[cfg(unix)]
     {
         std::os::unix::fs::symlink(outside.path(), d.path().join("lnk")).unwrap();
         let r = roots(fs.as_ref(), &base, &["lnk"]).await;
@@ -466,7 +456,7 @@ async fn copy_skips_symlinked_dirs_with_note() {
     std::fs::write(d.path().join("s/f"), "x").unwrap();
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(d.path(), d.path().join("s/loop")).unwrap(); // цикл
+        std::os::unix::fs::symlink(d.path(), d.path().join("s/loop")).unwrap();
         std::os::unix::fs::symlink(d.path().join("s/f"), d.path().join("s/flink")).unwrap();
     }
     std::fs::create_dir(d.path().join("t")).unwrap();
@@ -539,7 +529,7 @@ async fn cancel_mid_copy_leaves_no_partial_files() {
 async fn permission_error_is_reported_and_others_continue() {
     use std::os::unix::fs::PermissionsExt;
     if unsafe_is_root() {
-        return; // root читает всё — сценарий не воспроизвести
+        return;
     }
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(d.path().join("s")).unwrap();
@@ -660,8 +650,7 @@ async fn queue_runs_jobs_asks_conflicts_pauses_and_cancels() {
         policy: ConflictPolicy::Ask,
         title: "same".into(),
     });
-    // вопрос о конфликте приходит событием; ответ «заменить»
-    let ticket = tokio::task::spawn_blocking(move || {
+        let ticket = tokio::task::spawn_blocking(move || {
         crx.recv_timeout(std::time::Duration::from_secs(10))
             .unwrap()
     })
@@ -679,8 +668,7 @@ async fn queue_runs_jobs_asks_conflicts_pauses_and_cancels() {
         std::fs::read_to_string(d.path().join("c/same.txt")).unwrap(),
         "from-a"
     );
-    // второй: большой файл, ставим на паузу и отменяем; третий в очереди отменяется без запуска
-    let slow: Source = Arc::new(SlowFs(LocalFs, 3));
+        let slow: Source = Arc::new(SlowFs(LocalFs, 3));
     let r2 = roots(fs.as_ref(), &path::join(&base, "a"), &["big.bin"]).await;
     let j2 = q.enqueue(JobSpec {
         kind: JobKind::Copy,

@@ -1,15 +1,8 @@
-//! Кодировки G0/G1 — как в pyte.charsets.
-//!
-//! В UTF-8-режиме (единственном в CashControl) pyte игнорирует
-//! `ESC ( X` и shift_in/out, поэтому таблицы используются только как
-//! начальные значения g0/g1 при draw-транслитерации.
 
-/// Latin-1 — тождественная таблица: код == символ.
 pub fn lat1_map() -> Vec<char> {
     (0..=255u32).filter_map(char::from_u32).collect()
 }
 
-/// VT100 graphic character set (linux consolemap).
 pub fn vt100_map() -> Vec<char> {
     const CODES: [u32; 256] = [
         0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009, 0x000a,
@@ -40,8 +33,6 @@ pub fn vt100_map() -> Vec<char> {
     CODES.iter().filter_map(|&c| char::from_u32(c)).collect()
 }
 
-/// Таблица трансляции: строка из 256 символов, применяемая через
-/// перевод каждого draw-символа `map[ch as usize]`.
 pub fn translate(map: &[char], data: &str) -> String {
     data.chars()
         .map(|ch| map.get(ch as usize).copied().unwrap_or(ch))

@@ -1,6 +1,3 @@
-//! Значения ячеек: реэкспорт общего `cc_db::CellValue` (волна 0).
-//! Паритет python-типов, которые отдаёт cashcore:
-//! None/bool/int/float/Decimal/str/bytes/dict|list/date/time/datetime.
 
 use crate::format::{hex, py_dumps, py_float};
 
@@ -8,17 +5,12 @@ pub use cc_db::CellValue;
 
 use chrono::{NaiveDateTime, NaiveTime};
 
-/// Хелперы python-паритета поверх внешнего типа (cc_db::CellValue):
-/// расширение трейтом, у чужого enum нельзя объявить inherent-impl.
 pub trait CellValueExt {
     fn is_null(&self) -> bool;
-    /// Текст для сравнения/логики (`str(v)` без форматирования дат).
-    fn as_str(&self) -> String;
+        fn as_str(&self) -> String;
     fn as_i64(&self) -> Option<i64>;
     fn as_bool(&self) -> Option<bool>;
-    /// `_py_to_param`: значение -> строковый параметр моста (None -> NULL).
-    /// Строка — универсальная форма для `(($n::text)::type)`.
-    fn to_param(&self) -> Option<String>;
+            fn to_param(&self) -> Option<String>;
 }
 
 impl CellValueExt for CellValue {
@@ -57,9 +49,7 @@ impl CellValueExt for CellValue {
             CellValue::Float(f) => py_float(*f),
             CellValue::Decimal(s) | CellValue::Text(s) => s.clone(),
             CellValue::Bytes(b) => format!("\\x{}", hex(b)),
-            // В python здесь был str(dict) — repr с одинарными кавычками,
-            // невалидный JSON. В порте уходит настоящий JSON.
-            CellValue::Json(v) => py_dumps(v),
+                                    CellValue::Json(v) => py_dumps(v),
             CellValue::Date(d) => d.format("%Y-%m-%d").to_string(),
             CellValue::Time(t) => iso_time(t),
             CellValue::Timestamp(dt) => format!("{}+00:00", iso_datetime(dt)),
@@ -67,7 +57,6 @@ impl CellValueExt for CellValue {
     }
 }
 
-/// `time.isoformat()`: микросекунды — только если не ноль.
 pub fn iso_time(t: &NaiveTime) -> String {
     use chrono::Timelike;
     let us = t.nanosecond() / 1000;
@@ -78,7 +67,6 @@ pub fn iso_time(t: &NaiveTime) -> String {
     }
 }
 
-/// `datetime.isoformat(sep=' ')` / `str(datetime)` без зоны.
 pub fn iso_datetime(dt: &NaiveDateTime) -> String {
     use chrono::Timelike;
     let us = dt.nanosecond() / 1000;

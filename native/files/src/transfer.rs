@@ -1,7 +1,3 @@
-//! Движок переносов: потоковое копирование/перенос/удаление деревьев между
-//! любыми двумя `FsSource` с прогрессом, скоростью, паузой, отменой и
-//! разрешением конфликтов имён. Запись идёт во временный `.ccpart` с
-//! переименованием по завершении, размер проверяется.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +12,6 @@ use crate::vfs::*;
 pub const CHUNK: usize = 256 * 1024;
 pub const PART_SUFFIX: &str = ".ccpart";
 
-// ---------- управление заданием ----------
 
 #[derive(Clone, Default)]
 pub struct JobControl {
@@ -43,8 +38,7 @@ impl JobControl {
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
     }
-    /// Точка кооперативной отмены/паузы между чанками.
-    pub async fn checkpoint(&self) -> FsResult<()> {
+        pub async fn checkpoint(&self) -> FsResult<()> {
         loop {
             if self.is_cancelled() {
                 return Err(FsError::cancelled());
@@ -57,7 +51,6 @@ impl JobControl {
     }
 }
 
-// ---------- прогресс ----------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
@@ -121,8 +114,7 @@ impl Tracker {
         self.p.bytes_done += n;
         self.emit(false);
     }
-    /// Откат прогресса файла (ошибка/пропуск), чтобы итог не врал.
-    pub fn sub_bytes(&mut self, n: u64) {
+        pub fn sub_bytes(&mut self, n: u64) {
         self.p.bytes_done = self.p.bytes_done.saturating_sub(n);
     }
     pub fn file_done(&mut self) {
@@ -162,7 +154,6 @@ impl Tracker {
     }
 }
 
-// ---------- конфликты ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictPolicy {
@@ -191,11 +182,9 @@ pub struct Conflict {
 
 #[async_trait::async_trait]
 pub trait Resolver: Send + Sync {
-    /// Вернуть решение и признак «применять ко всем следующим».
-    async fn resolve(&self, c: Conflict) -> (Decision, bool);
+        async fn resolve(&self, c: Conflict) -> (Decision, bool);
 }
 
-/// Резолвер без вопросов (для тестов и фоновых политик).
 pub struct FixedResolver(pub Decision);
 #[async_trait::async_trait]
 impl Resolver for FixedResolver {
@@ -204,12 +193,10 @@ impl Resolver for FixedResolver {
     }
 }
 
-// ---------- план ----------
 
 #[derive(Clone, Debug)]
 pub struct Unit {
-    /// путь относительно целевой папки: `top/sub/file`
-    pub rel: String,
+        pub rel: String,
     pub src: String,
     pub entry: Entry,
 }
@@ -222,8 +209,6 @@ pub struct Scan {
     pub notes: Vec<String>,
 }
 
-/// `for_delete`: ссылки на папки попадают в план как листья (удаляется сама ссылка,
-/// цель не раскрывается); при копировании такие ссылки пропускаются.
 pub async fn scan(
     src: &dyn FsSource,
     roots: &[(String, Entry)],
@@ -263,8 +248,7 @@ fn scan_one<'a>(
                 .push(format!("«{p}»: слишком глубокая вложенность, пропущено"));
             return Ok(());
         }
-        // ссылка на папку не раскрывается (нет циклов и неожиданных выходов за пределы дерева)
-        if e.kind == EntryKind::Symlink && e.link_to_dir {
+                if e.kind == EntryKind::Symlink && e.link_to_dir {
             if for_delete {
                 out.units.push(Unit {
                     rel: rel.to_string(),
@@ -297,7 +281,6 @@ fn scan_one<'a>(
     })
 }
 
-// ---------- копирование / перенос ----------
 
 #[derive(Clone, Copy, Debug)]
 pub struct CopyOptions {
@@ -324,8 +307,7 @@ pub struct Outcome {
     pub errors: Vec<String>,
     pub notes: Vec<String>,
     pub cancelled: bool,
-    /// каталоги назначения, где что-то изменилось (для обновления панелей)
-    pub touched_dst: Vec<String>,
+        pub touched_dst: Vec<String>,
     pub touched_src: Vec<String>,
 }
 
@@ -409,8 +391,7 @@ async fn copy_file(
     };
     drop(w);
     if copied != e.size && e.size != 0 {
-        // источник мог измениться во время копирования — это не ошибка, но размер учитываем
-        log::debug!(
+                log::debug!(
             "размер {sp} изменился: ожидалось {}, прочитано {copied}",
             e.size
         );
@@ -436,11 +417,10 @@ async fn copy_file(
             d.size
         ))),
         Ok(_) => Ok(()),
-        Err(_) => Ok(()), // не все серверы отдают stat сразу; запись уже подтверждена
+        Err(_) => Ok(()),
     }
 }
 
-/// Скопировать/перенести `roots` из `src` в папку `dst_dir` на `dst`.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_copy(
     src: Arc<dyn FsSource>,
@@ -457,8 +437,7 @@ pub async fn run_copy(
     let same = same_fs(src.as_ref(), dst.as_ref());
     let dst_dir = path::normalize(&dst_dir);
 
-    // защита: папку нельзя копировать/переносить в саму себя
-    if same {
+        if same {
         for (p, e) in &roots {
             if e.is_dir() && (path::is_inside(&dst_dir, p) || path::normalize(p) == dst_dir) {
                 out.errors.push(format!(
@@ -470,8 +449,7 @@ pub async fn run_copy(
         }
     }
 
-    // быстрый путь переноса на той же ФС: переименование без копирования данных
-    let mut work: Vec<(String, Entry)> = vec![];
+        let mut work: Vec<(String, Entry)> = vec![];
     for (p, e) in roots {
         out.touched_src
             .push(path::parent(&p).unwrap_or_else(|| "/".into()));
@@ -510,7 +488,7 @@ pub async fn run_copy(
     let tr = Mutex::new(Tracker::new(sink, plan.bytes, plan.files));
     let mut policy = opts.policy;
     let mut failed_prefixes: Vec<String> = vec![];
-    let mut dir_dirty: HashSet<String> = HashSet::new(); // исходные папки, из которых что-то осталось
+    let mut dir_dirty: HashSet<String> = HashSet::new();
     let mut dirs_to_clean: Vec<String> = vec![];
 
     for u in &plan.units {
@@ -543,8 +521,7 @@ pub async fn run_copy(
                         continue;
                     }
                     if opts.preserve_time && u.entry.modified > 0 {
-                        // время папки лучше выставить после наполнения, но для простоты — сразу
-                        let _ = dst.set_mtime(&dp, u.entry.modified).await;
+                                                let _ = dst.set_mtime(&dp, u.entry.modified).await;
                     }
                 }
             }
@@ -554,8 +531,7 @@ pub async fn run_copy(
             continue;
         }
 
-        // файл
-        tr.lock().unwrap().start_file(&u.entry.name);
+                tr.lock().unwrap().start_file(&u.entry.name);
         let mut target = dp.clone();
         let mut overwrite = false;
         if let Some(d) = exists(dst.as_ref(), &dp).await {
@@ -629,8 +605,7 @@ pub async fn run_copy(
         }
 
         let res = if opts.move_mode && same {
-            // тот же сервер: переименование вместо копирования данных
-            let r = async {
+                        let r = async {
                 if overwrite {
                     dst.remove_file(&target).await?;
                 }
@@ -681,8 +656,7 @@ pub async fn run_copy(
         }
     }
 
-    // перенос: убрать опустевшие исходные папки (от глубоких к корню)
-    if opts.move_mode && !out.cancelled {
+        if opts.move_mode && !out.cancelled {
         for d in dirs_to_clean.iter().rev() {
             if dir_dirty
                 .iter()
@@ -701,7 +675,6 @@ pub async fn run_copy(
     out
 }
 
-// ---------- удаление ----------
 
 pub async fn run_delete(
     src: Arc<dyn FsSource>,
@@ -726,8 +699,7 @@ pub async fn run_delete(
         }
     };
     let tr = Mutex::new(Tracker::new(sink, plan.bytes, plan.units.len()));
-    // файлы — вперёд, папки — от глубоких к корню
-    let mut failed_dirs: Vec<String> = vec![];
+        let mut failed_dirs: Vec<String> = vec![];
     for u in plan.units.iter().filter(|u| u.entry.kind != EntryKind::Dir) {
         if ctrl.checkpoint().await.is_err() {
             out.cancelled = true;
@@ -758,7 +730,7 @@ pub async fn run_delete(
             .iter()
             .any(|f| path::normalize(f) == path::normalize(&u.src) || path::is_inside(f, &u.src))
         {
-            continue; // внутри остались неудалённые файлы
+            continue;
         }
         tr.lock().unwrap().start_file(&u.entry.name);
         match src.remove_dir(&u.src).await {
@@ -773,7 +745,6 @@ pub async fn run_delete(
     out
 }
 
-/// Размер каталога: (байты, файлы, папки).
 pub async fn dir_size(
     src: &dyn FsSource,
     root: &str,
@@ -793,7 +764,6 @@ pub async fn dir_size(
     Ok((s.bytes, s.files, dirs))
 }
 
-/// Скопировать один файл в память (для просмотра): не более `limit` байт.
 pub async fn read_head(src: &dyn FsSource, p: &str, limit: usize) -> FsResult<(Vec<u8>, bool)> {
     let mut r = src.open_read(p, 0).await?;
     let mut buf = Vec::new();

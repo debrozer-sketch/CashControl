@@ -1,7 +1,4 @@
-//! Пути. Внутри везде POSIX-вид с `/`; локальные Windows-пути — `C:/dir/file`.
-//! Корень «Этот ПК» (список дисков) — `/` у локальной ФС под Windows.
 
-/// Разбирает путь на (префикс диска, сегменты). `..` выше корня не уходит.
 fn split(path: &str) -> (String, Vec<String>) {
     let p = path.trim().replace('\\', "/");
     let (drive, rest) =
@@ -43,8 +40,7 @@ pub fn is_root(path: &str) -> bool {
 pub fn parent(path: &str) -> Option<String> {
     let (drive, mut seg) = split(path);
     if seg.is_empty() {
-        // корень диска -> «Этот ПК»
-        return if drive.is_empty() {
+                return if drive.is_empty() {
             None
         } else {
             Some("/".into())
@@ -80,7 +76,6 @@ pub fn file_name(path: &str) -> Option<String> {
     seg.last().cloned()
 }
 
-/// Все предки от корня к самому пути: для хлебных крошек.
 pub fn ancestors(path: &str) -> Vec<(String, String)> {
     let (drive, seg) = split(path);
     let mut out = vec![];
@@ -98,7 +93,6 @@ pub fn ancestors(path: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Имя допустимо как одно имя файла/папки (без разделителей, не `.`/`..`).
 pub fn validate_name(name: &str) -> Result<(), String> {
     let n = name.trim();
     if n.is_empty() {
@@ -116,13 +110,11 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `dir` содержит `path` строго внутри (защита от копирования папки в себя).
 pub fn is_inside(path: &str, dir: &str) -> bool {
     let (p, d) = (normalize(path), normalize(dir));
     p != d && (d == "/" || p.starts_with(&format!("{}/", d.trim_end_matches('/'))))
 }
 
-/// Расширение без точки в нижнем регистре.
 pub fn extension(name: &str) -> String {
     match name.rfind('.') {
         Some(i) if i > 0 => name[i + 1..].to_lowercase(),
@@ -130,7 +122,6 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-/// Новое имя при коллизии: `a.txt` -> `a (1).txt`.
 pub fn alt_name(name: &str, n: u32) -> String {
     match name.rfind('.') {
         Some(i) if i > 0 => format!("{} ({}){}", &name[..i], n, &name[i..]),

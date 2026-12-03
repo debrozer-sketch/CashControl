@@ -1,10 +1,3 @@
-//! Бинарное декодирование значений PostgreSQL (волна 0, порт из
-//! dbviewer/src/db.rs): так различимы numeric/date/time/timestamp/json/
-//! массивы и экзотика (interval/uuid/inet/money/macaddr/timetz).
-//!
-//! Принцип: значение читается как сырые байты (`Raw`) и декодируется по
-//! типу колонки вручную. Любая паника декодера -> текст/байты, запрос
-//! не валится (паритет psycopg2: строка всегда приходит в python).
 
 use chrono::{Duration as ChronoDuration, NaiveDate, NaiveTime};
 use tokio_postgres::types::{FromSql, Kind as PgKind, Type};
@@ -12,20 +5,15 @@ use tokio_postgres::Row;
 
 use crate::session::CellValue;
 
-/// Серверный лимит запроса (workers.py::STATEMENT_TIMEOUT_MS).
 pub const STATEMENT_TIMEOUT_MS: u64 = 120_000;
-/// Зона сессии (workers.py::SESSION_TIMEZONE).
 pub const SESSION_TIMEZONE: &str = "UTC";
 pub const CONNECT_TIMEOUT_S: f64 = 5.0;
 
-/// Конверсия ячейки по типу колонки; NULL обязан дойти как Null.
 pub fn cell_value(row: &Row, index: usize) -> CellValue {
     let column = &row.columns()[index];
     let raw: Option<Raw> = match row.try_get(index) {
         Ok(r) => r,
-        // Значение не влезло в Raw (невозможно: accepts всегда true) —
-        // страховка от регрессий tokio-postgres.
-        Err(_) => return CellValue::Null,
+                        Err(_) => return CellValue::Null,
     };
     match raw {
         None => CellValue::Null,
@@ -62,8 +50,6 @@ fn pg_epoch() -> NaiveDate {
     NaiveDate::from_ymd_opt(2000, 1, 1).unwrap()
 }
 
-/// numeric (base-10000) -> `str(Decimal)` psycopg2: dscale цифр после
-/// точки, даже нулевые хвосты; NaN/Infinity — как текст.
 pub fn decode_numeric(b: &[u8]) -> String {
     if b.len() < 8 {
         return String::new();
@@ -219,8 +205,6 @@ fn decode_array(raw: &[u8]) -> CellValue {
     CellValue::Json(build(raw, &mut pos, &dims, &elem_ty))
 }
 
-/// Бинарное значение -> `CellValue` по типу колонки. Защита от обрезанных
-/// данных: любая паника декодера -> текст/байты.
 pub fn decode(ty: &Type, raw: &[u8]) -> CellValue {
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_inner(ty, raw)));
     r.unwrap_or_else(|_| text_or_bytes(raw))
@@ -244,8 +228,7 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
         Type::OID => CellValue::Int(u32::from_be_bytes(raw[..4].try_into().unwrap()) as i64),
         Type::FLOAT4 => {
             let f = f32::from_be_bytes(raw[..4].try_into().unwrap());
-            // psycopg2 разбирал текст float4out: кратчайшее десятичное
-            CellValue::Float(f.to_string().parse::<f64>().unwrap_or(f as f64))
+                        CellValue::Float(f.to_string().parse::<f64>().unwrap_or(f as f64))
         }
         Type::FLOAT8 => CellValue::Float(f64::from_be_bytes(raw[..8].try_into().unwrap())),
         Type::NUMERIC => CellValue::Decimal(decode_numeric(raw)),
@@ -290,7 +273,7 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
         }
         Type::TIMETZ => {
             let us = be_i64(&raw[0..8]);
-            let zone = be_i32(&raw[8..12]); // секунды к западу от UTC
+            let zone = be_i32(&raw[8..12]);
             let t = NaiveTime::from_num_seconds_from_midnight_opt((us / 1_000_000) as u32, 0)
                 .map(|t| t.format("%H:%M:%S").to_string())
                 .unwrap_or_default();
@@ -357,7 +340,6 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
     }
 }
 
-/// python: json/jsonb-скаляры приходили как str/int/bool, null -> None.
 fn json_cell(v: serde_json::Value) -> CellValue {
     match v {
         serde_json::Value::Null => CellValue::Null,
@@ -436,13 +418,12 @@ mod tests {
 
     #[test]
     fn array_decoding() {
-        // int4[] {1,NULL,3}
-        let mut b = vec![];
-        b.extend(1i32.to_be_bytes()); // ndim
-        b.extend(1i32.to_be_bytes()); // has null
-        b.extend(23u32.to_be_bytes()); // int4
-        b.extend(3i32.to_be_bytes()); // dim len
-        b.extend(1i32.to_be_bytes()); // lbound
+                let mut b = vec![];
+        b.extend(1i32.to_be_bytes());
+        b.extend(1i32.to_be_bytes());
+        b.extend(23u32.to_be_bytes());
+        b.extend(3i32.to_be_bytes());
+        b.extend(1i32.to_be_bytes());
         for v in [Some(1i32), None, Some(3)] {
             match v {
                 Some(x) => {

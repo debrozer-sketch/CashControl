@@ -1,10 +1,3 @@
-//! DB-сессия: порт transport/db.rs прототипа с правками аудита.
-//!
-//! Отличия от прототипа: QueryTimeout — отдельный вариант (фасад не
-//! матчит подстрокой), is_connected честный (!Client::is_closed()),
-//! query на таймауте шлёт CancelRequest через cancel_token — соединение
-//! остаётся живым (паритет asyncpg), сериализация запросов — обязанность
-//! фасада (cancel_token точен только при одном запросе в полёте).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,7 +27,6 @@ pub enum DbError {
     Closed(String),
 }
 
-/// Код неверного пароля: перебор продолжается.
 const SQLSTATE_INVALID_PASSWORD: &str = "28P01";
 
 fn describe(err: &tokio_postgres::Error) -> String {
@@ -44,36 +36,23 @@ fn describe(err: &tokio_postgres::Error) -> String {
     }
 }
 
-/// Python-совместимое значение ячейки: паритет типов, которые отдаёт
-/// psycopg2/cashcore (None/bool/int/float/Decimal/str/bytes/dict|list/
-/// date/time/datetime). Декодирование — `decode.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
     Null,
     Bool(bool),
     Int(i64),
     Float(f64),
-    /// numeric: точное текстовое представление (паритет `str(Decimal)`).
-    Decimal(String),
+        Decimal(String),
     Text(String),
     Bytes(Vec<u8>),
-    /// json/jsonb-объект или массив и любой PG-массив (python: dict/list).
-    Json(serde_json::Value),
+        Json(serde_json::Value),
     Date(NaiveDate),
     Time(NaiveTime),
-    /// timestamp / timestamptz. Сессия работает в UTC (SET TimeZone='UTC'),
-    /// поэтому момент хранится как UTC-наивное значение.
-    Timestamp(NaiveDateTime),
+            Timestamp(NaiveDateTime),
 }
 
-/// Строка результата: значения по индексу (потребители читают
-/// row[0]/row[1] — имена колонок не нужны).
 pub type QueryResult = Vec<Vec<CellValue>>;
 
-/// Результат с именами колонок (db_viewer, кусок 7). Колонки берутся
-/// из prepare-метаданных — известны даже при нуле строк. affected:
-/// для SELECT — число строк (паритет cur.rowcount psycopg2), для
-/// записей — число затронутых строк.
 #[derive(Debug)]
 pub struct QueryFull {
     pub columns: Vec<String>,
@@ -81,10 +60,6 @@ pub struct QueryFull {
     pub affected: u64,
 }
 
-/// Параметры запроса: строки с явными кастами в SQL
-/// (`($1::text)::int8` — состав Python-сторона из метаданных
-/// таблицы); None → NULL. Текстовый параметр совместим с любой
-/// колонкой после каста.
 pub type SqlParams = [Option<String>];
 
 pub struct DbSession {
@@ -120,10 +95,7 @@ impl DbSession {
         }
     }
 
-    /// Честный статус: сокет умер асинхронно (connection-таск) —
-    /// is_closed становится true без наших вызовов (паритет
-    /// asyncpg.is_closed).
-    pub fn is_connected(&self) -> bool {
+                pub fn is_connected(&self) -> bool {
         self.client
             .lock()
             .map(|guard| guard.as_ref().is_some_and(|client| !client.is_closed()))
@@ -137,10 +109,7 @@ impl DbSession {
             .and_then(|guard| guard.as_ref().map(|s| s.as_str().to_string()))
     }
 
-    /// Подключение с перебором паролей. 28P01 — следующая попытка,
-    /// любой другой код — немедленный отказ (паритет db.py/workers.py).
-    /// Пароли принимает аргументом (фасад тянет их из PasswordManager).
-    pub async fn connect(&self, passwords: &[String]) -> Result<String, DbError> {
+                pub async fn connect(&self, passwords: &[String]) -> Result<String, DbError> {
         if self.is_connected() {
             return Ok(self.successful_password().unwrap_or_default());
         }
@@ -179,10 +148,7 @@ impl DbSession {
                 }
             };
 
-            // Future соединения привязано к рантайму: хранится спавном.
-            // JoinHandle бросается — соединение живёт само; разрыв
-            // сокета заметен через Client::is_closed().
-            tokio::spawn(connection);
+                                                tokio::spawn(connection);
             let password = password.as_str().to_string();
             *self.successful_password.lock().unwrap() = Some(Zeroizing::new(password.clone()));
             *self.client.lock().unwrap() = Some(Arc::new(client));
@@ -194,11 +160,7 @@ impl DbSession {
         })
     }
 
-    /// Запрос с таймаутом и CancelRequest на срыве дедлайна: запрос
-    /// гасится на сервере, соединение живёт (паритет CancelRequest
-    /// asyncpg; прототип дропал future — запрос продолжался).
-    /// Точность отмены — один запрос в полёте: сериализует фасад.
-    pub async fn query(&self, sql: &str) -> Result<QueryResult, DbError> {
+                    pub async fn query(&self, sql: &str) -> Result<QueryResult, DbError> {
         let client = self
             .client
             .lock()
@@ -218,9 +180,7 @@ impl DbSession {
                 })
             }
             Err(_elapsed) => {
-                // Лучший запрос на отмену: второе TCP-соединение с
-                // CancelRequest; на idle/мёртвом сервер молчит — безопасно.
-                let _ = cancel_token.cancel_query(NoTls).await;
+                                                let _ = cancel_token.cancel_query(NoTls).await;
                 return Err(DbError::QueryTimeout);
             }
         };
@@ -235,10 +195,7 @@ impl DbSession {
             .collect())
     }
 
-    /// Запрос с именами колонок и параметрами (db_viewer, кусок 7).
-    /// Таймаут/CancelRequest — паритет query; prepare даёт колонки
-    /// даже при нуле строк.
-    pub async fn query_full(&self, sql: &str, params: &SqlParams) -> Result<QueryFull, DbError> {
+                pub async fn query_full(&self, sql: &str, params: &SqlParams) -> Result<QueryFull, DbError> {
         let client = self
             .client
             .lock()
@@ -274,10 +231,7 @@ impl DbSession {
             .map(|c| c.name().to_string())
             .collect();
 
-        // Диспетчеризация по prepare-метаданным: пустые колонки —
-        // запись (execute даёт affected), иначе чтение (query даёт
-        // строки; affected = число строк — паритет cur.rowcount).
-        if columns.is_empty() {
+                                if columns.is_empty() {
             let run = client.execute(&statement, &bound_ref);
             let affected = match tokio::time::timeout(self.query_timeout, run).await {
                 Ok(Ok(n)) => n,
@@ -331,9 +285,7 @@ impl DbSession {
         })
     }
 
-    /// Параметризованная запись (UPDATE/DELETE/INSERT), rows affected.
-    /// Таймаут/CancelRequest — паритет query; автокоммит.
-    pub async fn execute_params(&self, sql: &str, params: &SqlParams) -> Result<u64, DbError> {
+            pub async fn execute_params(&self, sql: &str, params: &SqlParams) -> Result<u64, DbError> {
         let client = self
             .client
             .lock()
@@ -378,11 +330,7 @@ impl DbSession {
         }
     }
 
-    /// Multi-statement скрипт (BEGIN; ...; COMMIT;) без параметров:
-    /// simple protocol. Отмена на дедлайне оставляет транзакцию
-    /// открытой — вызывающий закрывает соединение (воркер viewer'а
-    /// закрывает всегда).
-    pub async fn batch_execute(&self, sql: &str) -> Result<(), DbError> {
+                    pub async fn batch_execute(&self, sql: &str) -> Result<(), DbError> {
         let client = self
             .client
             .lock()
@@ -405,10 +353,7 @@ impl DbSession {
         }
     }
 
-    /// Ручная отмена текущего запроса (worker.cancel() viewer'а):
-    /// CancelRequest вторым соединением, best-effort. На idle сервер
-    /// молчит и закрывает cancel-соединение — безопасно.
-    pub async fn cancel_running(&self) -> Result<(), DbError> {
+                pub async fn cancel_running(&self) -> Result<(), DbError> {
         let client = self
             .client
             .lock()
@@ -423,8 +368,7 @@ impl DbSession {
         }
     }
 
-    /// Мягкое закрытие: дроп Arc клиента (connection-таск завершается).
-    pub async fn disconnect(&self) {
+        pub async fn disconnect(&self) {
         if let Ok(mut guard) = self.client.lock() {
             guard.take();
         }
@@ -436,15 +380,11 @@ impl DbSession {
 
 #[cfg(test)]
 mod integration {
-    //! Приёмка на живом сервере (только чтение): CC4_DB_HOST,
-    //! CC4_DB_USER, CC4_DB_PASS, CC4_DB_NAME (дефолт cards).
 
     use super::*;
     use std::time::Duration;
 
-    /// Пароли из файла (stdout питона замусорен строкой логгера —
-    /// берём последние строки файла; по одному паролю на строку).
-    fn db_passwords() -> Option<Vec<String>> {
+            fn db_passwords() -> Option<Vec<String>> {
         let path = std::env::var("CC4_DB_PASS_FILE").ok()?;
         let raw = std::fs::read_to_string(path).ok()?;
         let passwords: Vec<String> = raw
@@ -498,8 +438,7 @@ mod integration {
         let rows = session.query("SELECT version()").await.expect("version");
         assert!(matches!(&rows[0][0], CellValue::Text(t) if t.contains("PostgreSQL")));
 
-        // Параллельные запросы на одном соединении (pipelining).
-        let shared = Arc::new(session);
+                let shared = Arc::new(session);
         let mut tasks = Vec::new();
         for i in 0..8i64 {
             let session = shared.clone();
@@ -540,9 +479,7 @@ mod integration {
             return;
         };
         session.connect(&passwords).await.expect("connect");
-        // pg_sleep 5с против дедлайна 0.8с: cancel_token гасит запрос,
-        // соединение остаётся живым (ключевое отличие от дропа future).
-        let err = session.query("SELECT pg_sleep(5)").await.unwrap_err();
+                        let err = session.query("SELECT pg_sleep(5)").await.unwrap_err();
         assert!(matches!(err, DbError::QueryTimeout), "ошибка: {err}");
         assert!(session.is_connected(), "соединение убито после таймаута");
         let rows = session.query("SELECT 42").await.expect("жив после cancel");
@@ -560,8 +497,7 @@ mod integration {
         };
         session.connect(&passwords).await.expect("connect");
 
-        // Колонки известны даже при нуле строк (prepare-метаданные).
-        let full = session
+                let full = session
             .query_full(
                 "SELECT 1::int8 AS a, 'текст'::text AS b, NULL::text AS c",
                 &[],
@@ -574,8 +510,7 @@ mod integration {
         assert_eq!(full.rows[0][2], CellValue::Null);
         assert_eq!(full.affected, 1, "для SELECT affected = число строк");
 
-        // Ноль строк: колонки есть, строк нет.
-        let empty = session
+                let empty = session
             .query_full("SELECT 1::int8 AS x WHERE false", &[])
             .await
             .expect("empty");
@@ -583,8 +518,7 @@ mod integration {
         assert!(empty.rows.is_empty());
         assert_eq!(empty.affected, 0);
 
-        // Запись: колонок нет, affected = число затронутых строк.
-        session
+                session
             .batch_execute("CREATE TEMP TABLE cc4_probe_run (n int8)")
             .await
             .expect("temp table");
@@ -627,8 +561,7 @@ mod integration {
             full.rows[0][1],
             CellValue::Text("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11".into())
         );
-        // NULL numeric — Null (не заглушка).
-        let full = session
+                let full = session
             .query_full("SELECT NULL::numeric AS n", &[])
             .await
             .expect("null numeric");
@@ -646,15 +579,12 @@ mod integration {
         };
         session.connect(&passwords).await.expect("connect");
 
-        // TEMP-таблица живёт до конца сессии — за собой убирает disconnect.
-        session
+                session
             .batch_execute("CREATE TEMP TABLE cc4_probe_params (n int8, s text, d numeric)")
             .await
             .expect("temp table");
 
-        // Касты ($n::text)::type — строковые параметры проходят против
-        // любой колонки; NULL доходит как NULL.
-        let affected = session
+                        let affected = session
             .execute_params(
                 "INSERT INTO cc4_probe_params (n, s, d) \
                  VALUES (($1::text)::int8, ($2::text)::text, ($3::text)::numeric)",
@@ -673,8 +603,7 @@ mod integration {
         assert_eq!(full.rows[0][1], CellValue::Text("значение".into()));
         assert_eq!(full.rows[0][2], CellValue::Null);
 
-        // UPDATE с параметром-условием.
-        let affected = session
+                let affected = session
             .execute_params(
                 "UPDATE cc4_probe_params SET s = ($1::text)::text WHERE n = ($2::text)::int8",
                 &[Some("правка".into()), Some("42".into())],

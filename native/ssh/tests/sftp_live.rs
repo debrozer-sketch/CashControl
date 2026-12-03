@@ -1,5 +1,3 @@
-//! Живая приёмка SFTP ядра (срез 3в): CC4_SSH_HOST, CC4_SSH_PASS.
-//! Только /tmp и малые файлы; удаление за собой. Без env — пропуск.
 
 use cc_ssh::{AutoTrustGate, EventBus, HostKeyGate, SshSession};
 use std::sync::Arc;
@@ -61,12 +59,10 @@ fn sftp_list_stat_upload_download_atomic() {
         .block_on(async { session.sftp_open().await })
         .expect("sftp open");
 
-    // повторный open — AlreadyOpen (лимит 1 sftp на сессию)
-    let second = runtime_guard.block_on(async { session.sftp_open().await });
+        let second = runtime_guard.block_on(async { session.sftp_open().await });
     assert!(matches!(second, Err(cc_ssh::sftp::SftpError::AlreadyOpen)));
 
-    // list_dir + stat (чтение)
-    let entries = runtime_guard
+        let entries = runtime_guard
         .block_on(async { sftp.list_dir("/tmp").await })
         .expect("list_dir /tmp");
     assert!(!entries.is_empty(), "в /tmp пусто — неожиданно");
@@ -76,8 +72,7 @@ fn sftp_list_stat_upload_download_atomic() {
         .expect("stat /tmp");
     assert!(dir_meta.is_dir());
 
-    // mkdir/rmdir в /tmp
-    runtime_guard
+        runtime_guard
         .block_on(async { sftp.mkdir("/tmp/cc4_sftp_live", Some(0o755)).await })
         .expect("mkdir");
     let listed = runtime_guard
@@ -88,8 +83,7 @@ fn sftp_list_stat_upload_download_atomic() {
         .block_on(async { sftp.rmdir("/tmp/cc4_sftp_live").await })
         .expect("rmdir");
 
-    // upload с прогрессом (малый файл, atomic)
-    let local = std::env::temp_dir().join("cc4_sftp_live_up.bin");
+        let local = std::env::temp_dir().join("cc4_sftp_live_up.bin");
     std::fs::write(&local, vec![0x5Au8; 70_000]).unwrap();
     runtime_guard
         .block_on(async {
@@ -107,16 +101,14 @@ fn sftp_list_stat_upload_download_atomic() {
     assert_eq!(last.transferred, 70_000);
     assert!(last.done);
 
-    // atomic-запись поверх (posix-rename)
-    runtime_guard
+        runtime_guard
         .block_on(async {
             sftp.write_file_atomic("/tmp/cc4_sftp_live.bin", b"atomic".to_vec(), Some(0o600))
                 .await
         })
         .expect("write_file_atomic");
 
-    // download обратно
-    let down = std::env::temp_dir().join("cc4_sftp_live_down.bin");
+        let down = std::env::temp_dir().join("cc4_sftp_live_down.bin");
     runtime_guard
         .block_on(async {
             sftp.download(
@@ -129,21 +121,18 @@ fn sftp_list_stat_upload_download_atomic() {
         .expect("download");
     assert_eq!(std::fs::read(&down).unwrap(), b"atomic");
 
-    // read_file с лимитом
-    let data = runtime_guard
+        let data = runtime_guard
         .block_on(async { sftp.read_file("/tmp/cc4_sftp_live.bin", 1024).await })
         .expect("read_file");
     assert_eq!(data, b"atomic");
 
-    // зачистка
-    runtime_guard
+        runtime_guard
         .block_on(async { sftp.remove("/tmp/cc4_sftp_live.bin").await })
         .expect("remove");
     let _ = std::fs::remove_file(&local);
     let _ = std::fs::remove_file(&down);
 
-    // rename после пересоздания
-    runtime_guard
+        runtime_guard
         .block_on(async {
             sftp.write_file_atomic("/tmp/cc4_sftp_live_a", b"r".to_vec(), None)
                 .await

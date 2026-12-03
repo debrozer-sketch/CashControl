@@ -1,19 +1,9 @@
-//! Декодер PTY: utf-8 с межчанковым хвостом, fallback cp1251.
-//!
-//! Байт-паритет core/pty.py::_decode: обрыв «unexpected end of data»
-//! ИЛИ похожий на незавершённый multibyte хвост — держится до
-//! следующего чанка; иная ошибка — cp1251 с replace; на закрытии хвост
-//! флашится (фикс дефекта PtyStream, который терял хвост).
 
-/// Декодер потока байт в текст (аккумулятор хвоста).
 #[derive(Default)]
 pub struct PtyDecoder {
     partial: Vec<u8>,
 }
 
-/// Похожее на незавершённый multibyte utf-8 начало на конце чанка:
-/// ведущий байт 0xC2..=0xF4 + только continuation-байты (покрывает
-/// 2-байтовую кириллицу 0xd0/0xd1).
 fn is_truncated_tail(data: &[u8], start: usize) -> bool {
     let tail = &data[start..];
     if tail.is_empty() {
@@ -27,8 +17,7 @@ fn is_truncated_tail(data: &[u8], start: usize) -> bool {
 }
 
 impl PtyDecoder {
-    /// Декодировать чанк.
-    pub fn push(&mut self, data: &[u8]) -> String {
+        pub fn push(&mut self, data: &[u8]) -> String {
         let mut joined = std::mem::take(&mut self.partial);
         if !data.is_empty() {
             joined.extend_from_slice(data);
@@ -42,22 +31,17 @@ impl PtyDecoder {
                 let start = err.valid_up_to();
                 let unexpected_end = err.error_len().is_none();
                 if unexpected_end || is_truncated_tail(&joined, start) {
-                    // Хвост — незавершённая последовательность (разрыв на
-                    // границе чанка): ждём продолжение в следующем чанке.
-                    self.partial = joined[start..].to_vec();
+                                                            self.partial = joined[start..].to_vec();
                     String::from_utf8_lossy(&joined[..start]).into_owned()
                 } else {
-                    // Некорректная последовательность: cp1251 с replace.
-                    let (text, _, _) = encoding_rs::WINDOWS_1251.decode(&joined);
+                                        let (text, _, _) = encoding_rs::WINDOWS_1251.decode(&joined);
                     text.into_owned()
                 }
             }
         }
     }
 
-    /// Флаш хвоста на закрытии: недоконченный multibyte читается
-    /// cp1251 (улучшение: PtyStream терял хвост).
-    pub fn flush(&mut self) -> Option<String> {
+            pub fn flush(&mut self) -> Option<String> {
         let partial = std::mem::take(&mut self.partial);
         if partial.is_empty() {
             return None;

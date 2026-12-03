@@ -1,5 +1,3 @@
-//! SGR-таблицы — порт pyte.graphics (имена цветов как строки:
-//! рендер CashControl ждёт "default"/имена/hex).
 
 pub const FG_ANSI: &[(u32, &str)] = &[
     (30, "black"),
@@ -36,8 +34,6 @@ pub const FG_AIXTERM: &[(u32, &str)] = &[
     (97, "brightwhite"),
 ];
 
-// pyte 0.8.2 содержит опечатку "bfightmagenta" в BG_AIXTERM[105] —
-// паритет важнее правоты: повторяем дословно.
 pub const BG_AIXTERM: &[(u32, &str)] = &[
     (100, "brightblack"),
     (101, "brightred"),
@@ -49,7 +45,6 @@ pub const BG_AIXTERM: &[(u32, &str)] = &[
     (107, "brightwhite"),
 ];
 
-/// (код, имя атрибута, значение) — порт pyte.graphics.TEXT.
 pub const TEXT: &[(u32, &str, bool)] = &[
     (1, "bold", true),
     (3, "italics", true),
@@ -68,7 +63,6 @@ pub const TEXT: &[(u32, &str, bool)] = &[
 pub const FG_256: u32 = 38;
 pub const BG_256: u32 = 48;
 
-/// 256-палитра (hex "rrggbb") — первые 16, куб 6×6×6, оттенки серого.
 pub fn fg_bg_256() -> Vec<String> {
     let mut out = Vec::with_capacity(256);
     let base16: [(u32, u32, u32); 16] = [

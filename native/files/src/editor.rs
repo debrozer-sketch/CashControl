@@ -354,7 +354,6 @@ impl CodeEditorState {
     }
 }
 
-/// Развернуть табуляцию в пробелы (без квадратов) с картой цветов токенов.
 fn line_cells(line: &str, syn: SyntaxKind, dark: bool) -> Vec<(char, [u8; 3])> {
     let fg_def = if dark { [230, 237, 243] } else { [36, 41, 47] };
     let fg_com = if dark { [139, 148, 158] } else { [110, 119, 129] };
@@ -367,14 +366,12 @@ fn line_cells(line: &str, syn: SyntaxKind, dark: bool) -> Vec<(char, [u8; 3])> {
     let mut colors = vec![fg_def; chars.len()];
     let trimmed = line.trim_start();
 
-    // Комментарий на всю строку
-    if matches!(syn, SyntaxKind::Shell | SyntaxKind::Python | SyntaxKind::Props) && trimmed.starts_with('#')
+        if matches!(syn, SyntaxKind::Shell | SyntaxKind::Python | SyntaxKind::Props) && trimmed.starts_with('#')
         || syn == SyntaxKind::Sql && trimmed.starts_with("--")
     {
         colors.fill(fg_com);
     } else {
-        // Простая подсветка строк в кавычках, комментариев # и чисел
-        let mut in_quote: Option<char> = None;
+                let mut in_quote: Option<char> = None;
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
@@ -414,8 +411,7 @@ fn line_cells(line: &str, syn: SyntaxKind, dark: bool) -> Vec<(char, [u8; 3])> {
             }
             i += 1;
         }
-        // Ключевые слова Shell / Python / SQL
-        if matches!(syn, SyntaxKind::Shell | SyntaxKind::Python | SyntaxKind::Sql) {
+                if matches!(syn, SyntaxKind::Shell | SyntaxKind::Python | SyntaxKind::Sql) {
             let kws: &[&str] = match syn {
                 SyntaxKind::Shell => &["if", "then", "else", "elif", "fi", "for", "do", "done", "while", "function", "return", "echo", "export", "local"],
                 SyntaxKind::Python => &["def", "class", "if", "elif", "else", "for", "while", "return", "import", "from", "as", "try", "except", "True", "False", "None"],
@@ -443,8 +439,7 @@ fn line_cells(line: &str, syn: SyntaxKind, dark: bool) -> Vec<(char, [u8; 3])> {
         }
     }
 
-    // Разворот \t в 4 пробела
-    let mut out = Vec::with_capacity(chars.len());
+        let mut out = Vec::with_capacity(chars.len());
     let mut col = 0;
     for (idx, &c) in chars.iter().enumerate() {
         if c == '\t' {
@@ -495,8 +490,7 @@ pub fn render_editor(
     let digits = state.lines.len().max(1).to_string().len().max(3);
     let gutter_w = (digits + 2) * cw;
 
-    // Фон gutter и разделитель
-    for y in 0..h {
+        for y in 0..h {
         let row_off = y * w;
         for x in 0..gutter_w.min(w) {
             pixels[row_off + x] = Rgb8Pixel::new(gutter_bg[0], gutter_bg[1], gutter_bg[2]);
@@ -526,14 +520,12 @@ pub fn render_editor(
             }
         }
 
-        // Номер строки в gutter
-        let num_str = format!("{:>width$}", li + 1, width = digits);
+                let num_str = format!("{:>width$}", li + 1, width = digits);
         for (ci, c) in num_str.chars().enumerate() {
             draw_char(pixels, w, h, font, c, (ci + 1) * cw, y0, gutter_fg, gutter_bg);
         }
 
-        // Текст строки
-        let cells = line_cells(&state.lines[li], state.syntax, dark);
+                let cells = line_cells(&state.lines[li], state.syntax, dark);
         let text_x0 = gutter_w + cw;
         for (col_idx, &(c, fg)) in cells.iter().enumerate().skip(state.scroll_col) {
             let screen_col = col_idx - state.scroll_col;
@@ -545,8 +537,7 @@ pub fn render_editor(
             draw_char(pixels, w, h, font, c, x0, y0, fg, cell_bg);
         }
 
-        // Подсветка поиска (если строка содержит query)
-        if !q_low.is_empty() {
+                if !q_low.is_empty() {
             let line_cmp = if match_case { state.lines[li].clone() } else { state.lines[li].to_lowercase() };
             let mut pos = 0;
             while let Some(rel) = line_cmp[pos..].find(&q_low) {
@@ -573,8 +564,7 @@ pub fn render_editor(
             }
         }
 
-        // Подсветка выделения
-        if let Some(((l1, c1), (l2, c2))) = sel {
+                if let Some(((l1, c1), (l2, c2))) = sel {
             if li >= l1 && li <= l2 {
                 let s0 = if li == l1 { c1 } else { 0 };
                 let s1 = if li == l2 { c2 } else { cells.len() };
@@ -597,8 +587,7 @@ pub fn render_editor(
             }
         }
 
-        // Курсор
-        if show_cursor && is_cur && state.cursor_col >= state.scroll_col {
+                if show_cursor && is_cur && state.cursor_col >= state.scroll_col {
             let cx = text_x0 + (state.cursor_col - state.scroll_col) * cw;
             if cx + 2 < w {
                 let cur_c = if dark { [255, 77, 157] } else { [37, 99, 235] };

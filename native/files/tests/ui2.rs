@@ -1,4 +1,3 @@
-//! Сессия (вкладки сохраняются/восстанавливаются) и большие каталоги.
 mod helpers;
 use helpers::*;
 
@@ -59,16 +58,14 @@ fn session_roundtrip_restores_tabs_in_both_zones() {
             "положение разделителя"
         );
         assert_eq!(ui.get_active_zone(), 1);
-        // активная вкладка левой зоны — демо (индекс 1), в ней сохранённый путь
-        assert_eq!(ui.get_left_tab_current(), 1);
+                assert_eq!(ui.get_left_tab_current(), 1);
         wait("демо-листинг", || {
             ui.get_left_view().path.contains("crystal-cash/logs")
                 && ui.get_left_rows().row_count() > 1
         })
         .await;
         assert_eq!(ui.get_left_view().source_kind, 2);
-        // локальная вкладка левой: сортировка, скрытые и фильтр восстановились
-        ui.invoke_tab_activate(0, 0);
+                ui.invoke_tab_activate(0, 0);
         wait("локальная", || {
             names(&ui.get_left_rows()).contains(&"one.txt".to_string())
         })
@@ -78,8 +75,7 @@ fn session_roundtrip_restores_tabs_in_both_zones() {
         assert!(!ui.get_left_view().sort_asc);
         assert!(ui.get_left_view().filter_active);
         assert_eq!(ui.get_left_filter(), "txt");
-        // сохранение пишет актуальное состояние
-        ui.invoke_tab_activate(0, 1);
+                ui.invoke_tab_activate(0, 1);
         app.save_session_now();
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dp.join("session.json")).unwrap())
@@ -121,8 +117,7 @@ fn large_directory_loads_and_navigates_fast() {
         })
         .await;
         let load = t0.elapsed();
-        // навигация и выделение на большом списке
-        let t1 = Instant::now();
+                let t1 = Instant::now();
         for _ in 0..50 {
             assert!(ui.invoke_key(
                 key(slint::platform::Key::DownArrow).into(),
@@ -180,8 +175,7 @@ fn favorites_dirsize_and_swap() {
             names(&ui.get_left_rows()).contains(&"proj".to_string())
         })
         .await;
-        // размер папки: Ctrl+Space, значение появляется в колонке «Размер»
-        let i = names(&ui.get_left_rows())
+                let i = names(&ui.get_left_rows())
             .iter()
             .position(|n| n == "proj")
             .unwrap();
@@ -196,13 +190,11 @@ fn favorites_dirsize_and_swap() {
         })
         .await;
         assert_eq!(ui.get_left_rows().row_data(i).unwrap().size, "4.88 КБ");
-        // избранное: Ctrl+D добавляет текущую папку, меню показывает её и переходит
-        assert!(ui.invoke_key("d".into(), true, false, false, true));
+                assert!(ui.invoke_key("d".into(), true, false, false, true));
         let fav: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dp.join("favorites.json")).unwrap())
                 .unwrap();
-        // Пути в модели нормализованы (прямые слэши) — на Windows тоже.
-        assert_eq!(fav["local"][0], ccfiles::path::normalize(&w));
+                assert_eq!(fav["local"][0], ccfiles::path::normalize(&w));
         ui.invoke_path_submitted(0, format!("{w}/proj").into());
         wait("перешли", || {
             ui.get_left_view().path.ends_with("/proj")
@@ -220,16 +212,14 @@ fn favorites_dirsize_and_swap() {
                 || ui.get_left_view().path == ccfiles::path::normalize(&w)
         })
         .await;
-        // поменять зоны местами
-        let (l, r) = (
+                let (l, r) = (
             ui.get_left_view().path.to_string(),
             ui.get_right_view().path.to_string(),
         );
         ui.invoke_swap_panes();
         assert_eq!(ui.get_left_view().path.to_string(), r);
         assert_eq!(ui.get_right_view().path.to_string(), l);
-        // Backspace поднимает на уровень выше и ставит курсор на папку, из которой вышли
-        ui.invoke_path_submitted(1, format!("{w}/proj/deep").into());
+                ui.invoke_path_submitted(1, format!("{w}/proj/deep").into());
         wait("глубоко", || {
             ui.get_right_view().path.ends_with("/deep")
         })
@@ -258,7 +248,6 @@ fn favorites_dirsize_and_swap() {
     run_loop(60, Rc::new(RefCell::new(None)));
 }
 
-// платформа Slint привязана к потоку, поэтому сценарии идут последовательно в одном тесте
 #[test]
 fn session_and_large_directory() {
     let _guard = init();

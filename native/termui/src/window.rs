@@ -1,6 +1,3 @@
-//! Окно терминала как библиотека: подключение, ввод, отрисовка.
-//!
-//! Точка входа — [`open_terminal_window`]; параметры — [`TermParams`].
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -17,7 +14,6 @@ slint::include_modules!();
 use cc_ssh::session::AutoTrustGate;
 use cc_ssh::{EventBus, HostKeyGate, PtyEvent, PtySession, SshSession, StrictGate};
 
-/// Параметры подключения к кассе.
 pub struct TermParams {
     pub host: String,
     pub ssh_port: u16,
@@ -28,7 +24,6 @@ pub struct TermParams {
     pub theme: String,
 }
 
-/// Общее состояние одного окна терминала (разделяется с колбэками Slint).
 struct TerminalShared {
     kernels: Arc<Mutex<TermKernel>>,
     pty_slot: Arc<Mutex<Option<Arc<PtySession>>>>,
@@ -56,8 +51,6 @@ struct ConnectParams {
 const COLS: usize = 100;
 const ROWS: usize = 30;
 
-/// Создаёт окно терминала и запускает подключение. Возвращает слабую
-/// ссылку: окно удерживает само себя и живёт до закрытия пользователем.
 pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow>, String> {
     let font = MonoFont::load_system(16.0).map_err(|e| format!("шрифт: {e}"))?;
     let start_font_px = font.size_px().round() as i32;
@@ -103,9 +96,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     connect(&shared);
     ui.show().ok();
 
-    // Окно переживает функцию: сильная ссылка утекает намеренно,
-    // Slint держит компонент, пока пользователь его не закрыл.
-    std::mem::forget(ui);
+            std::mem::forget(ui);
     Ok(shared.weak)
 }
 
@@ -226,12 +217,10 @@ fn refresh_snippets_ui(
 }
 
 fn wire(shared: &TerminalShared) {
-    // --- Рисование: kernel → SharedPixelBuffer → Image.
-    let weak = shared.weak.clone();
+        let weak = shared.weak.clone();
     draw(&weak, &shared.fonts, &shared.kernels);
 
-    // --- Poll-таймер 16 мс: pty → kernel, события ядра → pty/UI.
-    {
+        {
         let weak = shared.weak.clone();
         let pty_slot = shared.pty_slot.clone();
         let kernels = shared.kernels.clone();
@@ -292,8 +281,7 @@ fn wire(shared: &TerminalShared) {
                             }
                         }
                         KernelEvent::ClipboardStore(_text) => {
-                            // OSC 52: буфер обмена не пишем.
-                        }
+                                                    }
                         KernelEvent::Wakeup | KernelEvent::Bell => {}
                     }
                 }
@@ -303,12 +291,10 @@ fn wire(shared: &TerminalShared) {
                 }
             },
         );
-        // Таймер должен жить всё время окна: утекаем Arc намеренно.
-        std::mem::forget(timer);
+                std::mem::forget(timer);
     }
 
-    // --- Клавиатура: Slint передаёт спец-клавиши как PUA-коды в text.
-    {
+        {
         let kernels = shared.kernels.clone();
         let pty_slot = shared.pty_slot.clone();
         let last_copied = shared.last_copied.clone();
@@ -320,8 +306,7 @@ fn wire(shared: &TerminalShared) {
                 use slint::platform::Key;
                 let debug_keys = std::env::var("TERMUI_DEBUG_KEYS").is_ok();
                 let modifiers = e.modifiers;
-                // Ctrl+Shift+S — панель сниппетов (в т.ч. русская раскладка «ы»).
-                if e.modifiers.control
+                                if e.modifiers.control
                     && e.modifiers.shift
                     && !e.modifiers.alt
                     && matches!(e.text.as_str(), "s" | "S" | "ы" | "Ы" | "\u{13}")
@@ -331,9 +316,7 @@ fn wire(shared: &TerminalShared) {
                     }
                     return true;
                 }
-                // Ctrl+F (в т.ч. русская раскладка «а», и \u{6} как управляющий
-                // символ) — открыть поиск по буферу.
-                if e.modifiers.control
+                                                if e.modifiers.control
                     && !e.modifiers.alt
                     && matches!(e.text.as_str(), "f" | "F" | "а" | "А" | "\u{6}")
                 {
@@ -342,8 +325,7 @@ fn wire(shared: &TerminalShared) {
                     }
                     return true;
                 }
-                // Ctrl+Shift+D — дубль сессии в новом окне (рус. раскладка «в»).
-                if e.modifiers.control
+                                if e.modifiers.control
                     && e.modifiers.shift
                     && !e.modifiers.alt
                     && matches!(e.text.as_str(), "d" | "D" | "в" | "В" | "\u{4}")
@@ -353,8 +335,7 @@ fn wire(shared: &TerminalShared) {
                     }
                     return true;
                 }
-                // Ctrl+= / Ctrl+- / Ctrl+0 — зум шрифта терминала.
-                if modifiers.control && !modifiers.alt {
+                                if modifiers.control && !modifiers.alt {
                     match e.text.as_str() {
                         "=" | "+" => {
                             apply_font_zoom(1, false, &font_px, &weak, &fonts, &kernels, &pty_slot);
@@ -410,18 +391,14 @@ fn wire(shared: &TerminalShared) {
                     _ => {
                         let text = e.text.to_string();
                         match text.as_str() {
-                            // Ctrl+C/V, приходящие как управляющие символы.
-                            "\u{3}" => (KeyCode::Char, "c".into()),
+                                                        "\u{3}" => (KeyCode::Char, "c".into()),
                             "\u{16}" => (KeyCode::Char, "v".into()),
                             _ => {
                                 let Some(c) = text.chars().next() else {
                                     return false;
                                 };
                                 let code = c as u32;
-                                // Модификаторы и служебные PUA-коды на сервер
-                                // не идут; отклоняем — Slint сам ведёт учёт
-                                // модификаторов.
-                                if code < 0x20 || code == 0x7f || (0xe000..=0xf8ff).contains(&code)
+                                                                                                                                if code < 0x20 || code == 0x7f || (0xe000..=0xf8ff).contains(&code)
                                 {
                                     return false;
                                 }
@@ -437,9 +414,7 @@ fn wire(shared: &TerminalShared) {
                     alt: modifiers.alt,
                     shift: modifiers.shift,
                 };
-                // Ctrl+C / Ctrl+Ins: копирование, только если есть выделение;
-                // иначе обычный SIGINT через encode (\x03).
-                if input.control
+                                                if input.control
                     && (code == KeyCode::Char && matches!(input.text.as_str(), "c" | "с")
                         || code == KeyCode::Insert)
                 {
@@ -453,15 +428,12 @@ fn wire(shared: &TerminalShared) {
                     if let Some(text) = copy {
                         *last_copied.lock().unwrap() = Some(text.clone());
                         copy_to_clipboard(&text);
-                        // Паритет KiTTY: после копирования комбинацией
-                        // выделение спадает — следующий Ctrl+C уже SIGINT.
-                        kernels.lock().unwrap().clear_selection();
+                                                                        kernels.lock().unwrap().clear_selection();
                         draw(&weak, &fonts, &kernels);
                         return true;
                     }
                 }
-                // Ctrl+V / Shift+Ins: вставка из буфера (bracketed paste).
-                if input.control
+                                if input.control
                     && code == KeyCode::Char
                     && matches!(input.text.as_str(), "v" | "м")
                     || !input.control && input.shift && code == KeyCode::Insert
@@ -476,8 +448,7 @@ fn wire(shared: &TerminalShared) {
                     );
                     return true;
                 }
-                // Shift+стрелки — расширение выделения, на сервер не уходит.
-                if input.shift && !input.control {
+                                if input.shift && !input.control {
                     let d = match code {
                         KeyCode::Up => Some((0, -1)),
                         KeyCode::Down => Some((0, 1)),
@@ -503,8 +474,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Скролл (scrollback).
-    {
+        {
         let weak = shared.weak.clone();
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
@@ -516,8 +486,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Ресайз окна → resize терминала + window_change серверу.
-    {
+        {
         let weak = shared.weak.clone();
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
@@ -529,8 +498,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Поиск по буферу (Ctrl+F): состояние (совпадения, активный индекс).
-    {
+        {
         let weak = shared.weak.clone();
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
@@ -594,8 +562,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Скроллбар/история: ↓ Вниз, Сохранить, Очистить.
-    {
+        {
         let (w, f, k) = (
             shared.weak.clone(),
             shared.fonts.clone(),
@@ -673,8 +640,7 @@ fn wire(shared: &TerminalShared) {
             .unwrap_or(());
     }
 
-    // --- Сниппеты (боковая панель, Ctrl+Shift+S).
-    {
+        {
         let items = shared.snippets.lock().unwrap();
         refresh_snippets_ui(&shared.weak, &items, "");
     }
@@ -742,8 +708,7 @@ fn wire(shared: &TerminalShared) {
                 refresh_snippets_ui(&weak, &items, &filter);
             });
         }
-        // Редактирование
-        {
+                {
             let snippets = shared.snippets.clone();
             let path = shared.snippets_file.clone();
             let weak = shared.weak.clone();
@@ -781,8 +746,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Зум шрифта: Ctrl+Колесо / Ctrl+= / Ctrl+- / Ctrl+0.
-    {
+        {
         let weak = shared.weak.clone();
         let kernels = shared.kernels.clone();
         let fonts = shared.fonts.clone();
@@ -795,8 +759,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Мышь: выделение (drag), shift+клик — расширить, отпускание — копия.
-    {
+        {
         let clamp_cell = |col: f32, row: f32, cols: usize, rows: usize| -> (usize, usize) {
             (
                 (col.max(0.0) as usize).min(cols.saturating_sub(1)),
@@ -808,9 +771,7 @@ fn wire(shared: &TerminalShared) {
             shared.fonts.clone(),
             shared.weak.clone(),
         );
-        // Клетка нажатия: клик без перетаскивания не пишет в буфер обмена
-        // (иначе клик-фокус затирает внешний контент пустотой).
-        let press_cell: Arc<Mutex<Option<(usize, usize)>>> = Arc::new(Mutex::new(None));
+                        let press_cell: Arc<Mutex<Option<(usize, usize)>>> = Arc::new(Mutex::new(None));
         let click_state: Arc<Mutex<(Option<std::time::Instant>, Option<(usize, usize)>, u8)>> =
             Arc::new(Mutex::new((None, None, 1)));
         if let Some(ui) = shared.weak.upgrade() {
@@ -848,8 +809,7 @@ fn wire(shared: &TerminalShared) {
                     (c, r)
                 };
                 *press_cell.lock().unwrap() = Some((c, r));
-                // Guard ядра отпущен до отрисовки: draw берёт тот же мьютекс.
-                draw(&w, &f, &k);
+                                draw(&w, &f, &k);
             });
         }
         let (k, f, w) = (
@@ -889,8 +849,7 @@ fn wire(shared: &TerminalShared) {
                         kernel.update_selection(c, r);
                     }
                     if same_cell && count == 1 {
-                        // Одиночный клик без протяжки: снять выделение, буфер не трогать.
-                        kernel.clear_selection();
+                                                kernel.clear_selection();
                         should_redraw = true;
                     } else if let Some(text) = kernel.selection_text() {
                         if !text.is_empty() {
@@ -903,8 +862,7 @@ fn wire(shared: &TerminalShared) {
                 }
             });
         }
-        // ПКМ — вставка (паритет PuTTY/KiTTY).
-        let (k, f, w) = (
+                let (k, f, w) = (
             shared.kernels.clone(),
             shared.fonts.clone(),
             shared.weak.clone(),
@@ -919,8 +877,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Перетаскивание скроллбара: прокрутка по доле.
-    {
+        {
         let k = shared.kernels.clone();
         let f = shared.fonts.clone();
         let w = shared.weak.clone();
@@ -935,8 +892,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Дублирование сессии в новом окне.
-    {
+        {
         let connect = shared.connect.clone();
         if let Some(ui) = shared.weak.upgrade() {
             ui.on_duplicate_session(move || {
@@ -954,16 +910,14 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Ручной ввод IP / переподключение: единый разрыв + подключение.
-    {
+        {
         let (pty_slot, ssh_slot, weak) = (
             shared.pty_slot.clone(),
             shared.ssh_slot.clone(),
             shared.weak.clone(),
         );
         let connect_slot: Arc<Mutex<ConnectParams>> = shared.connect.clone();
-        // Смена host из connect-to должна видеть и reconnect.
-        if let Some(ui) = shared.weak.upgrade() {
+                if let Some(ui) = shared.weak.upgrade() {
             let connect_slot = connect_slot.clone();
             let pty_slot = pty_slot.clone();
             let ssh_slot = ssh_slot.clone();
@@ -1010,9 +964,7 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
-    // --- Закрытие окна: Slint 1.18 не даёт close_requested, отслеживаем
-    // видимость в poll-таймере (X-кнопка прячет окно) и рвём соединение.
-    {
+            {
         let pty_slot = shared.pty_slot.clone();
         let ssh_slot = shared.ssh_slot.clone();
         let weak = shared.weak.clone();
@@ -1037,7 +989,6 @@ fn wire(shared: &TerminalShared) {
     }
 }
 
-/// Разрыв: PTY сразу, SSH-сессия — в отдельном потоке.
 fn disconnect(
     pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
     ssh_slot: &Arc<Mutex<Option<Arc<SshSession>>>>,
@@ -1056,7 +1007,6 @@ fn disconnect(
     }
 }
 
-/// Запуск подключения в отдельном потоке (первичный/переподключение/смена IP).
 fn spawn_connect(
     connect_slot: &Mutex<ConnectParams>,
     pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
@@ -1130,8 +1080,7 @@ fn spawn_connect(
                 }
             });
         });
-        // Runtime переживает функцию: читатель-таски russh живут в нём.
-        std::mem::forget(rt);
+                std::mem::forget(rt);
     });
 }
 
@@ -1147,7 +1096,6 @@ fn log_key(msg: &str) {
     let _ = writeln!(f, "{msg}");
 }
 
-/// Вставка из буфера (или последней копии) в PTY.
 fn paste_from_clipboard(
     kernels: &Mutex<TermKernel>,
     pty_slot: &Mutex<Option<Arc<PtySession>>>,
@@ -1159,8 +1107,7 @@ fn paste_from_clipboard(
     if debug_keys {
         log_key("paste: entered");
     }
-    // Системный буфер; пустой результат компенсируем своей последней копией.
-    let from_clip = read_clipboard().filter(|t| !t.is_empty());
+        let from_clip = read_clipboard().filter(|t| !t.is_empty());
     let text = match from_clip {
         Some(text) => Some(text),
         None => {
@@ -1193,7 +1140,6 @@ fn paste_from_clipboard(
     let _ = (fonts, weak);
 }
 
-/// Чтение буфера с повторами (клипборд бывает занят другим процессом).
 fn read_clipboard() -> Option<String> {
     #[cfg(windows)]
     {
@@ -1215,8 +1161,7 @@ fn read_clipboard() -> Option<String> {
 fn copy_to_clipboard(text: &str) {
     use clipboard_win::formats;
     use clipboard_win::set_clipboard;
-    // Буфер обмена Windows бывает занят другим процессом — повторяем.
-    for _ in 0..10 {
+        for _ in 0..10 {
         if set_clipboard(formats::Unicode, text).is_ok() {
             return;
         }

@@ -1,4 +1,3 @@
-//! Растеризация RenderModel в SharedPixelBuffer для Slint Image.
 
 use alacritty_terminal::vte::ansi::Rgb;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
@@ -14,9 +13,6 @@ fn pixel(rgb: Rgb) -> Rgb8Pixel {
     }
 }
 
-/// Растеризовать модель в буфер пикселей.
-///
-/// Ширина/высота буфера определяются шрифтом и размером экрана.
 pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixelBuffer<Rgb8Pixel> {
     let cols = model.size.columns;
     let rows = model.size.screen_lines;
@@ -67,8 +63,7 @@ pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixel
             }
         }
     }
-    // Курсор: заливка клетки (или полоса), текст инвертированным цветом.
-    if model.cursor_shape != CursorShape::Hidden {
+        if model.cursor_shape != CursorShape::Hidden {
         let (cx, cy) = model.cursor;
         if cx < cols && cy < rows {
             let x0 = cx * cell_w;
@@ -158,8 +153,7 @@ fn draw_glyph(pixels: &mut [Rgb8Pixel], stride: usize, font: &mut MonoFont, g: G
         return;
     }
     let height = pixels.len() / stride;
-    // Базовая линия клетки; ymin у fontdue — от baseline (вниз минус).
-    let baseline = g.y0 as i32 + font.ascent as i32;
+        let baseline = g.y0 as i32 + font.ascent as i32;
     let gx = g.x0 as i32 + metrics.xmin;
     let gy = baseline - metrics.ymin - metrics.height as i32;
     for row in 0..metrics.height {

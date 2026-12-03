@@ -1,6 +1,3 @@
-//! data_grid.py: модель грида (dirty-трекинг, NULL, выделение, ширины).
-//! Грид в Slint — виртуализованный ListView; данные живут здесь, а строки
-//! для видимой области строятся лениво (`Model::row_data`).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -16,10 +13,7 @@ use crate::{CellData, ColHead, GridRow};
 pub const MAX_COL_W: f32 = 400.0;
 pub const MIN_COL_W: f32 = 60.0;
 pub const SAMPLE_ROWS: usize = 200;
-/// Оценка ширины символа моноширинного шрифта грида (px).
 pub const CHAR_W: f32 = 7.4;
-/// Предел длины текста, который реально рисуется в ячейке (полный текст —
-/// в диалоге просмотра и буфере).
 const DISPLAY_CHARS: usize = 400;
 
 #[derive(Default)]
@@ -28,19 +22,15 @@ pub struct GridState {
     pub pk: Vec<String>,
     pub rows: Vec<Vec<CellValue>>,
     pub readonly: bool,
-    /// правки: (строка, колонка) -> введённый текст
-    pub edits: BTreeMap<(usize, usize), String>,
-    /// ячейки, переведённые в NULL через меню (отображаются как NULL-стиль)
-    pub nulled: HashSet<(usize, usize)>,
+        pub edits: BTreeMap<(usize, usize), String>,
+        pub nulled: HashSet<(usize, usize)>,
     pub selected: BTreeSet<usize>,
     pub anchor: Option<usize>,
     pub cur: Option<(usize, usize)>,
     pub widths: Vec<f32>,
-    /// Ширины выставлены вручную (перетаскивание разделителя): автоподгонка
-    /// и пересчёт при перезагрузке страницы выключены до смены таблицы.
-    pub manual: bool,
+            pub manual: bool,
     pub source: Option<(String, String)>,
-    pub sort: Option<(usize, bool)>, // (колонка, desc)
+    pub sort: Option<(usize, bool)>,
 }
 
 impl GridState {
@@ -54,8 +44,7 @@ impl GridState {
             .is_some_and(|col| self.pk.contains(&col.name))
     }
 
-    /// Редактируемость: не readonly, не PK-колонка, kind != other.
-    pub fn editable(&self, c: usize) -> bool {
+        pub fn editable(&self, c: usize) -> bool {
         !self.readonly
             && !self.is_pk_col(c)
             && self
@@ -89,8 +78,7 @@ impl GridState {
                     .is_some_and(|v| v.is_null()))
     }
 
-    /// `_on_item_changed`: фиксация/снятие правки. true — изменилось dirty-состояние.
-    pub fn apply_edit(&mut self, r: usize, c: usize, text: &str) -> bool {
+        pub fn apply_edit(&mut self, r: usize, c: usize, text: &str) -> bool {
         if self.readonly || !self.editable(c) {
             return false;
         }
@@ -104,9 +92,7 @@ impl GridState {
         was != self.dirty()
     }
 
-    /// «Установить NULL» по выделению: PK/нередактируемые пропускаются,
-    /// только если значение ещё не NULL. Возвращает затронутые строки.
-    pub fn set_null_selected(&mut self) -> Vec<usize> {
+            pub fn set_null_selected(&mut self) -> Vec<usize> {
         let mut rows: Vec<usize> = self.selected.iter().copied().collect();
         if rows.is_empty() {
             if let Some((r, _)) = self.cur {
@@ -117,9 +103,7 @@ impl GridState {
             Some((_, c)) => vec![c],
             None => vec![],
         };
-        // SelectRows: действие распространяется на всю строку (как диапазон
-        // выделения python), т.е. на все редактируемые колонки
-        let _ = cols;
+                        let _ = cols;
         let mut changed = vec![];
         for r in rows {
             for c in 0..self.columns.len() {
@@ -138,8 +122,7 @@ impl GridState {
         changed
     }
 
-    /// `edits()`: правки -> параметры; ошибка парсинга наружу.
-    pub fn parsed_edits(&self) -> Result<Vec<(usize, usize, Option<String>)>, String> {
+        pub fn parsed_edits(&self) -> Result<Vec<(usize, usize, Option<String>)>, String> {
         let mut out = vec![];
         for ((r, c), text) in &self.edits {
             out.push((*r, *c, parse_value(text, &self.columns[*c].type_)?));
@@ -152,8 +135,7 @@ impl GridState {
         self.nulled.clear();
     }
 
-    /// Выделение: клик / Ctrl / Shift.
-    pub fn press(&mut self, r: usize, c: usize, ctrl: bool, shift: bool) {
+        pub fn press(&mut self, r: usize, c: usize, ctrl: bool, shift: bool) {
         if r >= self.rows.len() {
             return;
         }
@@ -177,17 +159,14 @@ impl GridState {
         self.cur = Some((r, c));
     }
 
-    /// Протяжка мышью с зажатой ЛКМ: расширить выделение от якорной строки
-    /// (как shift-клик). Вызывается только пока TouchArea держит кнопку.
-    pub fn drag_to(&mut self, r: usize, c: usize) {
+            pub fn drag_to(&mut self, r: usize, c: usize) {
         if r >= self.rows.len() {
             return;
         }
         self.press(r, c, false, true);
     }
 
-    /// `_initial_width`: по заголовку и первым 200 строкам, [60, 400].
-    pub fn initial_width(&self, c: usize) -> f32 {
+        pub fn initial_width(&self, c: usize) -> f32 {
         let hdr = self.columns[c].name.chars().count() as f32 * CHAR_W + 28.0;
         let mut w = hdr;
         for r in 0..self.rows.len().min(SAMPLE_ROWS) {
@@ -197,10 +176,7 @@ impl GridState {
         w.clamp(MIN_COL_W, MAX_COL_W)
     }
 
-    /// Вписать ширины в вьюпорт: и излишек, и нехватку распределить между
-    /// колонками, чтобы все колонки были видны без горизонтальной прокрутки.
-    /// Ручные ширины (`manual`) не трогаются — их выставил оператор.
-    pub fn fit_columns(&mut self, viewport_w: f32) {
+                pub fn fit_columns(&mut self, viewport_w: f32) {
         if self.manual {
             return;
         }
@@ -238,7 +214,6 @@ fn display(s: &str) -> SharedString {
     out.into()
 }
 
-/// Модель для ListView + модель заголовков.
 pub struct GridModel {
     pub state: RefCell<GridState>,
     notify: ModelNotify,
@@ -262,8 +237,7 @@ impl GridModel {
         ModelRc::from(self.heads.clone())
     }
 
-    /// `set_model`. После вызова надо вызвать `fit(viewport_w)`.
-    pub fn set_model(
+        pub fn set_model(
         &self,
         columns: Vec<DbCol>,
         pk: Vec<String>,
@@ -274,11 +248,7 @@ impl GridModel {
             let mut s = self.state.borrow_mut();
             let source = s.source.take();
             let sort = s.sort.take();
-            // Та же таблица (те же имена колонок) — ширины и ручной режим
-            // сохраняются: перезагрузка страницы, сортировка, фильтр не
-            // сбрасывают то, что выставил оператор. Смена таблицы —
-            // раскладка заново по начальным оценкам.
-            let same_table = source.is_some()
+                                                            let same_table = source.is_some()
                 && s.widths.len() == columns.len()
                 && s.columns
                     .iter()
@@ -294,8 +264,7 @@ impl GridModel {
                 sort,
                 ..Default::default()
             };
-            // строки короче набора колонок дополняются NULL (защита P3)
-            let n = s.columns.len();
+                        let n = s.columns.len();
             for r in &mut s.rows {
                 r.resize(n, CellValue::Null);
             }
@@ -360,9 +329,7 @@ impl GridModel {
             let mut s = self.state.borrow_mut();
             if c < s.widths.len() {
                 s.widths[c] = w;
-                // Ручная раскладка: автоподгонка и пересчёт при перезагрузке
-                // этой таблицы больше не трогают ширины.
-                s.manual = true;
+                                                s.manual = true;
             }
         }
         if let Some(mut h) = self.heads.row_data(c) {
@@ -472,9 +439,9 @@ mod tests {
     #[test]
     fn editability() {
         let s = state();
-        assert!(!s.editable(0)); // PK
+        assert!(!s.editable(0));
         assert!(s.editable(1));
-        assert!(!s.editable(2)); // массив
+        assert!(!s.editable(2));
         let mut ro = state();
         ro.readonly = true;
         assert!(!ro.editable(1));
@@ -483,12 +450,12 @@ mod tests {
     #[test]
     fn dirty_tracking() {
         let mut s = state();
-        assert!(s.apply_edit(0, 1, "b")); // стало dirty
+        assert!(s.apply_edit(0, 1, "b"));
         assert_eq!(s.cell_text(0, 1), "b");
-        assert!(!s.apply_edit(0, 1, "c")); // состояние не изменилось
-        assert!(s.apply_edit(0, 1, "a")); // вернули исходный текст -> чисто
+        assert!(!s.apply_edit(0, 1, "c"));
+        assert!(s.apply_edit(0, 1, "a"));
         assert!(!s.dirty());
-        assert!(!s.apply_edit(0, 0, "9")); // PK не правится
+        assert!(!s.apply_edit(0, 0, "9"));
         assert!(!s.dirty());
     }
 
@@ -500,8 +467,7 @@ mod tests {
         assert_eq!(ch, vec![0]);
         assert_eq!(s.cell_text(0, 1), "NULL");
         assert!(s.is_null_cell(0, 1));
-        // строка 1: name уже NULL -> не трогаем
-        s.press(1, 1, false, false);
+                s.press(1, 1, false, false);
         assert!(s.set_null_selected().is_empty());
         let e = s.parsed_edits().unwrap();
         assert_eq!(e, vec![(0, 1, None)]);
@@ -526,8 +492,7 @@ mod tests {
     fn drag_select() {
         let mut s = state();
         s.press(1, 0, false, false);
-        // протяжка вверх и вниз расширяет диапазон от якорной строки
-        s.drag_to(0, 1);
+                s.drag_to(0, 1);
         assert_eq!(s.selected.iter().copied().collect::<Vec<_>>(), vec![0, 1]);
         assert_eq!(s.cur, Some((0, 1)));
         s.press(1, 0, false, false);
@@ -541,16 +506,13 @@ mod tests {
         let w = s.initial_width(1);
         assert!((MIN_COL_W..=MAX_COL_W).contains(&w));
         s.widths = vec![100.0, 100.0, 100.0];
-        // вписывание: излишек растягивается на все колонки
-        s.fit_columns(500.0);
+                s.fit_columns(500.0);
         assert!((s.total_width() - 498.0).abs() < 3.0, "{}", s.total_width());
-        // нехватка сжимается: все колонки остаются видимыми
-        s.manual = false;
+                s.manual = false;
         s.widths = vec![300.0, 300.0, 300.0];
         s.fit_columns(400.0);
         assert!(s.total_width() <= 400.0, "{}", s.total_width());
-        // ручная раскладка автоподгонкой не трогается
-        s.manual = true;
+                s.manual = true;
         s.fit_columns(100.0);
         assert!((s.total_width() - 398.0).abs() < 1.0, "{}", s.total_width());
     }
@@ -567,8 +529,7 @@ mod tests {
         );
         m.set_col_width(1, 250.0);
         assert!(m.state.borrow().manual);
-        // та же таблица: ширина и ручной режим переживают перезагрузку
-        m.set_model(
+                m.set_model(
             vec![col("id", "integer"), col("name", "text")],
             vec!["id".into()],
             vec![vec![CellValue::Int(2), CellValue::Text("b".into())]],
@@ -579,8 +540,7 @@ mod tests {
             assert_eq!(s.widths[1], 250.0);
             assert!(s.manual);
         }
-        // другая таблица: раскладка заново, ручной режим снят
-        m.set_model(
+                m.set_model(
             vec![col("x", "integer"), col("y", "text")],
             vec![],
             vec![],

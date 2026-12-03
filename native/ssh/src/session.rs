@@ -1,11 +1,3 @@
-//! SSH-транспорт на russh: один handshake первого контакта (TOFU без
-//! второго подключения — дефект 3.x), перебор паролей, exec и
-//! стриминг.
-//!
-//! Аудит прототипа учтён: abort закрывает транспорт при живых
-//! инфлайт-командах (CancellationToken), is_connected честный (флаг из
-//! колбэка disconnected), лимит каналов и таймауты — параметры,
-//! terminate на таймауте, пауза между паролями.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -25,12 +17,10 @@ use crate::known_hosts::{HostKeyDecision, KnownHosts};
 use crate::pty::{open_pty, PtyError, PtySession};
 use russh_sftp::client::rawsession::RawSftpSession;
 
-/// Строка ключа сервера: `<алгоритм> <base64>` — формат known_hosts.
 fn key_openssh(key: &PublicKey) -> String {
     format!("{} {}", key.name(), key.public_key_base64())
 }
 
-/// Битность ключа для диалога TOFU (best effort).
 fn key_bits(key: &PublicKey) -> u32 {
     match key {
         PublicKey::Ed25519(_) => 256,
@@ -46,8 +36,6 @@ fn key_bits(key: &PublicKey) -> u32 {
     }
 }
 
-/// Результат команды. Кодировка: utf-8, при сбое — cp1251 (реалии
-/// касс 3.x: не-UTF8 вывод старых образов).
 #[derive(Debug, Clone)]
 pub struct ExecResult {
     pub exit_code: i32,
@@ -79,21 +67,18 @@ impl ExecResult {
     }
 }
 
-/// Построчный декодер стриминга: держит межчанковый хвост (utf-8
-/// мультибайт может рваться по границам чанков — фикс терминала 3.x).
 #[derive(Default)]
 pub struct LineDecoder {
     tail: Vec<u8>,
 }
 
 impl LineDecoder {
-    /// Дописать чанк, вернуть завершённые строки (без \n и \r).
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+        pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
         self.tail.extend_from_slice(chunk);
         let mut lines = Vec::new();
         while let Some(pos) = self.tail.iter().position(|b| *b == b'\n') {
             let mut line: Vec<u8> = self.tail.drain(..=pos).collect();
-            line.pop(); // \n
+            line.pop();
             if line.last() == Some(&b'\r') {
                 line.pop();
             }
@@ -102,8 +87,7 @@ impl LineDecoder {
         lines
     }
 
-    /// Незавершённый хвост (после Close — декодировать как есть).
-    pub fn flush(&mut self) -> Option<String> {
+        pub fn flush(&mut self) -> Option<String> {
         if self.tail.is_empty() {
             return None;
         }
@@ -133,19 +117,13 @@ impl From<russh::Error> for SshError {
     }
 }
 
-/// Решение Python-стороны по ключу хоста (диалог TOFU).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateVerdict {
-    /// Принять ключ (и записать для FirstUse).
-    Accept,
-    /// Отказать в подключении.
-    Reject,
-    /// Ключ изменился: забыть старый, записать новый.
-    ForgetAndAccept,
+        Accept,
+        Reject,
+        ForgetAndAccept,
 }
 
-/// Врата решения по ключу хоста. Реализация моста ждёт решения
-/// пользователя (диалог Qt); в тестах — автодоверие.
 #[async_trait]
 pub trait HostKeyGate: Send + Sync + 'static {
     async fn decide(
@@ -158,7 +136,6 @@ pub trait HostKeyGate: Send + Sync + 'static {
     ) -> GateVerdict;
 }
 
-/// Только уже записанные ключи: первый контакт и смена — отказ.
 pub struct StrictGate;
 
 #[async_trait]
@@ -178,8 +155,6 @@ impl HostKeyGate for StrictGate {
     }
 }
 
-/// Автодоверие: первый контакт записывается без вопросов, смена
-/// ключа — отказ. Для юнит/интеграционных тестов ядра.
 pub struct AutoTrustGate;
 
 #[async_trait]
@@ -199,32 +174,24 @@ impl HostKeyGate for AutoTrustGate {
     }
 }
 
-/// События сессии — общий канал для моста (poll-модель).
 #[derive(Debug, Clone)]
 pub enum SshEvent {
-    /// Запрос решения по ключу хоста (handshake ждёт вердикта).
-    HostKey {
+        HostKey {
         decision: HostKeyDecision,
         expected_fingerprint: Option<String>,
         algorithm: String,
         bits: u32,
         actual_fingerprint: String,
     },
-    /// Строка stdout стриминга.
-    StreamLine { id: u64, line: String },
-    /// Терминальное событие стриминга (паритет _3: exit_code/stderr
-    /// читаются после потока строк — collect.py).
-    StreamEnd {
+        StreamLine { id: u64, line: String },
+            StreamEnd {
         id: u64,
         exit_code: i32,
         stderr: String,
     },
-    /// Транспорт умер (сервер, сеть).
-    Disconnected { reason: String },
+        Disconnected { reason: String },
 }
 
-/// Шина событий: отправка блокирующая (backpressure) — при заполнении
-/// канала ядро ждёт, не дропает (решение builder check).
 #[derive(Clone)]
 pub struct EventBus {
     tx: mpsc::Sender<SshEvent>,
@@ -241,25 +208,16 @@ impl EventBus {
     }
 }
 
-/// Общее состояние транспорта: токен отмены, handle, флаги.
 pub(crate) struct Shared {
     pub(crate) token: CancellationToken,
     pub(crate) handle: Mutex<Option<Arc<Handle<TofuHandler>>>>,
-    /// has_handle/disconnected — без блокировок: is_connected зовётся
-    /// и из async, и из sync-контекста моста.
-    has_handle: AtomicBool,
+            has_handle: AtomicBool,
     disconnected: AtomicBool,
     events: EventBus,
-    /// Разовый слот pty: один терминал на соединение, МИМО
-    /// channel_limit (живой терминал не съедает канал кассы).
-    pub(crate) pty_slots: crate::pty::PtySlots,
-    /// Разовый слот SFTP: одна сессия на соединение, МИМО
-    /// channel_limit (ревизия 3в).
-    pub(crate) sftp_slots: crate::sftp::SftpSlots,
+            pub(crate) pty_slots: crate::pty::PtySlots,
+            pub(crate) sftp_slots: crate::sftp::SftpSlots,
 }
 
-/// Обработчик TOFU внутри handshake — второе подключение не нужно
-/// (дефект 3.x устранён самой моделью russh).
 pub(crate) struct TofuHandler {
     known_hosts: KnownHosts,
     host: String,
@@ -292,9 +250,7 @@ impl client::Handler for TofuHandler {
         let bits = key_bits(server_public_key);
         let actual_fp = fingerprint_of_openssh(&actual);
         let expected_fp = self.expected_fingerprint();
-        // Пользователь должен увидеть запрос до продолжения handshake:
-        // событие в канал, ожидание решения в вратах (мост: oneshot).
-        self.shared
+                        self.shared
             .events
             .send(SshEvent::HostKey {
                 decision: decision.clone(),
@@ -341,9 +297,7 @@ impl client::Handler for TofuHandler {
             client::DisconnectReason::Error(err) => format!("ошибка транспорта: {err}"),
         };
         self.shared.disconnected.store(true, Ordering::SeqCst);
-        // Разрыв транспорта гасит все pty: читатели увидят закрытие
-        // канала, но честная причина — отсюда.
-        self.shared.pty_slots.close_active(&text);
+                        self.shared.pty_slots.close_active(&text);
         self.shared
             .events
             .send(SshEvent::Disconnected { reason: text })
@@ -360,8 +314,6 @@ fn host_expr_of(host: &str, port: u16) -> String {
     }
 }
 
-/// Отпечаток из openssh-строки ключа: SHA256:base64-nopad хеша блоба
-/// (формат диалога _3).
 pub fn fingerprint_of_openssh(openssh: &str) -> String {
     let Some((_, blob)) = openssh.split_once(' ') else {
         return "SHA256:unknown".to_string();
@@ -377,12 +329,6 @@ pub fn fingerprint_of_openssh(openssh: &str) -> String {
     )
 }
 
-/// Отпечаток в формате WinSCP: `<алгоритм> <бит> <base64-sha256-без-префикса>`.
-/// Эта версия WinSCP не принимает `SHA256:...` без типа ключа и размера
-/// (сравнение строковое: её собственный отпечаток печатается без префикса).
-/// Биты — длина mpint модуля в байтах * 8 (как у ssh-keygen и WinSCP).
-/// Если разобрать блоб не удалось — отдаём новый формат `SHA256:...`
-/// (современные сборки WinSCP понимают его).
 pub fn winscp_fingerprint_of_openssh(openssh: &str) -> String {
     let Some((_algo_part, blob)) = openssh.split_once(' ') else {
         return fingerprint_of_openssh(openssh);
@@ -416,9 +362,7 @@ pub fn winscp_fingerprint_of_openssh(openssh: &str) -> String {
             let Some(n) = read_string(&decoded, &mut pos) else {
                 return fingerprint_of_openssh(openssh);
             };
-            // mpint может нести ведущий 0x00 (старший бит) — как ssh-keygen и
-            // WinSCP, считаем биты по значимым байтам модуля.
-            let significant = n.iter().position(|&b| b != 0).map(|i| &n[i..]).unwrap_or(&n);
+                                    let significant = n.iter().position(|&b| b != 0).map(|i| &n[i..]).unwrap_or(&n);
             (significant.len() * 8).to_string()
         }
         "ssh-ed25519" => {
@@ -454,7 +398,6 @@ pub fn winscp_fingerprint_of_openssh(openssh: &str) -> String {
     )
 }
 
-/// base64 стандартный (с паддингом) — узкий помощник без зависимости.
 fn base64_decode_std(input: &str) -> Result<Vec<u8>, String> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::new();
@@ -487,17 +430,13 @@ pub struct SshSession {
     known_hosts: KnownHosts,
     gate: Arc<dyn HostKeyGate>,
     shared: Arc<Shared>,
-    /// Лимит параллельных каналов — от ChannelOpenError на TinyCore.
-    channel_limit: Arc<Semaphore>,
+        channel_limit: Arc<Semaphore>,
     connect_timeout: Duration,
     exec_timeout: Duration,
-    /// Сериализация connect — паритет `_connect_lock` из _3.
-    connect_lock: Arc<Mutex<()>>,
-    /// Persist-shell для FM (кусочек 8): команды через один канал.
-    shell: crate::shell::ShellSession,
+        connect_lock: Arc<Mutex<()>>,
+        shell: crate::shell::ShellSession,
     next_id: AtomicU64,
-    /// Пауза между попытками пароля (риск fail2ban на Ubuntu).
-    auth_pause: Duration,
+        auth_pause: Duration,
     keepalive_interval: Option<Duration>,
     keepalive_max: usize,
 }
@@ -557,15 +496,11 @@ impl SshSession {
         &self.host
     }
 
-    /// Список паролей для перебора — мост получает его от
-    /// PasswordManager в момент connect (ядру заранее не нужен).
-    pub fn set_passwords(&self, passwords: Vec<String>) {
+            pub fn set_passwords(&self, passwords: Vec<String>) {
         *self.passwords.blocking_lock() = passwords.into_iter().map(Zeroizing::new).collect();
     }
 
-    /// Забыть ключ этого хоста — действие пользователя из диалога
-    /// «ключ изменился».
-    pub fn known_hosts_forget(&self) -> std::io::Result<usize> {
+            pub fn known_hosts_forget(&self) -> std::io::Result<usize> {
         self.known_hosts.forget(&self.host, self.port)
     }
 
@@ -573,25 +508,19 @@ impl SshSession {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }
 
-    /// Честный статус: handle установлен И транспорт жив (флаг из
-    /// колбэка disconnected — russh 0.46 не даёт запроса состояния).
-    pub fn is_connected(&self) -> bool {
+            pub fn is_connected(&self) -> bool {
         self.shared.has_handle.load(Ordering::SeqCst)
             && !self.shared.disconnected.load(Ordering::SeqCst)
     }
 
-    /// Пароль, на котором удалось войти (для PasswordManager.cache_success).
-    /// Сбрасывается при abort — паритет _3 (читают toolbar/drop_upload).
-    pub fn successful_password(&self) -> Option<String> {
+            pub fn successful_password(&self) -> Option<String> {
         self.successful_password
             .blocking_lock()
             .as_ref()
             .map(|s| s.as_str().to_string())
     }
 
-    /// Async-вариант: безопасно читать использованный пароль из async-кода
-    /// без blocking_lock (нельзя звать внутри tokio-контекста).
-    pub async fn successful_password_async(&self) -> Option<String> {
+            pub async fn successful_password_async(&self) -> Option<String> {
         self.successful_password
             .lock()
             .await
@@ -599,11 +528,7 @@ impl SshSession {
             .map(|s| s.as_str().to_string())
     }
 
-    /// Команда через persist-shell (кусочек 8): один канал `shell`,
-    /// маркерная рамка, stderr слит в stdout. Обход каприза dropbear
-    /// «перестаёт открывать каналы после нескольких exec». Сериализовано
-    /// внутренним мьютексом ShellSession.
-    pub async fn shell_run(
+                    pub async fn shell_run(
         &self,
         command: &str,
         timeout: Option<Duration>,
@@ -611,10 +536,7 @@ impl SshSession {
         self.shell.run(command, timeout).await
     }
 
-    /// SCP-загрузка на кассу (кусочек 8): протокол SCP-1, канал
-    /// `scp -t <path>`. Параллельные переносы одной сессии
-    /// сериализует вызывающий (transfer_section на Python-стороне).
-    pub async fn scp_upload(
+                pub async fn scp_upload(
         &self,
         local: &std::path::Path,
         remote: &str,
@@ -626,9 +548,7 @@ impl SshSession {
             .await
     }
 
-    /// SCP-скачивание с кассы: канал `scp -f <path>`, возвращает
-    /// локальный путь результата (имя сервера при local-каталоге).
-    pub async fn scp_download(
+            pub async fn scp_download(
         &self,
         remote: &str,
         local: &std::path::Path,
@@ -640,10 +560,7 @@ impl SshSession {
             .await
     }
 
-    /// Подключение: handshake с TOFU, перебор паролей. Возвращает
-    /// пароль, на котором вошли. Сериализовано (второй connect ждёт
-    /// первый — паритет _connect_lock _3).
-    pub async fn connect(&self) -> Result<String, SshError> {
+                pub async fn connect(&self) -> Result<String, SshError> {
         let _serial = self.connect_lock.lock().await;
         if self.is_connected() {
             return Ok(self
@@ -656,11 +573,7 @@ impl SshSession {
         }
         self.shared.disconnected.store(false, Ordering::SeqCst);
 
-        // Старые dropbear (TinyCore-касса 2019.78) предлагают только
-        // ssh-rsa (SHA1) и ssh-dss: без SSH_RSA в списке хост-ключей
-        // handshake падает «no common algorithm». В конец списка —
-        // сильные алгоритмы остаются в приоритете.
-        let mut preferred = russh::Preferred::default();
+                                        let mut preferred = russh::Preferred::default();
         preferred.key.to_mut().push(russh::keys::key::SSH_RSA);
         let config = Arc::new(client::Config {
             inactivity_timeout: Some(Duration::from_secs(600)),
@@ -719,12 +632,7 @@ impl SshSession {
         Err(SshError::AuthFailed { attempts })
     }
 
-    /// Команда на текущем соединении (без реконнекта — волны
-    /// коллекторов). Таймаут None — дефолт сессии (анти-B10: None с
-    /// Python-стороны в ядро не прокидывается). На таймауте канал
-    /// закрывается — сервер прибивает процесс (паритет
-    /// process.terminate() из _3, анти-B5).
-    pub async fn exec(
+                        pub async fn exec(
         &self,
         command: &str,
         timeout: Option<Duration>,
@@ -756,9 +664,7 @@ impl SshSession {
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
                     exit_code = Some(exit_status as i32)
                 }
-                // Eof не выходит: сервер может слать хвосты вывода после
-                // статуса — выходим только по Close (приёмка прототипа).
-                Some(ChannelMsg::Eof) => continue,
+                                                Some(ChannelMsg::Eof) => continue,
                 Some(ChannelMsg::Close) | None => break,
                 Some(_) => {}
             }
@@ -770,12 +676,7 @@ impl SshSession {
         })
     }
 
-    /// Стриминг: строки stdout идут событиями StreamLine (backpressure:
-    /// канал событий заполнен — ядро ждёт), терминал — StreamEnd с
-    /// exit_code/stderr (паритет _3: collect.py читает результат после
-    /// потока). Возвращает id команды. Таймаут/аборт — terminate +
-    /// StreamEnd с exit_code -1.
-    pub fn execute_streaming(&self, command: &str, timeout: Option<Duration>) -> u64 {
+                        pub fn execute_streaming(&self, command: &str, timeout: Option<Duration>) -> u64 {
         let id = self.next_command_id();
         let shared = self.shared.clone();
         let channel_limit = self.channel_limit.clone();
@@ -846,9 +747,7 @@ impl SshSession {
         Ok(handle.channel_open_session().await?)
     }
 
-    /// Открыть интерактивный PTY (терминал): МИМО channel_limit,
-    /// лимит 1 pty на соединение (повторный — PtyError::AlreadyOpen).
-    pub async fn pty_open(
+            pub async fn pty_open(
         &self,
         cols: u32,
         rows: u32,
@@ -860,12 +759,7 @@ impl SshSession {
         open_pty(&self.shared, cols, rows, term).await
     }
 
-    /// Открыть SFTP-сессию: МИМО channel_limit, лимит 1 на соединение.
-    /// Подсистема запрашивается с want_reply=true: отказ dropbear
-    /// (нет sftp-subsystem) читается как ChannelMsg::Failure до
-    /// передачи канала в russh-sftp — мгновенный NoSubsystem вместо
-    /// таймаута init.
-    pub async fn sftp_open(&self) -> Result<Arc<crate::sftp::KernelSftp>, crate::sftp::SftpError> {
+                        pub async fn sftp_open(&self) -> Result<Arc<crate::sftp::KernelSftp>, crate::sftp::SftpError> {
         use crate::sftp::{KernelSftp, SftpError};
         if !self.is_connected() {
             return Err(SftpError::NotConnected);
@@ -896,10 +790,7 @@ impl SshSession {
             .request_subsystem(true, "sftp")
             .await
             .map_err(|_| SftpError::NoSubsystem)?;
-        // Ответ на subsystem: Success или Failure (dropbear). russh по
-        // пути доставляет служебные WindowAdjusted — пропускаем до
-        // содержательного ответа.
-        loop {
+                                loop {
             match channel.wait().await {
                 Some(ChannelMsg::Success) => break,
                 Some(ChannelMsg::Failure) => return Err(SftpError::NoSubsystem),
@@ -908,8 +799,7 @@ impl SshSession {
             }
         }
         let raw = RawSftpSession::new(channel.into_stream());
-        // init — первый RPC; таймаут паритет SFTP_SUBSYSTEM_TIMEOUT.
-        raw.set_timeout(10);
+                raw.set_timeout(10);
         raw.init().await.map_err(|err| {
             if matches!(err, russh_sftp::client::error::Error::Timeout) {
                 SftpError::Timeout
@@ -920,8 +810,7 @@ impl SshSession {
         Ok(RawOps { raw })
     }
 
-    /// Мягкое закрытие: Disconnect::ByApplication и освобождение.
-    pub async fn disconnect(&self) {
+        pub async fn disconnect(&self) {
         self.shared
             .pty_slots
             .close_active("сессия закрыта приложением");
@@ -937,10 +826,7 @@ impl SshSession {
         }
     }
 
-    /// Резкий обрыв из синхронного кода (GUI, closeEvent): все
-    /// инфлайт-команды выходят по токену, транспорт рвётся, пароль
-    /// сбрасывается — паритет _3 (`conn.abort()`).
-    pub fn abort(&self) {
+                pub fn abort(&self) {
         self.shared.token.cancel();
         self.shared.pty_slots.close_active("сессия прервана");
         self.shared.sftp_slots.close_active("сессия прервана");
@@ -951,9 +837,7 @@ impl SshSession {
         }
         let handle = self.shared.handle.blocking_lock().take();
         if let Some(handle) = handle {
-            // Отправка Disconnect — если рантайм доступен, фоново;
-            // иначе Handle дропается сразу (транспорт закрывается).
-            match tokio::runtime::Handle::try_current() {
+                                    match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => {
                     runtime.spawn(async move {
                         let _ = handle
@@ -969,8 +853,6 @@ impl SshSession {
     }
 }
 
-/// Тело стриминга: цикл чтения с событиями строк, общий deadline,
-/// terminate по таймауту.
 async fn run_streaming(
     shared: &Arc<Shared>,
     channel_limit: &Arc<Semaphore>,

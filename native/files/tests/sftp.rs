@@ -1,5 +1,3 @@
-//! Интеграционные тесты против реального sshd (SFTP_TEST_PORT, по умолчанию 2222).
-//! Пользователь sftpuser / пароль secret123. Unix-only: sshd, pkill, symlink.
 #![cfg(unix)]
 use std::sync::{Arc, Mutex};
 
@@ -48,8 +46,7 @@ fn pw(user: &str, p: &str) -> Arc<SftpFs> {
         kh_path(),
         prompt(PromptAnswer::Trust),
     );
-    // connect блокирующе: tokio::test не всегда удобен для хелпера.
-    tokio::runtime::Handle::current().block_on(fs.connect(p));
+        tokio::runtime::Handle::current().block_on(fs.connect(p));
     fs
 }
 
@@ -93,8 +90,7 @@ async fn auth_password_and_failures() {
     assert!(fs.is_alive());
     fs.close().await;
     assert!(!fs.is_alive());
-    // неверный пароль — понятная ошибка, не паника
-    let bad = SftpFs::new(
+        let bad = SftpFs::new(
         SftpConfig::new("127.0.0.1", port(), "sftpuser"),
         kh_path(),
         prompt(PromptAnswer::Trust),
@@ -102,8 +98,7 @@ async fn auth_password_and_failures() {
     let e = bad.connect("wrong").await.unwrap_err();
     assert_eq!(e.kind, ErrKind::Permission);
     assert!(e.msg.contains("отклонил вход"), "{}", e.msg);
-    // недоступный порт
-    let down = SftpFs::new(
+        let down = SftpFs::new(
         SftpConfig::new("127.0.0.1", 1, "u"),
         kh_path(),
         prompt(PromptAnswer::Trust),
@@ -122,8 +117,7 @@ async fn host_key_prompt_is_consulted_and_can_reject() {
     if !reachable() {
         return;
     }
-    // Замыкание со счётчиком вызовов.
-    let seen = Arc::new(Mutex::new(vec![]));
+        let seen = Arc::new(Mutex::new(vec![]));
     let s2 = seen.clone();
     let reject: PromptFn = Arc::new(move |q: HostKeyQuestion| {
         s2.lock().unwrap().push((
@@ -157,13 +151,11 @@ async fn fs_operations_and_error_mapping() {
     }
     let fs = pw("sftpuser", "secret123");
     let b = base(&fs, "ops").await;
-    // mkdir / дубликат
-    let d = path::join(&b, "dir");
+        let d = path::join(&b, "dir");
     fs.mkdir(&d).await.unwrap();
     let e = fs.mkdir(&d).await.unwrap_err();
     assert!(matches!(e.kind, ErrKind::Exists | ErrKind::Other), "{e:?}");
-    // запись/чтение, докачка с offset
-    let f = path::join(&d, "data.bin");
+        let f = path::join(&d, "data.bin");
     let data = rnd(3_000_000);
     {
         use tokio::io::AsyncWriteExt;
@@ -181,21 +173,17 @@ async fn fs_operations_and_error_mapping() {
         r.read_to_end(&mut tail).await.unwrap();
         assert_eq!(tail, &data[2_999_990..]);
     }
-    // time + chmod
-    fs.set_mtime(&f, 1_700_000_000).await.unwrap();
+        fs.set_mtime(&f, 1_700_000_000).await.unwrap();
     assert_eq!(fs.stat(&f).await.unwrap().modified, 1_700_000_000);
     fs.chmod(&f, 0o640).await.unwrap();
     assert_eq!(fs.stat(&f).await.unwrap().mode, Some(0o640));
-    // rename
-    let g = path::join(&d, "renamed.bin");
+        let g = path::join(&d, "renamed.bin");
     fs.rename(&f, &g).await.unwrap();
     assert!(fs.stat(&f).await.is_err());
-    // листинг без . и ..
-    let l = fs.list(&d).await.unwrap();
+        let l = fs.list(&d).await.unwrap();
     assert_eq!(l.len(), 1);
     assert_eq!(l[0].name, "renamed.bin");
-    // ошибки
-    assert_eq!(
+        assert_eq!(
         fs.stat(&path::join(&d, "nope")).await.unwrap_err().kind,
         ErrKind::NotFound
     );
@@ -212,8 +200,7 @@ async fn fs_operations_and_error_mapping() {
         matches!(ne.kind, ErrKind::NotEmpty | ErrKind::Other),
         "{ne:?}"
     );
-    // ссылки: на папку ведут себя как папка
-    std::os::unix::fs::symlink(&d, format!("{b}/lnk")).unwrap();
+        std::os::unix::fs::symlink(&d, format!("{b}/lnk")).unwrap();
     let ls = fs.list(&b).await.unwrap();
     let lnk = ls.iter().find(|e| e.name == "lnk").unwrap();
     assert_eq!(lnk.kind, EntryKind::Symlink);
@@ -249,8 +236,7 @@ async fn cross_copy_local_sftp_demo_and_move_rename() {
     let ent = local.stat(&path::join(&lroot, "tree")).await.unwrap();
     let last = Arc::new(Mutex::new(Progress::default()));
     let l2 = last.clone();
-    // локальный -> SFTP
-    let o = run_copy(
+        let o = run_copy(
         local.clone(),
         vec![(path::join(&lroot, "tree"), ent)],
         remote.clone(),
@@ -288,8 +274,7 @@ async fn cross_copy_local_sftp_demo_and_move_rename() {
         .file_name()
         .to_string_lossy()
         .ends_with(".ccpart")));
-    // повторное копирование с перезаписью поверх существующих (SFTP rename не затирает)
-    let ent = local.stat(&path::join(&lroot, "tree")).await.unwrap();
+        let ent = local.stat(&path::join(&lroot, "tree")).await.unwrap();
     std::fs::write(d.path().join("tree/sub/small.txt"), "новая версия").unwrap();
     let o = run_copy(
         local.clone(),
@@ -307,8 +292,7 @@ async fn cross_copy_local_sftp_demo_and_move_rename() {
         std::fs::read_to_string(format!("{b}/tree/sub/small.txt")).unwrap(),
         "новая версия"
     );
-    // SFTP -> демо-сервер (два разных удалённых источника через ПК-память)
-    let demo = DemoFs::empty("K2");
+        let demo = DemoFs::empty("K2");
     demo.put("/in", true, 1, &[]);
     let dsrc: Source = demo.clone();
     let ent = remote.stat(&format!("{b}/tree")).await.unwrap();
@@ -325,8 +309,7 @@ async fn cross_copy_local_sftp_demo_and_move_rename() {
     .await;
     assert!(o.errors.is_empty(), "{:?}", o.errors);
     assert_eq!(demo.read_all("/in/tree/big.bin").unwrap(), big);
-    // перенос внутри SFTP — rename, без копирования данных
-    remote.mkdir(&format!("{b}/moved")).await.unwrap();
+        remote.mkdir(&format!("{b}/moved")).await.unwrap();
     let ent = remote.stat(&format!("{b}/tree")).await.unwrap();
     let ino = |p: &str| {
         use std::os::unix::fs::MetadataExt;
@@ -350,8 +333,7 @@ async fn cross_copy_local_sftp_demo_and_move_rename() {
     assert!(o.errors.is_empty(), "{:?}", o.errors);
     assert!(!std::path::Path::new(&format!("{b}/tree")).exists());
     assert_eq!(ino(&format!("{b}/moved/tree/big.bin")), before);
-    // SFTP -> локальный
-    let out = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
     let ent = remote.stat(&format!("{b}/moved/tree")).await.unwrap();
     let o = run_copy(
         remote.clone(),
@@ -376,15 +358,13 @@ async fn reconnects_after_server_drops_session() {
     }
     let fs = pw("sftpuser", "secret123");
     assert!(fs.list("/home/sftpuser").await.is_ok());
-    // сервер рвёт все сессии пользователя
-    for _ in 0..3 {
+        for _ in 0..3 {
         let _ = std::process::Command::new("pkill")
             .args(["-u", "sftpuser", "-f", "sshd"])
             .status();
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
-    // следующая операция сама переподключается
-    let mut ok = false;
+        let mut ok = false;
     for _ in 0..5 {
         if fs.list("/home/sftpuser").await.is_ok() {
             ok = true;

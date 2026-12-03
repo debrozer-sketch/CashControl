@@ -1,5 +1,3 @@
-//! Рендер окна в PNG через программный рендерер (для проверки компоновки без дисплея).
-//! cargo run --example shot -- <outdir>
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;

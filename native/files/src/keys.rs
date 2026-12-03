@@ -1,4 +1,3 @@
-//! Клавиатура в стиле Far/WinSCP Commander.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -24,7 +23,6 @@ fn ru_to_en(c: char) -> char {
     }
 }
 
-/// Ctrl+буква: независимо от раскладки (RU/EN) и управляющих кодов.
 fn ctrl_is(text: &str, letter: char) -> bool {
     let l = letter.to_ascii_lowercase();
     let code = (l as u8 - b'a' + 1) as char;
@@ -67,8 +65,7 @@ impl App {
         self.ui().invoke_focus_main();
     }
 
-    /// true — клавиша обработана.
-    pub fn on_key(
+        pub fn on_key(
         self: &Rc<Self>,
         text: &str,
         ctrl: bool,
@@ -81,8 +78,7 @@ impl App {
         }
         let z = self.active_zone();
 
-        // --- функциональные ---
-        for (k, n) in [
+                for (k, n) in [
             (Key::F2, 2),
             (Key::F3, 3),
             (Key::F4, 4),
@@ -94,7 +90,7 @@ impl App {
         ] {
             if is(text, k) {
                 if n == 6 && shift {
-                    self.op_rename(z); // Shift+F6 — переименование, как в Far
+                    self.op_rename(z);
                 } else {
                     self.fkey(n);
                 }
@@ -134,8 +130,7 @@ impl App {
             return true;
         }
 
-        // --- Ctrl-комбинации ---
-        if ctrl {
+                if ctrl {
             if ctrl_is(text, 't') {
                 self.tab_duplicate(z, self.st.borrow().zones[z].active);
                 return true;
@@ -200,8 +195,7 @@ impl App {
             return false;
         }
 
-        // --- навигация и выделение ---
-        if is(text, Key::UpArrow) || is(text, Key::DownArrow) {
+                if is(text, Key::UpArrow) || is(text, Key::DownArrow) {
             let d = if is(text, Key::UpArrow) { -1 } else { 1 };
             self.with_cur(z, |t| {
                 t.quick.clear();
@@ -265,8 +259,7 @@ impl App {
             return did.unwrap_or(false);
         }
 
-        // --- символы: быстрый поиск и маски ---
-        let mut chars = text.chars();
+                let mut chars = text.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
             return false;
         };
@@ -297,8 +290,7 @@ impl App {
                 _ => {}
             }
         }
-        // пауза > 1.2 с начинает новый запрос
-        let now = Instant::now();
+                let now = Instant::now();
         let stale = self
             .st
             .borrow()

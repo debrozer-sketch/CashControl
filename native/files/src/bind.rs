@@ -1,4 +1,3 @@
-//! Подключение callback-ов Slint к контроллеру.
 
 use std::rc::Rc;
 
@@ -107,8 +106,7 @@ pub fn bind(app: &Rc<App>) {
         s.clamp(0, 1) as usize,
         d.clamp(0, 1) as usize
     ));
-    // диалоги
-    on!(on_confirm_result, |a, ok| a.confirm_result(ok));
+        on!(on_confirm_result, |a, ok| a.confirm_result(ok));
     on!(on_input_result, |a, ok, t| a
         .input_result(ok, t.to_string()));
     on!(on_copy_result, |a, ok| a.copy_result(ok));

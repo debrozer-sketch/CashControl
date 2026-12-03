@@ -1,12 +1,3 @@
-//! Хранилище хост-ключей (TOFU) — один файл на приложение.
-//! Формат — строки OpenSSH: `<host-expr> <openssh-public-key>`,
-//! совместим с known_hosts из _3 и OpenSSH. Чужие и хэшированные
-//! строки пропускаются при чтении, но сохраняются при записи.
-//!
-//! Паритет _3: ровно одна строка на host_expr (ротация ключа
-//! перезаписывает старую), запись атомарная (tmp+rename) и только под
-//! межпроцессной блокировкой (deadline 2с — без захвата файл не
-//! трогается вовсе).
 
 use std::fs;
 use std::io::Write;
@@ -18,15 +9,11 @@ use fs2::FileExt;
 const LOCK_DEADLINE: Duration = Duration::from_secs(2);
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
-/// Решение по ключу сервера в текущем handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostKeyDecision {
-    /// Ключ совпадает с записанным.
-    Trusted,
-    /// Первый контакт: ключ новый — решение за пользователем (диалог).
-    FirstUse,
-    /// Ключ не совпадает с записанным: возможен MITM или переустановка.
-    Mismatch,
+        Trusted,
+        FirstUse,
+        Mismatch,
 }
 
 pub struct KnownHosts {
@@ -43,7 +30,6 @@ fn host_expr(host: &str, port: u16) -> String {
     }
 }
 
-/// Хранитель межпроцессной блокировки файла. Освобождается drop'ом.
 pub struct LockGuard {
     _file: fs::File,
 }
@@ -57,10 +43,7 @@ impl KnownHosts {
         &self.path
     }
 
-    /// Строки файла: (host_expr, ключ целиком). Мусорные строки
-    /// пропускаются — чужие known_hosts могут содержать хэшированные
-    /// записи OpenSSH.
-    pub(crate) fn lines(&self) -> Vec<(String, String)> {
+                pub(crate) fn lines(&self) -> Vec<(String, String)> {
         let Ok(text) = fs::read_to_string(&self.path) else {
             return Vec::new();
         };
@@ -68,7 +51,7 @@ impl KnownHosts {
             .filter_map(|line| {
                 let line = line.trim();
                 if line.is_empty() || line.starts_with('|') || line.starts_with('#') {
-                    return None; // хэшированные/комментарии — не наш формат
+                    return None;
                 }
                 let (expr, key) = line.split_once(' ')?;
                 Some((expr.to_string(), key.to_string()))
@@ -81,10 +64,7 @@ impl KnownHosts {
         self.lines().iter().any(|(e, _)| e == &expr)
     }
 
-    /// Захват межпроцессной блокировки (deadline 2с) на sidecar-файле
-    /// `known_hosts.lock` — на Windows rename поверх открытого файла
-    /// даёт sharing violation, поэтому lock не держит сам known_hosts.
-    pub fn acquire_lock(&self) -> Result<LockGuard> {
+                pub fn acquire_lock(&self) -> Result<LockGuard> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -128,10 +108,7 @@ impl KnownHosts {
         }
     }
 
-    /// Запись ключа первого контакта. Атомарная: весь файл читается,
-    /// строка на host_expr перезаписывается, результат — tmp+rename
-    /// под межпроцессной блокировкой. Чужие строки сохраняются.
-    pub fn record(&self, host: &str, port: u16, key_openssh: &str) -> Result<()> {
+                pub fn record(&self, host: &str, port: u16, key_openssh: &str) -> Result<()> {
         let _lock = self.acquire_lock()?;
         let expr = host_expr(host, port);
         let mut records: Vec<(String, String)> = Vec::new();
@@ -153,8 +130,7 @@ impl KnownHosts {
         if !replaced {
             records.push((expr.clone(), key_openssh.to_string()));
         }
-        // Чужие (непарсируемые) строки — не терять.
-        if let Ok(text) = fs::read_to_string(&self.path) {
+                if let Ok(text) = fs::read_to_string(&self.path) {
             for line in text.lines() {
                 let line = line.trim();
                 if !line.is_empty() && (line.starts_with('|') || line.starts_with('#')) {
@@ -165,9 +141,7 @@ impl KnownHosts {
         self.write_all(&records, &foreign)
     }
 
-    /// Удаление записей хоста — действие пользователя после явного
-    /// подтверждения смены ключа (подозрение на MITM, переустановка).
-    pub fn forget(&self, host: &str, port: u16) -> Result<usize> {
+            pub fn forget(&self, host: &str, port: u16) -> Result<usize> {
         let _lock = self.acquire_lock()?;
         let expr = host_expr(host, port);
         let kept: Vec<(String, String)> = self
@@ -209,8 +183,7 @@ impl KnownHosts {
             file.sync_all()?;
         }
         fs::rename(&tmp, &self.path)?;
-        // Паритет _3: на posix файл с ключами читается только владельцем.
-        #[cfg(unix)]
+                #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
@@ -251,9 +224,7 @@ mod tests {
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
 
         assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
-        // Повторная запись чужого ключа не происходит сама: record
-        // вызывается только на решении FirstUse.
-        assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
+                        assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
     }
 
     #[test]
@@ -271,13 +242,11 @@ mod tests {
 
     #[test]
     fn one_line_per_host_expr_on_rotation() {
-        // Паритет _3: ровно одна строка на host_expr (ротация ключа
-        // перезаписывает старую запись).
-        let dir = temp_dir("rotate");
+                        let dir = temp_dir("rotate");
         let path = dir.join("known_hosts");
         let kh = KnownHosts::new(&path);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
-        kh.record("10.0.0.5", 22, KEY_B).unwrap(); // допускаем принудительно
+        kh.record("10.0.0.5", 22, KEY_B).unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 1, "текст: {text}");
@@ -295,8 +264,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("[10.0.0.5]:2222 "), "текст: {text}");
         assert_eq!(kh.decide("10.0.0.5", 2222, KEY_A), HostKeyDecision::Trusted);
-        // Другой порт того же хоста — другой ключ.
-        assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
+                assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
     }
 
     #[test]
@@ -312,15 +280,13 @@ mod tests {
 
         assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
-        // Чужие строки не потеряны.
-        let text = fs::read_to_string(&path).unwrap();
+                let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 3);
     }
 
     #[test]
     fn record_is_atomic_no_tmp_left() {
-        // Атомарная запись: tmp+rename, в каталоге не остаётся .tmp.
-        let dir = temp_dir("atomic");
+                let dir = temp_dir("atomic");
         let path = dir.join("known_hosts");
         fs::write(&path, "10.0.0.9 ssh-rsa AAAAotherhost\n").unwrap();
         let kh = KnownHosts::new(&path);
@@ -355,9 +321,7 @@ mod tests {
 
     #[test]
     fn lock_rejects_concurrent_writer() {
-        // Межпроцессная блокировка: пока lock держим сами, вторая
-        // запись получает ошибку занятости, файл не трогается.
-        let dir = temp_dir("lock");
+                        let dir = temp_dir("lock");
         let path = dir.join("known_hosts");
         let kh = KnownHosts::new(&path);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();

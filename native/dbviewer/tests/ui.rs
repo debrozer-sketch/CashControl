@@ -1,4 +1,3 @@
-//! Сквозной тест окна (headless backend Slint) против живого PostgreSQL.
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
@@ -134,14 +133,12 @@ fn full_window_flow() {
     let failed: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let dir_path = dir.path().to_path_buf();
     slint::spawn_local(async move {
-        // подключение, список баз и таблиц, метка версии
-        wait("подключение", || ui.get_table_items().row_count() > 1).await;
+                wait("подключение", || ui.get_table_items().row_count() > 1).await;
         let host = ui.get_host_label().to_string();
         assert!(host.starts_with("postgres · "), "{host}");
         assert!(!host.contains("127.0.0.1") && !host.contains('@'), "учётные данные не должны светиться: {host}");
         assert!(!ui.get_has_tabs());
-        // найти ui_items в списке и открыть (двойной клик)
-        let items = ui.get_table_items();
+                let items = ui.get_table_items();
         let idx = (0..items.row_count()).find(|i| items.row_data(*i).unwrap().name == "ui_items").expect("ui_items в списке");
         ui.invoke_table_activated(idx as i32);
         wait("вкладка", || ui.get_has_tabs()).await;
@@ -150,22 +147,18 @@ fn full_window_flow() {
         assert_eq!(ui.get_tabs().row_data(0).unwrap().title, "ui_items");
         assert!(ui.get_lbl_page().contains("Стр. 1 / 1"), "{}", ui.get_lbl_page());
         assert!(!ui.get_save_enabled());
-        // повторное открытие — активация, не вторая вкладка
-        ui.invoke_table_activated(idx as i32);
+                ui.invoke_table_activated(idx as i32);
         assert_eq!(ui.get_tabs().row_count(), 1);
-        // правка ячейки: dirty, подсветка, кнопки
-        let r0 = ui.get_rows().row_data(0).unwrap();
+                let r0 = ui.get_rows().row_data(0).unwrap();
         assert!(!r0.cells.row_data(0).unwrap().editable, "PK не редактируется");
         assert!(r0.cells.row_data(1).unwrap().editable);
         ui.invoke_cell_commit(0, 1, "изменено".into());
         assert!(ui.get_save_enabled() && ui.get_cancel_enabled());
         let c = ui.get_rows().row_data(0).unwrap().cells.row_data(1).unwrap();
         assert!(c.dirty && c.text == "изменено");
-        // возврат исходного текста снимает dirty
-        ui.invoke_cell_commit(0, 1, "row1".into());
+                ui.invoke_cell_commit(0, 1, "row1".into());
         assert!(!ui.get_save_enabled());
-        // смена фильтра при правках спрашивает подтверждение
-        ui.invoke_cell_commit(0, 1, "изменено".into());
+                ui.invoke_cell_commit(0, 1, "изменено".into());
         ui.set_filter_text("id > 25".into());
         ui.invoke_filter_edited("id > 25".into());
         ui.invoke_apply_filter();
@@ -173,27 +166,22 @@ fn full_window_flow() {
         ui.invoke_confirm_result(false);
         assert!(!ui.get_confirm_open());
         assert_eq!(ui.get_rows().row_count(), 30, "отказ не трогает грид");
-        // сохранить правку
-        ui.invoke_save_edits();
+                ui.invoke_save_edits();
         wait("сохранение", || !ui.get_panel_busy() && !ui.get_save_enabled() && ui.get_rows().row_count() == 30).await;
         assert_eq!(sql("SELECT name FROM public.ui_items WHERE id=1")[0][0], "изменено");
-        // фильтр
-        ui.invoke_apply_filter();
+                ui.invoke_apply_filter();
         wait("фильтр", || ui.get_rows().row_count() == 5).await;
         assert!(ui.get_lbl_total().contains("Найдено строк: 5"), "{}", ui.get_lbl_total());
-        // сортировка: ASC -> DESC -> нет
-        ui.invoke_header_clicked(2);
+                ui.invoke_header_clicked(2);
         wait("sort asc", || ui.get_heads().row_data(2).map(|h| h.sort) == Some(1) && ui.get_rows().row_count() == 5).await;
         ui.invoke_header_clicked(2);
         wait("sort desc", || ui.get_heads().row_data(2).map(|h| h.sort) == Some(2) && ui.get_rows().row_count() == 5).await;
         assert_eq!(ui.get_rows().row_data(0).unwrap().cells.row_data(2).unwrap().text, "30");
         ui.invoke_header_clicked(2);
         wait("sort off", || ui.get_heads().row_data(2).map(|h| h.sort) == Some(0) && ui.get_rows().row_count() == 5).await;
-        // сброс
-        ui.invoke_reset_filter();
+                ui.invoke_reset_filter();
         wait("сброс", || ui.get_rows().row_count() == 30).await;
-        // поиск (серверный) и сообщение «не найдено»
-        ui.set_search_text("row2".into());
+                ui.set_search_text("row2".into());
         ui.invoke_search_edited("row2".into());
         ui.invoke_search_accepted();
         wait("поиск", || ui.get_rows().row_count() == 11 && ui.get_lbl_search().contains("найдено 11")).await;
@@ -203,22 +191,19 @@ fn full_window_flow() {
         wait("не найдено", || ui.get_lbl_search_err()).await;
         ui.invoke_reset_search();
         wait("сброс поиска", || ui.get_rows().row_count() == 30).await;
-        // «Последние 20»
-        ui.invoke_size_selected(5);
+                ui.invoke_size_selected(5);
         wait("last20", || ui.get_rows().row_count() == 20 && ui.get_lbl_page() == "Последние 20 строк").await;
         assert_eq!(ui.get_rows().row_data(19).unwrap().cells.row_data(0).unwrap().text, "30", "хронологический порядок");
         ui.invoke_size_selected(1);
         wait("size 100", || ui.get_rows().row_count() == 30).await;
-        // удаление выделенных строк с подтверждением
-        ui.invoke_cell_pressed(29, 1, false, false);
+                ui.invoke_cell_pressed(29, 1, false, false);
         ui.invoke_delete_rows();
         assert!(ui.get_confirm_open());
         assert!(ui.get_confirm_text().contains("Удалить 1 строк(и) из \"public\".\"ui_items\"? Действие необратимо."), "{}", ui.get_confirm_text());
         ui.invoke_confirm_result(true);
         wait("удаление", || ui.get_rows().row_count() == 29).await;
         assert_eq!(sql("SELECT count(*) FROM public.ui_items")[0][0], "29");
-        // консоль: SELECT, подтверждение записи, multi, ошибка, история
-        ui.set_console_open(true);
+                ui.set_console_open(true);
         ui.set_editor_text("select 1 as a, 'x' as b".into());
         ui.invoke_run();
         wait("select", || ui.get_result_text().starts_with("Строк: 1 (показано 1)")).await;
@@ -240,22 +225,19 @@ fn full_window_flow() {
         let hist: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir_path.join("query_history.json")).unwrap()).unwrap();
         assert_eq!(hist[0], "select * from nope", "ошибочные запросы тоже в истории, голова — новая");
         assert_eq!(hist.as_array().unwrap().len(), 4);
-        // Up из пустого редактора подставляет историю
-        ui.set_editor_text("".into());
+                ui.set_editor_text("".into());
         assert!(ui.invoke_editor_key(1));
         assert_eq!(ui.get_editor_text(), "select 1 as a, 'x' as b", "первый Up — последний элемент списка (паритет python)");
-        // закладки
-        ui.set_editor_text("select 42".into());
+                ui.set_editor_text("select 42".into());
         ui.invoke_bookmark_menu(10.0, 10.0);
         assert!(ui.get_menu_open());
         let n = ui.get_menu_items().row_count();
-        ui.invoke_menu_picked((n - 2) as i32); // «Сохранить текущий SQL…»
+        ui.invoke_menu_picked((n - 2) as i32);
         assert!(ui.get_input_open());
         ui.invoke_input_result(true, "моя".into());
         let bm: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir_path.join("saved_queries.json")).unwrap()).unwrap();
         assert_eq!(bm["моя"], "select 42");
-        // комплитер
-        ui.set_editor_text("sel".into());
+                ui.set_editor_text("sel".into());
         ui.invoke_set_cursor(3);
         wait("данные комплитера", || {
             ui.invoke_editor_key(4);
@@ -265,8 +247,7 @@ fn full_window_flow() {
         assert_eq!(ui.get_comp_items().row_data(0).unwrap(), "SELECT");
         ui.invoke_comp_picked(0);
         assert_eq!(ui.get_editor_text(), "SELECT");
-        // импорт CSV: заголовки автосопоставляются, пустое -> NULL, одна транзакция
-        let csv = dir_path.join("in.csv");
+                let csv = dir_path.join("in.csv");
         std::fs::write(&csv, "\u{feff}name;qty;лишняя\nимпорт1;100;x\nимпорт2;;y\n\"a;b\";7;z\n").unwrap();
         ui.invoke_import_csv();
         assert!(ui.get_csv_open());
@@ -282,8 +263,7 @@ fn full_window_flow() {
         assert_eq!(r.len(), 3);
         assert_eq!(r[1], vec!["импорт1", "100"]);
         assert_eq!(r[2], vec!["импорт2", "NULL"], "пустое значение -> NULL");
-        // закрытие вкладки
-        ui.invoke_tab_close(0);
+                ui.invoke_tab_close(0);
         assert!(!ui.get_has_tabs());
         slint::quit_event_loop().unwrap();
     })

@@ -1,4 +1,3 @@
-//! data_panel.py + data_grid.py: логика вкладки таблицы.
 
 use std::rc::Rc;
 
@@ -13,7 +12,6 @@ use crate::sql::*;
 use crate::value::{CellValue, CellValueExt};
 
 impl App {
-    // ---------- вспомогательное ----------
 
     pub fn active_id(&self) -> Option<u64> {
         let s = self.st.borrow();
@@ -33,15 +31,13 @@ impl App {
         self.with_tab(id, |t| t.grid.clone())
     }
 
-    /// `page_size`: None для «Все»/«Последние 20».
-    fn page_size(size_idx: usize) -> Option<i64> {
+        fn page_size(size_idx: usize) -> Option<i64> {
         PAGE_SIZES.get(size_idx).and_then(|s| s.parse::<i64>().ok())
     }
     fn is_last20(size_idx: usize) -> bool {
         size_idx == PAGE_SIZES.len()
     }
 
-    // ---------- отрисовка активной вкладки ----------
 
     pub fn render_panel(&self) {
         let ui = self.ui();
@@ -85,8 +81,7 @@ impl App {
         ui.set_cur_col(st.cur.map(|c| c.1 as i32).unwrap_or(-1));
     }
 
-    /// `_on_dirty`: доступность «Сохранить»/«Отменить».
-    pub fn render_dirty(&self, id: u64) {
+        pub fn render_dirty(&self, id: u64) {
         if !self.is_active(id) {
             return;
         }
@@ -122,10 +117,8 @@ impl App {
         }
     }
 
-    // ---------- загрузка ----------
 
-    /// `open()`.
-    pub fn open_load(self: &Rc<Self>, id: u64) {
+        pub fn open_load(self: &Rc<Self>, id: u64) {
         let (req, db, seq) = {
             let mut s = self.st.borrow_mut();
             let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) else {
@@ -176,8 +169,7 @@ impl App {
     }
 
     fn on_loaded(self: &Rc<Self>, id: u64, seq: u64, res: Result<Page, String>) {
-        // устаревший ответ (вкладка закрыта/запрос перезапущен) — игнор (R1)
-        match self.with_tab(id, |t| t.seq == seq) {
+                match self.with_tab(id, |t| t.seq == seq) {
             Some(true) => {}
             _ => return,
         }
@@ -209,8 +201,7 @@ impl App {
                     );
                     t.total = page.count;
                     t.truncated = page.truncated;
-                    // колонки поиска: «Все колонки» + имена, выбор сохраняется по имени
-                    let names: Vec<String> =
+                                        let names: Vec<String> =
                         page.meta.columns.iter().map(|c| c.name.clone()).collect();
                     let current = t.search_cols.get(t.search_col_idx).cloned();
                     let mut cols = vec!["Все колонки".to_string()];
@@ -234,8 +225,7 @@ impl App {
         }
     }
 
-    /// Подгонка ширин под вьюпорт и обновление UI активной вкладки.
-    fn finish_render(&self, id: u64) {
+        fn finish_render(&self, id: u64) {
         if self.is_active(id) {
             let w = self.ui().get_grid_view_w();
             if let Some(g) = self.tab_grid(id) {
@@ -271,8 +261,7 @@ impl App {
         });
     }
 
-    /// `_update_pagination`.
-    pub fn update_pagination(&self, id: u64) {
+        pub fn update_pagination(&self, id: u64) {
         self.with_tab(id, |t| {
             if Self::is_last20(t.size_idx) {
                 t.lbl_page = "Последние 20 строк".into();
@@ -317,8 +306,7 @@ impl App {
         });
     }
 
-    /// `reload()`: отмена текущей загрузки, очистка, повторное открытие.
-    pub fn reload(self: &Rc<Self>, id: u64) {
+        pub fn reload(self: &Rc<Self>, id: u64) {
         self.with_tab(id, |t| {
             if let Some(j) = &t.cur_job {
                 if j.is_running() {
@@ -331,10 +319,8 @@ impl App {
         self.render_dirty(id);
     }
 
-    // ---------- guard правок ----------
 
-    /// `_confirm_discard`: без правок — сразу `then`, иначе спрашиваем.
-    pub fn confirm_discard(self: &Rc<Self>, id: u64, then: impl FnOnce(&Rc<App>) + 'static) {
+        pub fn confirm_discard(self: &Rc<Self>, id: u64, then: impl FnOnce(&Rc<App>) + 'static) {
         let dirty = self.with_tab(id, |t| t.grid.dirty()).unwrap_or(false);
         if !dirty {
             then(self);
@@ -349,7 +335,6 @@ impl App {
         );
     }
 
-    // ---------- фильтр / поиск / сортировка / страницы ----------
 
     pub fn filter_edited(&self, text: String) {
         if let Some(id) = self.active_id() {
@@ -401,7 +386,7 @@ impl App {
             app.with_tab(id, |t| {
                 t.filter_edit.clear();
                 t.filter_text.clear();
-                t.quick = None; // «Сброс» снимает и быстрый фильтр
+                t.quick = None;
                 t.page = 1;
             });
             app.render_panel();
@@ -445,8 +430,7 @@ impl App {
         self.apply_search(id);
     }
 
-    /// `_apply_search`: сервер ищет по всей таблице; страница 1.
-    pub fn apply_search(self: &Rc<Self>, id: u64) {
+        pub fn apply_search(self: &Rc<Self>, id: u64) {
         self.search_timer.stop();
         let Some((text, column, same)) = self.with_tab(id, |t| {
             let text = t.search_edit.trim().to_string();
@@ -514,8 +498,7 @@ impl App {
         self.confirm_discard(id, move |app| {
             let sort = app
                 .with_tab(id, |t| {
-                    // цикл: нет -> ASC -> DESC -> нет
-                    let new = match &t.order {
+                                        let new = match &t.order {
                         Some(o) if o.column == name => {
                             if o.desc {
                                 None
@@ -566,11 +549,9 @@ impl App {
             });
             app.reload(id);
         });
-        // при отказе контрол вернётся через render_panel (confirm_result)
-        let _ = idx;
+                let _ = idx;
     }
 
-    // ---------- грид: выделение / правка ----------
 
     pub fn cell_pressed(&self, which_console: bool, r: i32, c: i32, ctrl: bool, shift: bool) {
         let (grid, id) = if which_console {
@@ -580,11 +561,7 @@ impl App {
             (self.tab_grid(id).unwrap(), Some(id))
         };
         let (r, c) = (r.max(0) as usize, c.max(0) as usize);
-        // Повторный клик по уже текущей ячейке (без модификаторов) —
-        // открыть: редактируемая — редактор, иначе просмотр. Определяем ДО
-        // press, состояние предыдущего клика живёт в Rust, а не в
-        // пересоздаваемых делегатах ListView.
-        let repeat = {
+                                        let repeat = {
             let st = grid.state.borrow();
             !ctrl && !shift && st.selected.contains(&r) && st.cur == Some((r, c))
         };
@@ -610,8 +587,7 @@ impl App {
         }
     }
 
-    /// Протяжка с зажатой ЛКМ: расширить выделение от якорной строки.
-    pub fn cell_dragged(&self, which_console: bool, r: i32, c: i32) {
+        pub fn cell_dragged(&self, which_console: bool, r: i32, c: i32) {
         let Some(grid) = self.grid_for(which_console) else {
             return;
         };
@@ -626,9 +602,7 @@ impl App {
         }
     }
 
-    /// Открыть ячейку: редактируемая — редактор (длинное значение — в
-    /// диалоге-окне, короткое — инлайн), иначе диалог просмотра.
-    fn open_cell(&self, which_console: bool, r: usize, c: usize) {
+            fn open_cell(&self, which_console: bool, r: usize, c: usize) {
         let Some(grid) = self.grid_for(which_console) else {
             return;
         };
@@ -639,9 +613,7 @@ impl App {
         }
     }
 
-    /// Редактор ячейки: много данных (перевод строки или >40 символов) —
-    /// всплывающее окно, прижатое к ячейке, иначе инлайн-редактирование.
-    fn open_editor(&self, which_console: bool, r: usize, c: usize) {
+            fn open_editor(&self, which_console: bool, r: usize, c: usize) {
         if needs_popup(self.grid_for(which_console).as_deref(), r, c) {
             self.show_edit_popup(which_console, r, c);
         } else {
@@ -652,9 +624,7 @@ impl App {
         }
     }
 
-    /// Двойной клик / F2 / Enter: `true` — открыть инлайн-редактор,
-    /// `false` — хост сам обработал (диалог просмотра или окно редактора).
-    pub fn cell_double(self: &Rc<Self>, which_console: bool, r: i32, c: i32) -> bool {
+            pub fn cell_double(self: &Rc<Self>, which_console: bool, r: i32, c: i32) -> bool {
         let grid = self.grid_for(which_console);
         let Some(grid) = grid else { return false };
         let (r, c) = (r.max(0) as usize, c.max(0) as usize);
@@ -741,10 +711,7 @@ impl App {
         ui.set_cell_open(true);
     }
 
-    /// Всплывающее окно редактирования: прижато к ячейке, размер карты —
-    /// по объёму текста, многострочный ввод с переносом слов. Сохранение —
-    /// Ctrl+Enter, клик мимо окна или потеря фокуса; Esc — отмена.
-    pub fn show_edit_popup(&self, console: bool, r: usize, c: usize) {
+                pub fn show_edit_popup(&self, console: bool, r: usize, c: usize) {
         let Some(g) = self.grid_for(console) else {
             return;
         };
@@ -758,9 +725,7 @@ impl App {
                 text = py_dumps_indent(j, 2);
             }
         }
-        // позиция ячейки без учёта прокрутки: сумма ширин колонок слева,
-        // по вертикали — заголовок 28px + строки по 26px (grid.slint)
-        let x: f32 = st.widths.iter().take(c).sum();
+                        let x: f32 = st.widths.iter().take(c).sum();
         let y = 28.0 + r as f32 * 26.0;
         drop(st);
         let (w, h) = edit_dialog_size(&text);
@@ -773,8 +738,7 @@ impl App {
         ui.set_edit_open(true);
     }
 
-    /// Применить правку из всплывающего окна: та же ветка, что инлайн-коммит.
-    pub fn edit_dialog_apply(&self, text: String) {
+        pub fn edit_dialog_apply(&self, text: String) {
         let Some(id) = self.active_id() else { return };
         let Some(g) = self.tab_grid(id) else { return };
         let (r, c) = {
@@ -801,8 +765,7 @@ impl App {
         let (r, c) = (r.max(0) as usize, c.max(0) as usize);
         {
             let mut st = g.state.borrow_mut();
-            // правый клик по невыделенной строке выделяет её
-            if !st.selected.contains(&r) {
+                        if !st.selected.contains(&r) {
                 st.press(r, c, false, false);
             } else {
                 st.cur = Some((r, c));
@@ -863,7 +826,6 @@ impl App {
         }
     }
 
-    // ---------- сохранение / отмена / удаление ----------
 
     pub fn cancel_edits(&self) {
         let Some(id) = self.active_id() else { return };
@@ -893,8 +855,7 @@ impl App {
             return;
         };
         let pk_idx: Vec<usize> = meta.pk.iter().filter_map(|p| meta.col_index(p)).collect();
-        // группировка по кортежу PK строки (составные ключи поддержаны)
-        let mut groups: Vec<RowUpdate> = vec![];
+                let mut groups: Vec<RowUpdate> = vec![];
         {
             let st = g.state.borrow();
             for (r, c, v) in edits {
@@ -954,8 +915,7 @@ impl App {
         );
     }
 
-    /// `_run_write`: UPDATE/DELETE одной транзакцией (U-D9).
-    fn run_write(self: &Rc<Self>, id: u64, kind: WriteKind) {
+        fn run_write(self: &Rc<Self>, id: u64, kind: WriteKind) {
         let Some((schema, table, db, meta)) = self.with_tab(id, |t| {
             if let Some(j) = &t.cur_job {
                 if j.is_running() {
@@ -1019,7 +979,6 @@ impl App {
         });
     }
 
-    // ---------- экспорт ----------
 
     pub fn export(self: &Rc<Self>, fmt_: &'static str) {
         let Some(id) = self.active_id() else { return };
@@ -1051,9 +1010,7 @@ impl App {
         else {
             return;
         };
-        // состав экспорта = состав страницы; ошибка фильтра больше не
-        // выбрасывает условие молча (U-D8)
-        let where_ = match combine_where(&filter, &search, scol.as_deref(), quick, &meta.columns) {
+                        let where_ = match combine_where(&filter, &search, scol.as_deref(), quick, &meta.columns) {
             Ok(w) => w,
             Err(e) => {
                 self.notify(&format!("Экспорт отменён: {e}"), WARNING);
@@ -1108,22 +1065,16 @@ fn _unused(_: &str) -> String {
     fmt(&CellValue::Null)
 }
 
-/// Порог «много данных»: длиннее или многострочное — редактор в окне.
 pub const EDIT_POPUP_LEN: usize = 40;
-/// Ширина символа 12px mono (согласована с grid.slint CHAR_W) и высота строки.
 const EDIT_CHAR_W: f32 = 7.4;
 const EDIT_LINE_H: f32 = 17.0;
 
-/// Нужен ли всплывающий редактор: длинный или многострочный текст —
-/// инлайн-редактор однострочный, переводы строк в нём теряются.
 fn needs_popup(grid: Option<&crate::grid::GridModel>, r: usize, c: usize) -> bool {
     let Some(g) = grid else { return false };
     let text = g.state.borrow().cell_text(r, c);
     text.contains('\n') || text.chars().count() > EDIT_POPUP_LEN
 }
 
-/// Размер карты окна редактора под объём текста: ширина — по самой длинной
-/// строке, высота — по числу строк; обе зажаты в разумные пределы.
 pub fn edit_dialog_size(text: &str) -> (f32, f32) {
     let mut max_len = 0usize;
     let mut lines = 0usize;
@@ -1145,17 +1096,13 @@ mod edit_dialog_tests {
 
     #[test]
     fn edit_dialog_size_adapts() {
-        // короткий текст — минимальная карта
-        let (w, h) = edit_dialog_size("abc");
+                let (w, h) = edit_dialog_size("abc");
         assert_eq!((w, h), (320.0, 150.0));
-        // длинная строка расширяет ширину до предела
-        let long = "x".repeat(200);
+                let long = "x".repeat(200);
         assert_eq!(edit_dialog_size(&long).0, 720.0);
-        // много строк растягивают высоту до предела
-        let many = "ab\n".repeat(100);
+                let many = "ab\n".repeat(100);
         assert_eq!(edit_dialog_size(&many).1, 540.0);
-        // широкий юникод считается по символам, не по байтам
-        let uni = "ф".repeat(50);
+                let uni = "ф".repeat(50);
         let (w, _) = edit_dialog_size(&uni);
         assert!((w - (50.0 * EDIT_CHAR_W + 44.0)).abs() < 0.01, "{}", w);
     }

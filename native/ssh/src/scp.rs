@@ -1,4 +1,3 @@
-//! SCP-1 протокол (кусочек 8): перенос файлов через `scp -t/-f`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +8,6 @@ use russh::ChannelMsg;
 
 use crate::session::{Shared, SshError};
 
-/// Заголовок файла из source-режима: `C<mode-octal> <size> <name>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScpHeader {
     pub mode: u32,
@@ -18,10 +16,7 @@ pub struct ScpHeader {
 }
 
 impl ScpHeader {
-    /// C-строка → заголовок. D (каталог) и мусор — None (файлы только:
-    /// каталоги FM разливает по одному сам, паритет использованию
-    /// asyncssh.scp в _3).
-    pub fn parse(line: &str) -> Option<ScpHeader> {
+                pub fn parse(line: &str) -> Option<ScpHeader> {
         let rest = line.strip_prefix('C')?;
         let mut parts = rest.splitn(3, ' ');
         let mode = u32::from_str_radix(parts.next()?, 8).ok()?;
@@ -41,15 +36,11 @@ impl ScpHeader {
     }
 }
 
-/// Построение команд и разбор байтов подтверждений.
 pub struct ScpWire;
 
 impl ScpWire {
     fn quote(path: &str) -> String {
-        // shlex.quote: безопасные символы как есть, остальное в
-        // одинарных кавычках с '\''-эскейпом (паритет _3: урок
-        // «ambiguous target» на TinyCore).
-        let safe = path
+                                let safe = path
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
         if safe {
@@ -76,21 +67,15 @@ impl ScpWire {
         }
     }
 
-    /// T-команда preserve: `T<mtime> 0 <atime> 0`.
-    pub fn times_command(mtime: i64, atime: i64) -> String {
+        pub fn times_command(mtime: i64, atime: i64) -> String {
         format!("T{mtime} 0 {atime} 0")
     }
 
-    /// C-команда загрузки: `C0<mode-octal> <size> <name>`. Имя — как
-    /// есть: сервер парсит C-строку как данные (name = хвост после
-    /// второго пробела), кавычки попали бы в имя файла.
-    pub fn put_command(mode: u32, size: u64, name: &str) -> String {
+                pub fn put_command(mode: u32, size: u64, name: &str) -> String {
         format!("C{mode:04o} {size} {name}")
     }
 
-    /// Смысл байта-подтверждения: None — ок, Some("warning") —
-    /// продолжаем, Some("fatal") — прерываем (протокол SCP-1).
-    pub fn ack_meaning(byte: u8) -> Option<String> {
+            pub fn ack_meaning(byte: u8) -> Option<String> {
         match byte {
             0x00 => None,
             0x01 => Some("warning".into()),
@@ -101,8 +86,6 @@ impl ScpWire {
 
 const CHUNK: usize = 8192;
 
-/// Дедлайн шага протокола: сервер обязан отвечать на каждую команду.
-/// Бесконечное ожидание в read_ack вешало тесты и переносы навсегда.
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn dbg(msg: &str) {
@@ -111,9 +94,6 @@ fn dbg(msg: &str) {
     }
 }
 
-/// Переносы поверх этой сессии. Каждый вызов открывает свой канал;
-/// параллельные переносы одной сессии запрещены протоколом dropbear —
-/// сериализация на Python-стороне (transfer_section).
 pub(crate) struct ScpTransfer<'a> {
     shared: &'a Arc<Shared>,
 }
@@ -139,9 +119,7 @@ impl<'a> ScpTransfer<'a> {
         Ok(channel)
     }
 
-    /// Первое подтверждение от удалённого scp: 0x00 или строка ошибки.
-    /// `pre` — байты, уже вычитанные из потока (хвост тела с ack).
-    async fn read_ack(&self, channel: &mut Channel) -> Result<(), SshError> {
+            async fn read_ack(&self, channel: &mut Channel) -> Result<(), SshError> {
         self.read_ack_from(channel, &[]).await
     }
 
@@ -170,9 +148,7 @@ impl<'a> ScpTransfer<'a> {
                     };
                 }
                 Some(ChannelMsg::ExtendedData { ref data, .. }) => {
-                    // stderr удалённого scp: не подтверждение, копим
-                    // в текст ошибки, если упадём позже.
-                    let _ = String::from_utf8_lossy(data).to_string();
+                                                            let _ = String::from_utf8_lossy(data).to_string();
                 }
                 Some(ChannelMsg::Eof) => continue,
                 Some(ChannelMsg::Close) | None => {
@@ -183,9 +159,7 @@ impl<'a> ScpTransfer<'a> {
         }
     }
 
-    /// Загрузка файла на кассу. preserve — время/права (T-команда,
-    /// режим из локального файла).
-    pub async fn upload(&self, local: &Path, remote: &str, preserve: bool) -> Result<(), SshError> {
+            pub async fn upload(&self, local: &Path, remote: &str, preserve: bool) -> Result<(), SshError> {
         let meta = tokio::fs::metadata(local)
             .await
             .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
@@ -217,9 +191,7 @@ impl<'a> ScpTransfer<'a> {
 
         if preserve {
             let (mtime, atime) = file_times(local).await;
-            // SCP-команды — строки, терминированные \n (как рамка shell:
-            // без него сервер молчит до таймаута).
-            channel
+                                    channel
                 .data(format!("{}\n", ScpWire::times_command(mtime, atime)).as_bytes())
                 .await?;
             self.read_ack(&mut channel).await?;
@@ -232,8 +204,7 @@ impl<'a> ScpTransfer<'a> {
         self.read_ack(&mut channel).await?;
         dbg("upload: C ok");
 
-        // Тело файла порциями; асинхронное чтение локального файла.
-        use tokio::io::AsyncReadExt;
+                use tokio::io::AsyncReadExt;
         let mut file = tokio::fs::File::open(local)
             .await
             .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
@@ -256,9 +227,7 @@ impl<'a> ScpTransfer<'a> {
         Ok(())
     }
 
-    /// Скачивание файла с кассы. Имя берём из заголовка сервера,
-    /// сохраняем в <local_dir>/<remote-name>, если local — каталог.
-    pub async fn download(
+            pub async fn download(
         &self,
         remote: &str,
         local: &Path,
@@ -268,14 +237,9 @@ impl<'a> ScpTransfer<'a> {
         let mut channel = self
             .open_channel(&ScpWire::source_command(remote, preserve))
             .await?;
-        // Рукопожатие source-режима: клиент первым шлёт 0x00, после
-        // чего сервер начинает слать T/C-строки.
-        channel.data(std::io::Cursor::new([0u8])).await?;
+                        channel.data(std::io::Cursor::new([0u8])).await?;
 
-        // Ждём T-строку (preserve) и/или C-заголовок, отвечая 0x00.
-        // Время скачивания не применяем (filetime-крейт не тащим),
-        // но T-строку подтвердить обязаны — протокол.
-        let mut header: Option<ScpHeader> = None;
+                                let mut header: Option<ScpHeader> = None;
         while header.is_none() {
             let msg = tokio::time::timeout(STEP_TIMEOUT, channel.wait())
                 .await
@@ -303,8 +267,7 @@ impl<'a> ScpTransfer<'a> {
         }
         let header = header.expect("заголовок найден в цикле");
 
-        // Тело: ровно size байт.
-        use tokio::io::AsyncWriteExt;
+                use tokio::io::AsyncWriteExt;
         let target = if local.is_dir() {
             local.join(&header.name)
         } else {
@@ -333,10 +296,7 @@ impl<'a> ScpTransfer<'a> {
                         .map_err(|e| SshError::Transport(format!("локальный файл: {e}")))?;
                     remaining -= take as u64;
                     if take < data.len() {
-                        // В одном пакете мог приехать хвост тела вместе
-                        // со следующей командой (0x00-ack): лишнее — в
-                        // остаток, read_ack прочитает его первым.
-                        leftover.extend_from_slice(&data[take..]);
+                                                                                                leftover.extend_from_slice(&data[take..]);
                     }
                 }
                 Some(ChannelMsg::Eof) => continue,
@@ -348,18 +308,13 @@ impl<'a> ScpTransfer<'a> {
                 Some(_) => continue,
             }
         }
-        // Хвостовое подтверждение: сервер шлёт 0x00 (возможно — в том
-        // же пакете, что хвост тела), мы отвечаем 0x00.
-        self.read_ack_from(&mut channel, &leftover).await?;
+                        self.read_ack_from(&mut channel, &leftover).await?;
         channel.data(std::io::Cursor::new([0u8])).await?;
         dbg("download: готово");
         let _ = channel.close().await;
 
         if preserve {
-            // set_times по mtime/atime на Windows требует filetime-крейт
-            // — не тащим: время чуть собьётся, допустимо (права на unix
-            // ставятся из заголовка).
-            #[cfg(unix)]
+                                                #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = tokio::fs::set_permissions(

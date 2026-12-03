@@ -1,7 +1,3 @@
-//! Режимы терминала — порт pyte.modes.
-//!
-//! Приватные режимы в ядре хранятся сдвинутыми на 5 (как pyte:
-//! `private=True` из Stream означает `mode << 5`).
 
 pub const LNM: u32 = 20;
 pub const IRM: u32 = 4;

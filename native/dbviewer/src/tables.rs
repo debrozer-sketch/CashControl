@@ -1,5 +1,3 @@
-//! tables_panel.py (+ W3/W12: смена базы синхронизирует консоль, ответы
-//! загрузок защищены счётчиками поколений).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -50,8 +48,7 @@ impl App {
         self.load_tables();
     }
 
-    /// Смена базы: список таблиц, консоль, комплитер и метка следуют за ней (W3).
-    pub fn db_selected(self: &Rc<Self>, db: String) {
+        pub fn db_selected(self: &Rc<Self>, db: String) {
         if db.is_empty() {
             return;
         }
@@ -87,7 +84,7 @@ impl App {
             },
             move |app, res| {
                 if app.st.borrow().tables_gen != gen {
-                    return; // ответ прежней базы/запроса (W12)
+                    return;
                 }
                 match res {
                     Ok(items) => {
@@ -103,8 +100,7 @@ impl App {
         s.tables_jobs.push(h);
     }
 
-    /// Список таблиц (только r/p) с заголовком-счётчиком.
-    pub fn apply_tables_search(&self) {
+        pub fn apply_tables_search(&self) {
         let q = self.ui().get_tables_search().trim().to_lowercase();
         let mut s = self.st.borrow_mut();
         let mut shown: Vec<(String, String)> = s
@@ -143,16 +139,14 @@ impl App {
     }
 
     fn shown_at(&self, i: i32) -> Option<(String, String)> {
-        // элемент 0 — заголовок группы
-        let s = self.st.borrow();
+                let s = self.st.borrow();
         if i < 1 {
             return None;
         }
         s.shown.get(i as usize - 1).cloned()
     }
 
-    /// Одиночный клик: мгновенный отклик + отложенная (220 мс) загрузка свойств.
-    pub fn table_clicked(self: &Rc<Self>, i: i32) {
+        pub fn table_clicked(self: &Rc<Self>, i: i32) {
         let Some((name, kind)) = self.shown_at(i) else {
             return;
         };
@@ -208,7 +202,7 @@ impl App {
             },
             move |app, res| {
                 if app.st.borrow().info_gen != gen {
-                    return; // устаревший ответ
+                    return;
                 }
                 let ui = app.ui();
                 ui.set_info_loading(false);

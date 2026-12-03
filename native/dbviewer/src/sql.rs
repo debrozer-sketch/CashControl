@@ -1,5 +1,3 @@
-//! Порт sql.py: каталог запросов, билдеры WHERE, загрузка страницы,
-//! экспорт, вставка CSV.
 
 use regex::Regex;
 use std::sync::OnceLock;
@@ -9,7 +7,6 @@ use crate::db::{Conn, DbError, DbResult};
 use crate::format::{py_float, qi, qtable};
 use crate::value::{CellValue, CellValueExt};
 
-// ---------- каталог запросов (дословно из sql.py) ----------
 
 pub const SQL_DATABASES: &str =
     "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1";
@@ -34,7 +31,6 @@ pub const SQL_COMPLETION: &str = "SELECT n.nspname,c.relname,a.attname FROM pg_c
     JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
     WHERE n.nspname NOT IN ('pg_catalog','information_schema')
       AND c.relkind IN ('r','p','v','m') ORDER BY 1,2,a.attnum";
-/// Свойства таблицы для блока «О таблице» (tables_panel._load_info).
 pub const SQL_TABLE_INFO: &str = "SELECT c.reltuples::bigint,\
  pg_size_pretty(pg_total_relation_size(c.oid)), \
  COALESCE(obj_description(c.oid, 'pg_class'), '') \
@@ -69,26 +65,20 @@ pub fn ident(name: &str) -> String {
     qi(name)
 }
 
-/// `_pg_type`: format_type-строка как цель явного каста `($n::text)::T`.
 pub fn pg_type(t: &str) -> &str {
     t
 }
 
-// ---------- литералы ----------
 
-/// Литерал значения фильтра/поиска.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
     Null,
     Bool(bool),
-    /// целое в каноническом виде (произвольной длины)
-    Int(String),
+        Int(String),
     Float(f64),
     Str(String),
 }
 
-/// `_literal`. Бэкслеши больше не молчаливо искажаются при
-/// `standard_conforming_strings=off` (D-LIT): строка с `\` уходит как E'…'.
 pub fn literal(v: &Lit) -> String {
     match v {
         Lit::Null => "NULL".into(),
@@ -108,18 +98,14 @@ pub fn str_literal(s: &str) -> String {
     }
 }
 
-// ---------- серверный фильтр ----------
 
 fn ident_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"^[\p{L}_][\p{L}\p{N}_$]*").unwrap())
 }
 
-/// `_split`: разбивка по запятым вне одинарных кавычек.
 pub fn split(text: &str) -> Vec<String> {
-    // В python запятые внутри скобок тоже разбивали условие, и `IN (1, 2)`
-    // никогда не работал; здесь скобки учитываются.
-    let (mut parts, mut cur, mut in_q, mut depth) = (vec![], String::new(), false, 0i32);
+            let (mut parts, mut cur, mut in_q, mut depth) = (vec![], String::new(), false, 0i32);
     for ch in text.chars() {
         if ch == '\'' {
             in_q = !in_q;
@@ -154,7 +140,6 @@ fn norm_int(s: &str) -> String {
     }
 }
 
-/// `_parse_literal`.
 pub fn parse_literal(raw: &str) -> Result<Lit, String> {
     static INT: OnceLock<Regex> = OnceLock::new();
     static FLT: OnceLock<Regex> = OnceLock::new();
@@ -168,8 +153,7 @@ pub fn parse_literal(raw: &str) -> Result<Lit, String> {
         return Ok(Lit::Str(s[1..s.len() - 1].replace("''", "'")));
     }
     if s.starts_with('\'') && s.len() == 1 {
-        // python: s[1:-1] от одиночной кавычки = ''
-        return Ok(Lit::Str(String::new()));
+                return Ok(Lit::Str(String::new()));
     }
     match s.to_uppercase().as_str() {
         "NULL" => return Ok(Lit::Null),
@@ -188,7 +172,6 @@ pub fn parse_literal(raw: &str) -> Result<Lit, String> {
     Ok(Lit::Str(s.to_string()))
 }
 
-/// `_build_where`: `id > 10, name LIKE 'A%'` -> AND-цепочка.
 pub fn build_where(filter_text: &str, columns: &[DbCol]) -> Result<String, String> {
     static OP: OnceLock<Regex> = OnceLock::new();
     let op_re =
@@ -270,7 +253,6 @@ pub fn build_where(filter_text: &str, columns: &[DbCol]) -> Result<String, Strin
     Ok(parts.join(" AND "))
 }
 
-/// `_search_where`: подстрочный ILIKE по всем/одной колонке через `::text`.
 pub fn search_where(text: &str, columns: &[DbCol], only_col: Option<&str>) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -301,7 +283,6 @@ pub fn search_where(text: &str, columns: &[DbCol], only_col: Option<&str>) -> Op
     Some(format!("({})", parts.join(" OR ")))
 }
 
-/// Быстрые фильтры.
 pub fn quick_empty_where(columns: &[DbCol], only_col: Option<&str>) -> Option<String> {
     let names: Vec<&str> = match only_col {
         Some(c) => vec![c],
@@ -350,7 +331,6 @@ pub fn quick_where(q: Option<Quick>, columns: &[DbCol], only_col: Option<&str>) 
     }
 }
 
-/// Условия фильтр + поиск + quick, склеенные через AND (как в `_load_page`).
 pub fn combine_where(
     filter_text: &str,
     search_text: &str,
@@ -391,16 +371,13 @@ impl Order {
     }
 }
 
-/// Сортировка запроса страницы: обычная или заполнитель «первый PK DESC».
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageOrder {
     None,
     By(Order),
-    /// `('__pk__', 'DESC')` — «Последние 20»
-    LastByPk,
+        LastByPk,
 }
 
-/// `_sel_query`.
 pub fn sel_query(
     schema: &str,
     table: &str,
@@ -429,9 +406,7 @@ pub fn sel_query(
     q
 }
 
-// ---------- мета и страница ----------
 
-/// `_load_meta`.
 pub fn load_meta(conn: &Conn, schema: &str, table: &str) -> DbResult<Meta> {
     if conn.cancelled() {
         return Err(DbError("отменено".into()));
@@ -486,11 +461,9 @@ pub struct Page {
     pub truncated: bool,
 }
 
-/// `_load_page`.
 pub fn load_page(conn: &Conn, req: &PageRequest) -> DbResult<Page> {
     let meta = load_meta(conn, &req.schema, &req.table)?;
-    // «Последние 20»: первый PK в обратную сторону (PK становится известен тут)
-    let order: Option<Order> = match &req.order {
+        let order: Option<Order> = match &req.order {
         PageOrder::None => None,
         PageOrder::By(o) => Some(o.clone()),
         PageOrder::LastByPk => meta.pk.first().map(|c| Order {
@@ -506,9 +479,7 @@ pub fn load_page(conn: &Conn, req: &PageRequest) -> DbResult<Page> {
         &meta.columns,
     )
     .map_err(DbError)?;
-    // «Все» читает не больше потолка + 1 строка (чтобы честно узнать усечение),
-    // а не всю таблицу в память.
-    let fetch_limit = req.limit.or(Some(MAX_TABLE_ROWS as i64 + 1));
+            let fetch_limit = req.limit.or(Some(MAX_TABLE_ROWS as i64 + 1));
     let sql = sel_query(
         &req.schema,
         &req.table,
@@ -545,17 +516,13 @@ pub fn load_page(conn: &Conn, req: &PageRequest) -> DbResult<Page> {
     })
 }
 
-// ---------- запись (UPDATE / DELETE / INSERT) ----------
 
 #[derive(Clone, Debug)]
 pub struct RowUpdate {
-    /// значения PK строки (параметры), порядок = meta.pk
-    pub key: Vec<Option<String>>,
-    /// (индекс колонки, параметр)
-    pub cells: Vec<(usize, Option<String>)>,
+        pub key: Vec<Option<String>>,
+        pub cells: Vec<(usize, Option<String>)>,
 }
 
-/// UPDATE/DELETE построчно, **в одной транзакции** (U-D9): либо всё, либо ничего.
 pub fn run_updates(
     conn: &Conn,
     schema: &str,
@@ -663,13 +630,9 @@ fn finish_tx(conn: &Conn, res: DbResult<u64>) -> DbResult<u64> {
     }
 }
 
-/// Порции вставки: параметров не больше лимита протокола (65535).
 pub const INSERT_BATCH_ROWS: usize = 500;
 const MAX_PARAMS: usize = 60_000;
 
-/// `_insert_batch`: параметризованный многострочный INSERT
-/// (`(($n::text)::T)` вместо инлайн-литералов — снимает D-LIT).
-/// Транзакцией управляет вызывающий (одна на весь импорт, U-D4).
 pub fn insert_batch(
     conn: &Conn,
     qtable_: &str,

@@ -392,7 +392,6 @@ dependencies = [
  "cc-core",
  "cc-crypto",
  "cc-db",
- "cc-info",
  "cc-ssh",
  "serde",
  "serde_json",
@@ -455,10 +454,6 @@ dependencies = [
  "uuid",
  "zeroize",
 ]
-
-[[package]]
-name = "cc-info"
-version = "0.1.0"
 
 [[package]]
 name = "cc-ssh"

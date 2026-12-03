@@ -1,5 +1,3 @@
-//! storage.py: JSON-файлы настроек в каталоге данных.
-//! Чтение — любое исключение молча в default; запись — ошибка в warning.
 
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -39,8 +37,7 @@ impl Settings {
             &Value::Array(h.iter().cloned().map(Value::String).collect()),
         );
     }
-    /// Закладки: порядок вставки сохраняется (имя -> SQL).
-    pub fn bookmarks(&self) -> Vec<(String, String)> {
+        pub fn bookmarks(&self) -> Vec<(String, String)> {
         match load_json(&self.dir, "saved_queries.json") {
             Some(Value::Object(m)) => m
                 .into_iter()
@@ -66,8 +63,7 @@ impl Settings {
         }
     }
     pub fn save_confirm_write(&self, on: bool) {
-        // остальные ключи файла сохраняются
-        let mut m = match load_json(&self.dir, "sql_console.json") {
+                let mut m = match load_json(&self.dir, "sql_console.json") {
             Some(Value::Object(m)) => m,
             _ => Map::new(),
         };

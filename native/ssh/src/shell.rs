@@ -1,10 +1,3 @@
-//! ShellSession: команды через один долгоживущий канал `shell`.
-//!
-//! Кусок 8. dropbear (TinyCore) перестаёт подтверждать открытие
-//! новых каналов после нескольких exec — обход питоновской версии:
-//! один persist-shell, каждая команда рамится токеном, из потока
-//! вычленяется код выхода (порт shell_runner.py 1:1). Рамка мержит
-//! stderr в stdout (`2>&1`) — ShellResult.stderr всегда пуст, как в _3.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -16,31 +9,21 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::session::{Shared, SshError};
 
-/// Результат shell-команды: слитый вывод и код выхода.
 #[derive(Debug, Clone)]
 pub struct ShellRunResult {
     pub stdout: Vec<u8>,
     pub exit_code: i32,
 }
 
-/// Чистые функции рамки: сборка команды и разбор потока. Вынесены из
-/// сессии, чтобы тестировать без живого сервера.
 pub struct ShellFrame;
 
 impl ShellFrame {
-    /// `{ cmd; } 2>&1; printf '\n{token}:%s\n' "$?"` — паритет
-    /// shell_runner.py: stderr слит, код выхода — токен-строкой.
-    pub fn build(token: &str, command: &str) -> String {
+            pub fn build(token: &str, command: &str) -> String {
         format!("{{ {command}; }} 2>&1; printf '\\n{token}:%s\\n' \"$?\"")
     }
 
-    /// Разбор потока: вывод до маркера (без пустой строки-разделителя,
-    /// которую printf начинает с '\n') и код выхода. None — маркера
-    /// в потоке нет (команда ещё работает).
-    pub fn extract(stream: &[u8], token: &[u8]) -> Option<(Vec<u8>, i32)> {
-        // printf начинает строку маркера с '\n' — ищем его вместе с
-        // токеном, чтобы не зацепить чужой вывод с совпадающим текстом.
-        let mut needle = Vec::with_capacity(token.len() + 2);
+                pub fn extract(stream: &[u8], token: &[u8]) -> Option<(Vec<u8>, i32)> {
+                        let mut needle = Vec::with_capacity(token.len() + 2);
         needle.push(b'\n');
         needle.extend_from_slice(token);
         needle.push(b':');
@@ -57,8 +40,6 @@ impl ShellFrame {
     }
 }
 
-/// Долгоживущий shell-канал: run() сериализован, мёртвый канал
-/// пересоздаётся при следующем вызове (паритет _ensure_process).
 pub(crate) struct ShellSession {
     shared: Arc<Shared>,
     channel_limit: Arc<Semaphore>,
@@ -86,12 +67,7 @@ impl ShellSession {
 
     async fn ensure_channel(&self) -> Result<russh::Channel<client::Msg>, SshError> {
         let mut guard = self.channel.lock().await;
-        // Состояние мёртвого канала узнаём только из wait() (russh не
-        // даёт запроса received-eof): Eof/Close в цикле run() чистят
-        // state, а застрявший между командами EOF проявится первым же
-        // чтением — run() вернёт ошибку, следующий пересоздаст канал
-        // (паритет stdout.at_eof() питоновской версии с той же ценой).
-        if let Some(ch) = guard.take() {
+                                                if let Some(ch) = guard.take() {
             return Ok(ch);
         }
         let handle = self
@@ -105,16 +81,11 @@ impl ShellSession {
         let opened = tokio::time::timeout(self.default_timeout, handle.channel_open_session())
             .await
             .map_err(|_| SshError::Disconnected("таймаут открытия shell-канала".into()))??;
-        // Канал без программы: просим shell (паритет create_process _3).
-        // want_reply=false — как в pty.rs; реплай Success иначе вязнет
-        // во внутренней очереди канала и первый data() молчит.
-        opened.request_shell(false).await?;
+                                opened.request_shell(false).await?;
         Ok(opened)
     }
 
-    /// Выполнить команду: рамка, чтение до маркера, таймаут со сбросом
-    /// канала (паритет _abort: следующий run пересоздаст канал).
-    pub(crate) async fn run(
+            pub(crate) async fn run(
         &self,
         command: &str,
         timeout: Option<Duration>,
@@ -132,9 +103,7 @@ impl ShellSession {
         let mut channel = self.ensure_channel().await?;
 
         let frame = ShellFrame::build(&token, command);
-        // Хвостовой '\n' ОБЯЗАТЕЛЕН: shell читает построчно, без него
-        // команда не отправляется (молчание до таймаута).
-        let mut line = frame.into_bytes();
+                        let mut line = frame.into_bytes();
         line.push(b'\n');
         if tokio::time::timeout(effective, channel.data(line.as_slice()))
             .await
@@ -149,8 +118,7 @@ impl ShellSession {
         let token_bytes = token.as_bytes();
         loop {
             if let Some((out, rc)) = ShellFrame::extract(&buf, token_bytes) {
-                // Канал возвращается в state для следующей команды.
-                self.channel.lock().await.replace(channel);
+                                self.channel.lock().await.replace(channel);
                 return Ok(ShellRunResult {
                     stdout: out,
                     exit_code: rc,
@@ -169,9 +137,7 @@ impl ShellSession {
             };
             match msg {
                 Some(ChannelMsg::Data { ref data }) => buf.extend_from_slice(data),
-                // Eof без маркера: shell умер на сервере (паритет
-                // "Интерактивный shell завершился"). Close — то же.
-                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
+                                                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
                     *self.channel.lock().await = None;
                     return Err(SshError::Disconnected("shell-канал закрыт сервером".into()));
                 }

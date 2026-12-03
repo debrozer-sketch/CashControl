@@ -1,11 +1,3 @@
-//! Пользовательские команды касс (конструктор команд v3 → Rust).
-//!
-//! Форматы как в v3 (command_loader.py / command_editor.py):
-//! - `*.toml` — `[command]` + `[[steps]]` (в т.ч. builtin reboot/restart);
-//! - `*.json` — SSH-команды из редактора: последовательный список строк.
-//!
-//! Python-команды v3 сознательно не переносятся: файлы `.py` пропускаются
-//! с записью в лог. Меню команд и редактор работают только с SSH-шагами.
 
 use std::path::{Path, PathBuf};
 
@@ -17,10 +9,8 @@ use crate::logging;
 pub struct Step {
     pub label: String,
     pub command: String,
-    /// Обрыв соединения после шага ожидаем (reboot) — не ошибка.
-    pub ignore_disconnect: bool,
-    /// Неуспешный exit code шага не прерывает команду.
-    pub allow_failure: bool,
+        pub ignore_disconnect: bool,
+        pub allow_failure: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -31,11 +21,9 @@ pub struct Command {
     pub show_output: bool,
     pub timeout: u64,
     pub steps: Vec<Step>,
-    /// Путь исходного файла (для отладки; в UI не показывается).
-    #[allow(dead_code)]
+        #[allow(dead_code)]
     pub source: PathBuf,
-    /// Builtin-команды v3 (TOML в корне commands/) — переживают reload.
-    #[allow(dead_code)]
+        #[allow(dead_code)]
     pub is_builtin: bool,
 }
 
@@ -49,7 +37,6 @@ impl Command {
     }
 }
 
-// ---------- загрузка ----------
 
 #[derive(Deserialize)]
 struct TomlFile {
@@ -92,7 +79,6 @@ fn default_timeout() -> u64 {
     30
 }
 
-/// JSON-формат редактора v3 (command_editor.py to_dict).
 #[derive(Serialize, Deserialize)]
 pub struct JsonCommand {
     pub name: String,
@@ -118,8 +104,6 @@ pub fn commands_dir() -> PathBuf {
     crate::paths::app_root().join("commands")
 }
 
-/// Все команды каталога: TOML + JSON, отсортированы по описанию (паритет
-/// меню v3: sorted by description). .py пропускаются с записью в лог.
 pub fn load_all() -> Vec<Command> {
     let dir = commands_dir();
     let mut out = vec![];
@@ -221,9 +205,7 @@ fn load_json(path: &Path) -> Option<Command> {
     })
 }
 
-// ---------- сохранение (конструктор) ----------
 
-/// Список JSON-файлов редактора: (путь, имя команды).
 pub fn list_json_files() -> Vec<(PathBuf, String)> {
     let dir = commands_dir();
     let mut out = vec![];
@@ -253,8 +235,7 @@ pub fn save_json(cmd: &JsonCommand, original: Option<&Path>) -> Result<PathBuf, 
     }
     let stem = name.replace(' ', "_");
     let target = commands_dir().join(format!("{stem}.json"));
-    // Переименование: старый файл (другое имя или путь) удаляем.
-    if let Some(orig) = original {
+        if let Some(orig) = original {
         if orig != target {
             let _ = std::fs::remove_file(orig);
         }

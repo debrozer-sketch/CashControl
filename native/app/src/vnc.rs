@@ -1,6 +1,3 @@
-//! VNC-сервис вкладки: команда x11vnc (паритет _x11vnc_cmd из
-//! src/cashcontrol/builtin/vnc/vnc_protocol.py), маппинг глубины и
-//! keysym для Slint-событий.
 
 use std::sync::Arc;
 
@@ -11,7 +8,6 @@ use cc_ssh::{GateVerdict, HostKeyDecision, HostKeyGate, SshSession};
 use crate::session::needs_hostkey_prompt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-/// Событие VNC-потока для UI.
 pub enum VncUiEvent {
     Connected {
         width: u16,
@@ -31,16 +27,12 @@ pub enum VncUiEvent {
     Closed,
 }
 
-/// Наложить патчи RFB на RGBA-буфер кадра. Выход за край — клипается.
 pub fn apply_patches(buf: &mut [u8], w: u16, h: u16, patches: &[RectPatch]) {
     for p in patches {
         let pw = p.width.min(w.saturating_sub(p.x));
         let ph = p.height.min(h.saturating_sub(p.y));
         for row in 0..ph {
-            // src — ЛОКАЛЬНЫЕ координаты патча (без p.y!): p.y в src
-            // ломал длину и молча пропускал копирование любого патча
-            // с y>0 — картинка замирала на последнем полном кадре.
-            let src = row as usize * p.width as usize * 4;
+                                                let src = row as usize * p.width as usize * 4;
             let dst = ((p.y + row) as usize * w as usize + p.x as usize) * 4;
             let n = pw as usize * 4;
             if p.rgba.len() >= src + n && buf.len() >= dst + n {
@@ -118,8 +110,6 @@ struct ExternalRunArgs<'a> {
     stop_rx: &'a mut UnboundedReceiver<()>,
 }
 
-/// Запустить VNC-сервис вкладки: SSH-подъём x11vnc + RFB-насос кадров.
-/// Возвращает (команды, события в UI, стоп). Все каналы неблокирующие.
 pub fn spawn_vnc(
     host: String,
     vnc_port: u16,
@@ -180,8 +170,7 @@ async fn run_session(args: VncSessionArgs<'_>) {
         "Поднимаем x11vnc…".into(),
     ));
 
-    // 1) Своя короткая SSH-сессия: поднять x11vnc.
-    let (events, _ev_rx) = cc_ssh::EventBus::new(1);
+        let (events, _ev_rx) = cc_ssh::EventBus::new(1);
     let ssh = SshSession::new(
         host.clone(),
         ssh_cfg.ssh_port,
@@ -208,9 +197,7 @@ async fn run_session(args: VncSessionArgs<'_>) {
             return;
         }
     }
-    // Если сервер уже поднят другой нашей сессией — не перезапускаем
-    // (killall оборвёт живого клиента), встроенный просто подключится.
-    let server_cmd = if start_server {
+            let server_cmd = if start_server {
         x11vnc_cmd(vnc_port)
     } else {
         "true".to_string()
@@ -231,10 +218,9 @@ async fn run_session(args: VncSessionArgs<'_>) {
             return;
         }
     }
-    drop(ssh); // SSH-канал больше не нужен, RFB — прямое соединение.
+    drop(ssh);
 
-    // 2) RFB-сессия ядра.
-    let mut handle = None;
+        let mut handle = None;
     let mut last_err = String::new();
     for _ in 0..10 {
         match vnc::spawn(&host, vnc_port, depth_from_code(depth_code)).await {
@@ -320,8 +306,6 @@ async fn run_session(args: VncSessionArgs<'_>) {
 
 use std::time::Duration;
 
-/// Команда запуска x11vnc на порту. Порт подставляется: и встроенный
-/// просмотр, и внешний клиент идут на один порт. Паритет python.
 pub fn x11vnc_cmd(port: u16) -> String {
     format!(
         "X11VNC=$(which x11vnc 2>/dev/null \
@@ -335,7 +319,6 @@ pub fn x11vnc_cmd(port: u16) -> String {
     )
 }
 
-/// Код кнопки глубины UI → формат ядра.
 pub fn depth_from_code(code: i32) -> Depth {
     match code {
         0 => Depth::Bpp8,
@@ -344,20 +327,19 @@ pub fn depth_from_code(code: i32) -> Depth {
     }
 }
 
-/// Slint KeyEvent.text → X keysym. Базовый набор: latin-1 и служебные.
 pub fn keysym_for(text: &str) -> u32 {
     match text {
-        "\r" | "\n" => 0xFF0D, // Return
-        "\u{8}" => 0xFF08,     // BackSpace
-        "\t" => 0xFF09,        // Tab
-        "\u{1b}" => 0xFF1B,    // Escape
-        "\u{7f}" => 0xFFFF,    // Delete
-        "\u{1b}[A" => 0xFF52,  // Up
-        "\u{1b}[B" => 0xFF54,  // Down
-        "\u{1b}[C" => 0xFF53,  // Right
-        "\u{1b}[D" => 0xFF51,  // Left
-        "\u{1b}[H" => 0xFF50,  // Home
-        "\u{1b}[F" => 0xFF57,  // End
+        "\r" | "\n" => 0xFF0D,
+        "\u{8}" => 0xFF08,
+        "\t" => 0xFF09,
+        "\u{1b}" => 0xFF1B,
+        "\u{7f}" => 0xFFFF,
+        "\u{1b}[A" => 0xFF52,
+        "\u{1b}[B" => 0xFF54,
+        "\u{1b}[C" => 0xFF53,
+        "\u{1b}[D" => 0xFF51,
+        "\u{1b}[H" => 0xFF50,
+        "\u{1b}[F" => 0xFF57,
         other => {
             let mut chars = other.chars();
             match (chars.next(), chars.next()) {
@@ -377,9 +359,6 @@ pub fn keysym_for(text: &str) -> u32 {
     }
 }
 
-/// Внешний клиент VNC: настроенный путь (programs.vnc_client_path) или
-/// поиск в soft/ (vncviewer_new, vncviewer; case-insensitive, ± .exe).
-/// Паритет open_client из vnc_preview.py.
 pub fn resolve_vnc_client() -> Option<std::path::PathBuf> {
     let explicit = crate::config::load()
         .programs
@@ -406,9 +385,6 @@ pub fn resolve_vnc_client() -> Option<std::path::PathBuf> {
     found
 }
 
-/// Внешний клиент: поднять x11vnc на кассе, запустить exe ip:port.
-/// Отдельный от run_session поток: без встроенного RFB-насоса.
-/// Close/stop убивают процесс клиента.
 pub fn spawn_vnc_external(
     exe: std::path::PathBuf,
     host: String,
@@ -462,9 +438,7 @@ async fn external_run(args: ExternalRunArgs<'_>) {
         io,
         stop_rx,
     } = args;
-    // Паритет python _ensure_x11vnc: если встроенный просмотр уже в
-    // сессии — сервер на кассе наш, перезапуск оборвёт картинку.
-    if !start_server {
+            if !start_server {
         return spawn_client_only(exe, host, vnc_port, io, stop_rx).await;
     }
     io.send(VncUiEvent::State(
@@ -505,9 +479,7 @@ async fn external_run(args: ExternalRunArgs<'_>) {
         io.send(VncUiEvent::Closed);
         return;
     }
-    // Ждать, пока сервер начнёт слушать: клиент, запущенный сразу, не
-    // подключится. Поллинг через SSH, паритет _port_listening из python.
-    let check = format!("netstat -ltn 2>/dev/null | grep -q ':{vnc_port} '");
+            let check = format!("netstat -ltn 2>/dev/null | grep -q ':{vnc_port} '");
     let mut ready = false;
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -530,8 +502,7 @@ async fn external_run(args: ExternalRunArgs<'_>) {
         return;
     }
 
-    // x11vnc после открытия порта ещё несколько секунд инициализирует fb.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     spawn_client_only(exe, host, vnc_port, io, stop_rx).await;
     io.send(VncUiEvent::Closed);
 }
@@ -550,9 +521,7 @@ async fn spawn_client_only(
     let vnc_cfg = crate::config::load();
     let preview = vnc_cfg.vnc_preview;
     let addr = format!("{host}:{vnc_port}");
-    // Свежий x11vnc отдаёт экран не сразу: подключившийся раньше клиент
-    // штатно выходит (exit 0). Одна повторная попытка покрывает паузу.
-    for attempt in 0..2 {
+            for attempt in 0..2 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
@@ -576,9 +545,7 @@ async fn spawn_client_only(
         };
         let pid = c.id();
         io.send(VncUiEvent::State("connected".into(), String::new()));
-        // Ждём закрытия вкладки/отключения; ранний штатный выход клиента —
-        // повод для повторной попытки.
-        let mut early_exit = false;
+                        let mut early_exit = false;
         loop {
             if let Ok(Some(st)) = c.try_wait() {
                 crate::vnc::dbg_log(&format!("[vnc-ext] client {pid} exited: {st}"));
@@ -597,7 +564,6 @@ async fn spawn_client_only(
     }
 }
 
-/// Диагностический лог в файл (stderr через pwsh redirect буферизуется).
 pub fn dbg_log(msg: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("cc-app-dbg.log");
@@ -652,8 +618,7 @@ mod tests {
             }],
         );
         assert_eq!(&buf[4..8], &[1, 2, 3, 4]);
-        // Патч за правым краем — клипается, паники нет.
-        apply_patches(
+                apply_patches(
             &mut buf,
             4,
             2,
@@ -665,16 +630,12 @@ mod tests {
                 rgba: vec![9; 5 * 2 * 4],
             }],
         );
-        // Строка 1, колонка 0 — не затронута (клип по x).
-        assert_eq!(&buf[16..20], &[0, 0, 0, 0]);
+                assert_eq!(&buf[16..20], &[0, 0, 0, 0]);
     }
 
     #[test]
-    // Регрессия: src патча — ЛОКАЛЬНЫЕ координаты; p.y в src ломал
-    // длину и молча пропускал копирование патчей с y>0.
-    fn test_apply_patches_nonzero_y() {
-        // Буфер 2x2; патч 1x2 в (0,1).
-        let mut buf = vec![0u8; 2 * 2 * 4];
+            fn test_apply_patches_nonzero_y() {
+                let mut buf = vec![0u8; 2 * 2 * 4];
         apply_patches(
             &mut buf,
             2,
@@ -687,10 +648,8 @@ mod tests {
                 rgba: vec![7, 8, 9, 255, 5, 6, 7, 8],
             }],
         );
-        // Нижняя строка, колонка 0 — первый пиксель патча.
-        assert_eq!(&buf[8..12], &[7, 8, 9, 255]);
-        // Клип по высоте: второй пиксель патча за кадром, колонка 1 не тронута.
-        assert_eq!(&buf[12..16], &[0, 0, 0, 0]);
+                assert_eq!(&buf[8..12], &[7, 8, 9, 255]);
+                assert_eq!(&buf[12..16], &[0, 0, 0, 0]);
     }
 
     #[test]
@@ -704,8 +663,7 @@ mod tests {
         assert_eq!(keysym_for("\t"), 0xFF09);
         assert_eq!(keysym_for("\u{1b}"), 0xFF1B);
         assert_eq!(keysym_for("\u{1b}[A"), 0xFF52);
-        // Символы вне latin-1 — с флагом 0x01000000 (паритет python).
-        assert_eq!(keysym_for("ё"), 0x0100_0000 | 0x451);
+                assert_eq!(keysym_for("ё"), 0x0100_0000 | 0x451);
         assert_eq!(keysym_for(""), 0);
         assert_eq!(keysym_for("ab"), 0);
     }

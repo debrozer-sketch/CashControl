@@ -1,6 +1,3 @@
-//! Контроллер окна (widget.py): подключение, вкладки, консоль-складка,
-//! диалоги-оверлеи, уведомления, закрытие. Остальное — в panel/tables/
-//! console_ui/csv_dlg (всё это `impl App`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,13 +18,11 @@ use crate::sql::{Meta, Order, Quick, SQL_DATABASES};
 use crate::value::CellValueExt;
 use crate::{MenuEntry, TabInfo, TableItem, Toast, ViewerWindow};
 
-// уровни уведомлений (feedback.notify / Level)
 pub const INFO: i32 = 0;
 pub const SUCCESS: i32 = 1;
 pub const WARNING: i32 = 2;
 pub const ERROR: i32 = 3;
 
-/// Запись аудита (`audit_log`): хост подключает свой журнал.
 #[derive(Clone, Debug)]
 pub struct AuditEvent {
     pub action_type: String,
@@ -38,15 +33,13 @@ pub struct AuditEvent {
 }
 pub type AuditFn = Arc<dyn Fn(AuditEvent) + Send + Sync>;
 
-/// Параметры подключения и хоста (`PostgresToolWindow.__init__`).
 pub struct ViewerParams {
     pub host: String,
     pub port: u16,
     pub user: String,
     pub passwords: Vec<String>,
     pub database: Option<String>,
-    /// каталог настроек (`get_data_dir()`)
-    pub data_dir: PathBuf,
+        pub data_dir: PathBuf,
     pub audit: Option<AuditFn>,
 }
 
@@ -59,7 +52,6 @@ pub(crate) fn app_by_id(id: u64) -> Option<Rc<App>> {
     APPS.with(|m| m.borrow().get(&id).and_then(Weak::upgrade))
 }
 
-/// Вкладка = `_DataPanel`.
 pub struct Tab {
     pub id: u64,
     pub database: String,
@@ -76,8 +68,7 @@ pub struct Tab {
     pub total: i64,
     pub truncated: bool,
     pub size_idx: usize,
-    // состояние контролов (восстанавливается при переключении вкладок)
-    pub filter_edit: String,
+        pub filter_edit: String,
     pub search_edit: String,
     pub search_cols: Vec<String>,
     pub search_col_idx: usize,
@@ -105,7 +96,7 @@ pub struct CsvDlg {
     pub tab_id: u64,
     pub rows: Vec<Vec<String>>,
     pub ncols: usize,
-    pub mapping: Vec<usize>, // индекс цели: 0 = пропустить, i+1 = колонка i
+    pub mapping: Vec<usize>,
 }
 
 pub type Cont = Box<dyn FnOnce(&Rc<App>)>;
@@ -121,8 +112,7 @@ pub struct State {
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub next_tab_id: u64,
-    // левая панель
-    pub tables_db: String,
+        pub tables_db: String,
     pub schema: String,
     pub tables: Vec<(String, String)>,
     pub shown: Vec<(String, String)>,
@@ -130,8 +120,7 @@ pub struct State {
     pub info_gen: u64,
     pub info_target: Option<(String, String)>,
     pub tables_jobs: Vec<JobHandle>,
-    // консоль
-    pub hist: History,
+        pub hist: History,
     pub bookmarks: Vec<(String, String)>,
     pub confirm_write: bool,
     pub console_job: Option<JobHandle>,
@@ -144,8 +133,7 @@ pub struct State {
     pub result_cols: Vec<String>,
     pub result_rows: Vec<Vec<crate::value::CellValue>>,
     pub completion_gen: u64,
-    // диалоги
-    pub confirm_cont: Option<Cont>,
+        pub confirm_cont: Option<Cont>,
     pub input_cont: Option<InputCont>,
     pub cell_text: String,
     pub menu: MenuCtx,
@@ -256,8 +244,7 @@ impl App {
         let _ = hist;
     }
 
-    /// Запуск после показа окна (`QTimer.singleShot(0, self._connect)`).
-    pub fn start(self: &Rc<Self>) {
+        pub fn start(self: &Rc<Self>) {
         let id = self.id;
         slint::Timer::single_shot(Duration::ZERO, move || {
             if let Some(a) = app_by_id(id) {
@@ -266,7 +253,6 @@ impl App {
         });
     }
 
-    // ---------- фоновые задачи ----------
 
     pub fn spawn<T, W, F>(self: &Rc<Self>, database: Option<String>, work: W, then: F) -> JobHandle
     where
@@ -296,7 +282,6 @@ impl App {
         }
     }
 
-    // ---------- уведомления / busy ----------
 
     pub fn notify(&self, text: &str, level: i32) {
         self.toasts.push(Toast {
@@ -329,7 +314,6 @@ impl App {
         self.ui().set_busy(on);
     }
 
-    // ---------- подключение ----------
 
     pub fn connect(self: &Rc<Self>) {
         {
@@ -383,8 +367,7 @@ impl App {
         self.notify(&format!("Подключено: {db} ({ver})"), SUCCESS);
     }
 
-    /// Учётные данные (логин, адрес) нигде не показываются: окно видно в записи экрана.
-    pub fn update_conn_label(&self) {
+        pub fn update_conn_label(&self) {
         let s = self.st.borrow();
         let ver = s
             .server_version
@@ -398,10 +381,7 @@ impl App {
         ui.set_conn_label("".into());
     }
 
-    /// Кнопка SYNC: при живом соединении — обновить список таблиц, иначе —
-    /// переподключиться (исправление W2: из тупика после неудачи был выход
-    /// только перезапуском).
-    pub fn refresh_clicked(self: &Rc<Self>) {
+                pub fn refresh_clicked(self: &Rc<Self>) {
         let connected = self.st.borrow().connected;
         if connected {
             self.load_tables();
@@ -410,7 +390,6 @@ impl App {
         }
     }
 
-    // ---------- вкладки ----------
 
     pub fn render_tabs(&self) {
         let s = self.st.borrow();
@@ -439,8 +418,7 @@ impl App {
                 .position(|t| t.database == database && t.schema == schema && t.table == table)
         };
         if let Some(i) = existing {
-            // уже открыта — просто активируем (без перезагрузки, W11/S1)
-            self.activate_tab(i);
+                        self.activate_tab(i);
             return;
         }
         let id;
@@ -514,8 +492,7 @@ impl App {
             let Some(i) = s.tabs.iter().position(|t| t.id == id) else {
                 return;
             };
-            // shutdown() панели ДО удаления
-            let tab = s.tabs.remove(i);
+                        let tab = s.tabs.remove(i);
             for j in tab.jobs.iter().chain(tab.cur_job.iter()) {
                 j.cancel();
             }
@@ -534,7 +511,6 @@ impl App {
         self.render_panel();
     }
 
-    // ---------- консоль-складка ----------
 
     pub fn toggle_console(&self) {
         let ui = self.ui();
@@ -544,10 +520,8 @@ impl App {
         }
     }
 
-    // ---------- диалоги-оверлеи ----------
 
-    /// `feedback.confirm`: асинхронно; `then` вызывается только при согласии.
-    pub fn ask_confirm(
+        pub fn ask_confirm(
         self: &Rc<Self>,
         title: &str,
         text: &str,
@@ -572,8 +546,7 @@ impl App {
                 c(self);
             }
         } else {
-            // отказ: контролы возвращаются к применённому состоянию
-            self.render_panel();
+                        self.render_panel();
         }
     }
 
@@ -637,10 +610,8 @@ impl App {
         }
     }
 
-    // ---------- закрытие ----------
 
-    /// `shutdown()`: отмена всех задач (параллельно, без ожидания — W4/P14).
-    pub fn shutdown(&self) {
+        pub fn shutdown(&self) {
         let mut s = self.st.borrow_mut();
         s.closing = true;
         s.busy = 0;
@@ -661,8 +632,7 @@ impl App {
         }
     }
 
-    /// Закрытие окна. Несохранённые правки спрашиваются (исправление W10).
-    pub fn request_close(self: &Rc<Self>) -> slint::CloseRequestResponse {
+        pub fn request_close(self: &Rc<Self>) -> slint::CloseRequestResponse {
         let dirty = self.st.borrow().tabs.iter().any(|t| t.grid.dirty());
         if !dirty {
             self.shutdown();

@@ -1,4 +1,3 @@
-//! csv_import.py + data_panel.import_csv: диалог и импорт.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -13,8 +12,7 @@ use crate::sql::{insert_batch, INSERT_BATCH_ROWS};
 use crate::{MapRow, PrevRow};
 
 impl App {
-    /// `import_csv`: гард на мету и PK, затем подтверждение потери правок.
-    pub fn import_csv(self: &Rc<Self>) {
+        pub fn import_csv(self: &Rc<Self>) {
         let Some(id) = self.active_id() else { return };
         let ok = self
             .with_tab(id, |t| t.meta.as_ref().is_some_and(|m| !m.pk.is_empty()))
@@ -75,10 +73,7 @@ impl App {
         }
     }
 
-    /// `_load_preview`: превью (потоково) + перестройка маппинга.
-    /// `rebuild_map` = false сохраняет выбор пользователя (изменилось только
-    /// не влияющее на структуру).
-    pub fn csv_refresh(self: &Rc<Self>, rebuild_map: bool) {
+                pub fn csv_refresh(self: &Rc<Self>, rebuild_map: bool) {
         let _ = rebuild_map;
         let ui = self.ui();
         let path = ui.get_csv_path().trim().to_string();
@@ -109,8 +104,7 @@ impl App {
             } else {
                 format!("колонка {}", c + 1)
             };
-            // автоподбор только при заголовках (перестраивается при смене — фикс D1)
-            let t = if header {
+                        let t = if header {
                 auto_map(&src, &targets).map(|i| i + 1).unwrap_or(0)
             } else {
                 0
@@ -146,8 +140,7 @@ impl App {
         self.csv_validate();
     }
 
-    /// Валидация маппинга (D7): кнопка активна только при корректном выборе.
-    fn csv_validate(&self) {
+        fn csv_validate(&self) {
         let ui = self.ui();
         let (ncols, map) = {
             let s = self.st.borrow();
@@ -243,8 +236,7 @@ impl App {
         let h = self.spawn(
             Some(db),
             move |c: &Conn| {
-                // одна транзакция на весь импорт (U-D4): либо всё, либо ничего
-                c.batch_execute("BEGIN")?;
+                                c.batch_execute("BEGIN")?;
                 let r = (|| -> Result<usize, DbError> {
                     let mut batch: Vec<Vec<Option<String>>> = vec![];
                     let mut inserted = 0usize;

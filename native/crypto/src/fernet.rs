@@ -1,9 +1,3 @@
-//! Fernet (кусочек 9): байт-в-байт паритет cryptography.fernet.
-//!
-//! Ключ 32 байта (urlsafe-base64 без паддинга): key[..16] — HMAC-SHA256,
-//! key[16..] — AES-128. Токен: `0x80 || ts(u64 be) || IV(16) ||
-//! AES-CBC(PKCS7) || HMAC-SHA256`, всё urlsafe-base64 без паддинга.
-//! decrypt без TTL — timestamp не проверяется (python ttl не передаёт).
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -28,8 +22,6 @@ pub enum FernetError {
     TooShort,
 }
 
-/// base64url без паддинга; cryptography шлёт токены и ключи С '=' —
-/// паддинг обрезается при разборе (паритет: принимаем оба варианта).
 fn b64_decode(s: &str) -> Result<Vec<u8>, FernetError> {
     URL_SAFE_NO_PAD
         .decode(s.trim().trim_end_matches('='))
@@ -42,8 +34,7 @@ pub struct Fernet {
 }
 
 impl Fernet {
-    /// Ключ — urlsafe-base64 (32 байта; cryptography пишет с '=').
-    pub fn new(key: &str) -> Result<Fernet, FernetError> {
+        pub fn new(key: &str) -> Result<Fernet, FernetError> {
         let raw = b64_decode(key)?;
         if raw.len() != 32 {
             return Err(FernetError::Malformed);
@@ -73,8 +64,7 @@ impl Fernet {
         self.encrypt_at_time(plaintext, now)
     }
 
-    /// Тело шифрования с явным ts — детерминизм в тестах.
-    pub fn encrypt_at_time(&self, plaintext: &[u8], ts: u64) -> String {
+        pub fn encrypt_at_time(&self, plaintext: &[u8], ts: u64) -> String {
         let mut iv = [0u8; 16];
         getrandom_fill(&mut iv);
 
@@ -91,8 +81,7 @@ impl Fernet {
 
         let mut token_bytes = body;
         token_bytes.extend_from_slice(&mac);
-        // Паддинг как у cryptography (urlsafe_b64encode с '=').
-        let mut token = URL_SAFE_NO_PAD.encode(&token_bytes);
+                let mut token = URL_SAFE_NO_PAD.encode(&token_bytes);
         while token.len() % 4 != 0 {
             token.push('=');
         }
@@ -101,8 +90,7 @@ impl Fernet {
 
     pub fn decrypt(&self, token: &str) -> Result<Vec<u8>, FernetError> {
         let bytes = b64_decode(token)?;
-        // Минимум: 1 версия + 8 ts + 16 IV + 16 (блок AES) + 32 HMAC.
-        if bytes.len() < 73 {
+                if bytes.len() < 73 {
             return Err(FernetError::TooShort);
         }
         if bytes[0] != 0x80 {
@@ -123,9 +111,6 @@ impl Fernet {
     }
 }
 
-/// Свежий ключ: OsRng 32 байта → urlsafe-base64 С паддингом (44
-/// символа с '='), как cryptography.fernet.generate_key: её
-/// конструктор требует ровно 44 символа с '='.
 pub fn generate_key() -> String {
     let mut raw = [0u8; 32];
     getrandom_fill(&mut raw);
@@ -136,8 +121,6 @@ pub fn generate_key() -> String {
     out
 }
 
-/// Случайные байты: RtlGenRandom (SystemFunction036) через ntdll —
-/// та же криптопровайдерная база, что и DPAPI, без нового крейта.
 fn getrandom_fill(buf: &mut [u8]) {
     #[link(name = "advapi32")]
     unsafe extern "system" {
@@ -146,8 +129,7 @@ fn getrandom_fill(buf: &mut [u8]) {
     if buf.is_empty() {
         return;
     }
-    // TRUE = 1; фолбэк на ts-микс невозможен: случайность криптографическая.
-    let ok =
+        let ok =
         unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32) };
     assert_eq!(ok, 1, "RtlGenRandom failed");
 }

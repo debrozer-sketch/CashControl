@@ -1,17 +1,3 @@
-//! RFB-клиент VNC (vnc_preview.py 3.x, воссоздание на Rust).
-//!
-//! Протокол: только RFB 3.x, аутентификация None, кодирования
-//! Raw + CopyRect + DesktopSize (как в 3.x — остальное не анонсируется,
-//! незапрошенное кодирование = ошибка кадрирования). Кадровый буфер
-//! живёт здесь; наружу — RGBA-снимок (формат rgba8888).
-//!
-//! Глубины цвета — пресеты 3.x: 8 бит (индексированная палитра сервера),
-//! 16 бит (RGB565), 32 бита (True Color, little-endian BGRX на проводе).
-//!
-//! Чтение и запись разделены (RfbReader/RfbWriter над половинками
-//! TcpStream): чтение сообщения сервера — атомарная операция, которую
-//! нельзя отменять посреди (потеря байтов = десинхронизация кадрирования,
-//! на живой кассе проявлялась как «незапрошенное кодирование -1»).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -29,7 +15,6 @@ mod tests;
 
 pub use session::{spawn, Cmd, SessionHandle};
 
-/// Максимальный размер кадра: 64M пикселей ≈ 244 MiB RGBA (3.x).
 pub const MAX_FRAMEBUFFER_PIXELS: u64 = 64_000_000;
 const MAX_SERVER_TEXT: u64 = 1_048_576;
 
@@ -75,15 +60,13 @@ impl Depth {
         }
     }
 
-    /// Пресет 3.x: (depth, true_colour, r_max, g_max, b_max, shifts).
-    fn wire(self) -> [u8; 16] {
+        fn wire(self) -> [u8; 16] {
         let mut fmt = [0u8; 16];
         fmt[0] = self.bpp() as u8;
         match self {
             Depth::Bpp8 => {
-                // true_colour = 0: сервер шлёт SetColourMapEntries.
-                fmt[1] = 8;
-                fmt[2] = 0; // big-endian flag off
+                                fmt[1] = 8;
+                fmt[2] = 0;
                 fmt[3] = 0;
             }
             Depth::Bpp16 => {
@@ -113,7 +96,6 @@ impl Depth {
     }
 }
 
-/// Патч кадра: прямоугольник в RGBA (rgba8888), готовый к отрисовке.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RectPatch {
     pub x: u16,
@@ -123,28 +105,18 @@ pub struct RectPatch {
     pub rgba: Vec<u8>,
 }
 
-/// События клиента для цикла рендера.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VncEvent {
-    /// Рукопожатие завершено: размеры рабочего стола.
-    Connected { width: u16, height: u16 },
-    /// Обновились прямоугольники: патчи применены в кадровый буфер.
-    Frame { patches: Vec<RectPatch> },
-    /// Сервер сменил размер рабочего стола (буфер перезаполнен нулями).
-    Resized { width: u16, height: u16 },
-    /// Bell — только consumes байт (3.x).
-    Bell,
-    /// Соединение закрыто сервером.
-    Closed,
+        Connected { width: u16, height: u16 },
+        Frame { patches: Vec<RectPatch> },
+        Resized { width: u16, height: u16 },
+        Bell,
+        Closed,
 }
 
-/// Половинки соединения после разделения. Owned-варианты: drop write-половины
-/// закрывает запись (FIN) — иначе Cmd::Close не закрывает соединение.
 type ReadHalfTcp = OwnedReadHalf;
 type WriteHalfTcp = OwnedWriteHalf;
 
-/// Рукопожатие над парой потоков (чтение/запись). Возвращает
-/// reader/writer с разделяемой глубиной декодирования.
 async fn handshake<R, W>(
     read: R,
     write: W,
@@ -154,9 +126,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    // Зависший сервер (занятый/полумёртвый x11vnc) не должен вешать
-    // подключение навсегда: ретраи вверх по стеку перезапускают сессию.
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake_inner(read, write, depth))
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake_inner(read, write, depth))
         .await
         .map_err(|_| VncError::Protocol("Таймаут рукопожатия RFB (сервер не отвечает)".into()))?
 }
@@ -172,8 +142,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    // Сервер: "RFB 003.008\n".
-    let mut version = [0u8; 12];
+        let mut version = [0u8; 12];
     read.read_exact(&mut version).await?;
     if !version.starts_with(b"RFB ") || version[11] != b'\n' {
         return Err(VncError::Protocol(
@@ -185,8 +154,7 @@ where
         .get(8..11)
         .and_then(|m| m.parse().ok())
         .ok_or_else(|| VncError::Protocol("Некорректная версия RFB".into()))?;
-    // Переговоры: 8 → 3.8, 7 → 3.7, иначе 3.3 (фрагильность 3.x).
-    let negotiated = match minor {
+        let negotiated = match minor {
         8..=255 => 8u8,
         7 => 7,
         _ => 3,
@@ -196,8 +164,7 @@ where
         .await?;
 
     if negotiated == 3 {
-        // RFB 3.3: сервер сам называет тип (u32). Только None (1).
-        let mut buf = [0u8; 4];
+                let mut buf = [0u8; 4];
         read.read_exact(&mut buf).await?;
         let security = u32::from_be_bytes(buf);
         if security == 0 {
@@ -223,7 +190,7 @@ where
                 format!("Неподдерживаемый тип аутентификации VNC: {:?}", types)
             }));
         }
-        write.write_all(&[1]).await?; // SecurityType: None
+        write.write_all(&[1]).await?;
         let mut result = [0u8; 4];
         read.read_exact(&mut result).await?;
         if u32::from_be_bytes(result) != 0 {
@@ -231,11 +198,8 @@ where
         }
     }
 
-    // ClientInit: shared = 1. Важно: не-shared зритель (shared=0)
-    // вытесняет других — источник бага «один сотрудник за VNC» в 3.x.
-    write.write_all(&[1]).await?;
-    // ServerInit: width, height, pixel-format(16), name-length(4).
-    let mut header = [0u8; 24];
+            write.write_all(&[1]).await?;
+        let mut header = [0u8; 24];
     read.read_exact(&mut header).await?;
     let width = u16::from_be_bytes([header[0], header[1]]);
     let height = u16::from_be_bytes([header[2], header[3]]);
@@ -285,24 +249,16 @@ fn validate_size(width: u16, height: u16) -> Result<(), VncError> {
     Ok(())
 }
 
-/// Читающая половина: разбор сообщений сервера и кадровый буфер.
-/// Единственный владелец потока чтения — сообщения читаются атомарно.
 pub struct RfbReader<R> {
     stream: R,
     pub width: u16,
     pub height: u16,
-    /// Глубина декодирования — разделяется с писателем (меняется
-    /// только на границе кадра, перед SetPixelFormat).
-    depth: Arc<AtomicU8>,
+            depth: Arc<AtomicU8>,
     framebuffer: Vec<u8>,
-    /// Палитра 8-битного режима: 256 × (R, G, B).
-    palette: [[u8; 3]; 256],
-    /// Кольцевой буфер последних байтов от сервера — для диагностики
-    /// десинхронизации в сообщениях об ошибках протокола.
-    recent: [u8; 64],
+        palette: [[u8; 3]; 256],
+            recent: [u8; 64],
     recent_pos: usize,
-    /// Последние заголовки прямоугольников (x, y, w, h, enc) — диагностика.
-    rect_log: [(u16, u16, u16, u16, i32); 8],
+        rect_log: [(u16, u16, u16, u16, i32); 8],
     rect_log_pos: usize,
 }
 
@@ -350,9 +306,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
         Depth::from_code(self.depth.load(Ordering::SeqCst))
     }
 
-    /// Прочитать одно сообщение сервера. None — внутреннее сообщение
-    /// (colormap/cuttext), поглощённое без события.
-    pub async fn read_event(&mut self) -> Result<Option<VncEvent>, VncError> {
+            pub async fn read_event(&mut self) -> Result<Option<VncEvent>, VncError> {
         let mut message_type = [0u8; 1];
         match self.stream.read_exact(&mut message_type).await {
             Ok(_) => {}
@@ -365,9 +319,8 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
         match message_type[0] {
             0 => self.handle_update().await.map(Some),
             1 => self.handle_colormap().await.map(|_| None),
-            2 => Ok(Some(VncEvent::Bell)), // Bell
-            // ServerCutText: тип 3 у libvncserver (RFB 3.3), 6 — по поздним спекам.
-            3 | 6 => self.handle_cut_text().await.map(|_| None),
+            2 => Ok(Some(VncEvent::Bell)),
+                        3 | 6 => self.handle_cut_text().await.map(|_| None),
             other => Err(VncError::Protocol(format!(
                 "Неподдерживаемое сообщение RFB: {other}; история прямоугольников: [{}]; \
                  последние байты потока: {}",
@@ -378,8 +331,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
     }
 
     async fn handle_update(&mut self) -> Result<VncEvent, VncError> {
-        // Тип уже прочитан в read_event; осталось padding(1) + count(2).
-        let mut header = [0u8; 3];
+                let mut header = [0u8; 3];
         self.read_exact_tracked(&mut header).await?;
         let count = u16::from_be_bytes([header[1], header[2]]);
         let mut patches: Vec<RectPatch> = Vec::new();
@@ -397,8 +349,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
 
             match encoding {
                 0 => {
-                    // Raw.
-                    if width == 0 || height == 0 {
+                                        if width == 0 || height == 0 {
                         continue;
                     }
                     let pixels = width as u64 * height as u64;
@@ -421,9 +372,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
                     });
                 }
                 1 => {
-                    // CopyRect: копия области внутри кадра; копируем до
-                    // перезаписи цели (перекрытия как в 3.x).
-                    let mut source = [0u8; 4];
+                                                            let mut source = [0u8; 4];
                     self.read_exact_tracked(&mut source).await?;
                     let sx = u16::from_be_bytes([source[0], source[1]]);
                     let sy = u16::from_be_bytes([source[2], source[3]]);
@@ -437,9 +386,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
                     });
                 }
                 -223 => {
-                    // DesktopSize: буфер переразмечается, содержимое — нули
-                    // (следующий полный запрос зальёт кадр).
-                    self.width = width;
+                                                            self.width = width;
                     self.height = height;
                     self.framebuffer = vec![0; width as usize * height as usize * 4];
                     return Ok(VncEvent::Resized { width, height });
@@ -479,8 +426,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
     }
 
     async fn handle_cut_text(&mut self) -> Result<(), VncError> {
-        // type уже съеден read_event; остаётся pad(3) + length(4) = 7.
-        let mut header = [0u8; 7];
+                let mut header = [0u8; 7];
         self.read_exact_tracked(&mut header).await?;
         let length = u32::from_be_bytes([header[3], header[4], header[5], header[6]]);
         if length as u64 > MAX_SERVER_TEXT {
@@ -493,15 +439,13 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
         Ok(())
     }
 
-    /// Raw-прямоугольник → RGBA-патч (формат rgba8888), без записи в кадр.
-    fn convert_raw(&self, raw: &[u8], width: u16, height: u16) -> Vec<u8> {
+        fn convert_raw(&self, raw: &[u8], width: u16, height: u16) -> Vec<u8> {
         let pixels = width as usize * height as usize;
         let mut rgba = vec![0u8; pixels * 4];
         for index in 0..pixels {
             let (r, g, b) = match self.depth() {
                 Depth::Bpp32 => {
-                    // little-endian BGRX на проводе (пресет 3.x).
-                    let base = index * 4;
+                                        let base = index * 4;
                     (raw[base + 2], raw[base + 1], raw[base])
                 }
                 Depth::Bpp16 => {
@@ -509,8 +453,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
                     let r5 = ((v >> 11) & 0x1F) as u8;
                     let g6 = ((v >> 5) & 0x3F) as u8;
                     let b5 = (v & 0x1F) as u8;
-                    // Битовая репликация: полный диапазон 0..255.
-                    (
+                                        (
                         (r5 << 3) | (r5 >> 2),
                         (g6 << 2) | (g6 >> 4),
                         (b5 << 3) | (b5 >> 2),
@@ -530,8 +473,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
         rgba
     }
 
-    /// Вписать RGBA-патч в кадровый буфер (обрезка по границам кадра).
-    fn blit(&mut self, x: u16, y: u16, width: u16, height: u16, rgba: &[u8]) {
+        fn blit(&mut self, x: u16, y: u16, width: u16, height: u16, rgba: &[u8]) {
         let fb_w = self.width as usize;
         let fb_h = self.height as usize;
         let stride = fb_w * 4;
@@ -552,9 +494,7 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
         }
     }
 
-    /// CopyRect: копия области внутри кадра; области могут перекрываться
-    /// (копия в промежуточный буфер, 3.x). Возвращает RGBA-патч цели.
-    fn apply_copy_rect(
+            fn apply_copy_rect(
         &mut self,
         x: u16,
         y: u16,
@@ -583,31 +523,26 @@ impl<R: AsyncRead + Unpin> RfbReader<R> {
     }
 }
 
-/// Пишущая половина: команды ввода и запросы кадров. Владелец записи —
-/// один таск; write_all никогда не отменяется посреди (частичная запись
-/// рвала бы кадрирование так же, как недочитанное чтение).
 pub struct RfbWriter<W> {
     stream: W,
     width: u16,
     height: u16,
-    /// Разделяемая глубина декодирования с reader'ом.
-    depth: Arc<AtomicU8>,
+        depth: Arc<AtomicU8>,
 }
 
 impl<W: AsyncWrite + Unpin> RfbWriter<W> {
     pub async fn send_pixel_format(&mut self, depth: Depth) -> Result<(), VncError> {
         let mut message = [0u8; 20];
-        message[0] = 0; // SetPixelFormat
+        message[0] = 0;
         message[4..20].copy_from_slice(&depth.wire());
         self.stream.write_all(&message).await?;
         Ok(())
     }
 
-    /// Анонс кодирований: CopyRect(1), Raw(0), DesktopSize(-223).
-    pub async fn send_encodings(&mut self) -> Result<(), VncError> {
+        pub async fn send_encodings(&mut self) -> Result<(), VncError> {
         let mut message = Vec::with_capacity(16);
-        message.push(2); // SetEncodings
-        message.push(0); // padding
+        message.push(2);
+        message.push(0);
         message.extend_from_slice(&3u16.to_be_bytes());
         for encoding in [1i32, 0, -223] {
             message.extend_from_slice(&encoding.to_be_bytes());
@@ -618,7 +553,7 @@ impl<W: AsyncWrite + Unpin> RfbWriter<W> {
 
     pub async fn request_update(&mut self, incremental: bool) -> Result<(), VncError> {
         let mut message = [0u8; 10];
-        message[0] = 3; // FramebufferUpdateRequest
+        message[0] = 3;
         message[1] = u8::from(incremental);
         message[6..8].copy_from_slice(&self.width.to_be_bytes());
         message[8..10].copy_from_slice(&self.height.to_be_bytes());
@@ -626,13 +561,11 @@ impl<W: AsyncWrite + Unpin> RfbWriter<W> {
         Ok(())
     }
 
-    /// PointerEvent: координаты ограничены кадром (3.x), маска кнопок
-    /// уже содержит колесо (бит 4/5).
-    pub async fn send_pointer(&mut self, x: u16, y: u16, mask: u8) -> Result<(), VncError> {
+            pub async fn send_pointer(&mut self, x: u16, y: u16, mask: u8) -> Result<(), VncError> {
         let x = x.min(self.width.saturating_sub(1));
         let y = y.min(self.height.saturating_sub(1));
         let mut message = [0u8; 6];
-        message[0] = 5; // PointerEvent
+        message[0] = 5;
         message[1] = mask;
         message[2..4].copy_from_slice(&x.to_be_bytes());
         message[4..6].copy_from_slice(&y.to_be_bytes());
@@ -640,27 +573,22 @@ impl<W: AsyncWrite + Unpin> RfbWriter<W> {
         Ok(())
     }
 
-    /// KeyEvent: keysym уже вычислен вызывающей стороной.
-    pub async fn send_key(&mut self, down: bool, keysym: u32) -> Result<(), VncError> {
+        pub async fn send_key(&mut self, down: bool, keysym: u32) -> Result<(), VncError> {
         let mut message = [0u8; 8];
-        message[0] = 4; // KeyEvent
+        message[0] = 4;
         message[1] = u8::from(down);
         message[4..8].copy_from_slice(&keysym.to_be_bytes());
         self.stream.write_all(&message).await?;
         Ok(())
     }
 
-    /// Сменить глубину: сначала разделяемое состояние декодирования
-    /// (на границе кадра встречных данных нет), затем SetPixelFormat
-    /// и полный запрос.
-    pub async fn set_depth(&mut self, depth: Depth) -> Result<(), VncError> {
+                pub async fn set_depth(&mut self, depth: Depth) -> Result<(), VncError> {
         self.depth.store(depth.code(), Ordering::SeqCst);
         self.send_pixel_format(depth).await?;
         self.request_update(false).await
     }
 }
 
-/// Совместимая обёртка для тестов: reader + writer над одним TcpStream.
 pub struct RfbClient {
     reader: RfbReader<ReadHalfTcp>,
     writer: RfbWriter<WriteHalfTcp>,
@@ -669,8 +597,7 @@ pub struct RfbClient {
 }
 
 impl RfbClient {
-    /// Подключиться и пройти рукопожатие (RFB 3.x, security None).
-    pub async fn connect(
+        pub async fn connect(
         host: &str,
         port: u16,
         depth: Depth,
@@ -683,8 +610,7 @@ impl RfbClient {
         Self::handshake(stream, depth).await
     }
 
-    /// Рукопожатие над уже открытым потоком (для мок-тестов).
-    pub async fn handshake(stream: TcpStream, depth: Depth) -> Result<Self, VncError> {
+        pub async fn handshake(stream: TcpStream, depth: Depth) -> Result<Self, VncError> {
         let (read, write) = stream.into_split();
         let (reader, writer) = handshake(read, write, depth).await?;
         let width = reader.width;
@@ -697,8 +623,7 @@ impl RfbClient {
         })
     }
 
-    /// Разделить на независимые половины (для сессии с двумя тасками).
-    pub fn into_parts(self) -> (RfbReader<ReadHalfTcp>, RfbWriter<WriteHalfTcp>) {
+        pub fn into_parts(self) -> (RfbReader<ReadHalfTcp>, RfbWriter<WriteHalfTcp>) {
         (self.reader, self.writer)
     }
 

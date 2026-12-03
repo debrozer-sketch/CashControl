@@ -1,5 +1,3 @@
-//! Сквозной тест окна (headless) с двумя зонами, вкладками, реальным SFTP и демо-сервером.
-//! Unix-only: нужен sshd на 2222 и unix-API для проверки chmod.
 #![cfg(unix)]
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,8 +22,7 @@ fn two_zones_tabs_remote_and_transfers() {
     std::fs::write(format!("{w}/left/.hidden"), "h").unwrap();
     std::fs::write(format!("{w}/left/sub/c.txt"), "charlie").unwrap();
     std::fs::write(format!("{w}/right/a.txt"), "OLD").unwrap();
-    // профили: sftp на локальный sshd + демо
-    std::fs::write(
+        std::fs::write(
         data.path().join("profiles.json"),
         r#"[{"id":"sftp1","name":"SFTP тест","kind":"sftp","host":"127.0.0.1","port":2222,"user":"sftpuser","auth":"password","start_dir":"","key_path":"","favorites":[]},
            {"id":"demo1","name":"Касса-1 (демо)","kind":"demo","host":"demo-1","port":22,"user":"tc","auth":"password","key_path":"","start_dir":"","favorites":[]}]"#,
@@ -60,8 +57,7 @@ fn two_zones_tabs_remote_and_transfers() {
         .await;
         assert_eq!(ui.get_left_tabs().row_count(), 1);
         assert_eq!(ui.get_right_tabs().row_count(), 1);
-        // --- обе зоны самостоятельно ходят по локальным путям ---
-        ui.invoke_path_submitted(0, wl.clone().into());
+                ui.invoke_path_submitted(0, wl.clone().into());
         ui.invoke_path_submitted(1, wr.clone().into());
         wait("пути", || {
             names(&ui.get_left_rows()).contains(&"a.txt".to_string())
@@ -75,8 +71,7 @@ fn two_zones_tabs_remote_and_transfers() {
         ui.invoke_toggle_hidden(0);
         assert!(names(&ui.get_left_rows()).contains(&".hidden".to_string()));
         ui.invoke_toggle_hidden(0);
-        // --- вкладки: во второй вкладке левой зоны — демо-сервер, в правой — SFTP ---
-        ui.invoke_tab_new(0);
+                ui.invoke_tab_new(0);
         wait("дубль вкладки", || {
             ui.get_left_tabs().row_count() == 2
         })
@@ -92,14 +87,11 @@ fn two_zones_tabs_remote_and_transfers() {
         .await;
         assert_eq!(ui.get_left_view().source_kind, 2);
         assert!(ui.get_left_view().path.contains("crystal-cash"));
-        // правая зона не затронута
-        assert_eq!(names(&ui.get_right_rows()), vec!["..", "a.txt"]);
-        // SFTP: пароль спрашивается, неверный — повторный запрос с ошибкой
-        app.open_profile(1, "sftp1");
+                assert_eq!(names(&ui.get_right_rows()), vec!["..", "a.txt"]);
+                app.open_profile(1, "sftp1");
         wait("запрос пароля", || ui.get_pw_open()).await;
         ui.invoke_pw_result(true, "wrong".into());
-        // ключ сервера спрашивается при первом же соединении (ещё до проверки пароля)
-        wait("ключ хоста", || ui.get_hk_open()).await;
+                wait("ключ хоста", || ui.get_hk_open()).await;
         assert!(ui.get_hk_fp().starts_with("SHA256:"));
         assert!(
             ui.get_hk_warning().is_empty(),
@@ -126,13 +118,11 @@ fn two_zones_tabs_remote_and_transfers() {
         })
         .await;
         assert_eq!(ui.get_right_tabs().row_data(1).unwrap().kind, 1);
-        // вернуться на локальную вкладку правой зоны: состояния вкладок независимы
-        ui.invoke_tab_activate(1, 0);
+                ui.invoke_tab_activate(1, 0);
         assert_eq!(names(&ui.get_right_rows()), vec!["..", "a.txt"]);
         ui.invoke_tab_activate(1, 1);
         wait("sftp снова", || ui.get_right_view().source_kind == 1).await;
-        // --- копирование локальная зона -> SFTP-зона через очередь (F5) ---
-        ui.invoke_tab_activate(0, 0); // локальная вкладка левой зоны
+                ui.invoke_tab_activate(0, 0);
         ui.invoke_zone_activated(0);
         wait("левая локальная", || {
             names(&ui.get_left_rows()).contains(&"a.txt".to_string())
@@ -189,8 +179,7 @@ fn two_zones_tabs_remote_and_transfers() {
             std::fs::read_to_string(format!("{remote_dir}/sub/c.txt")).unwrap(),
             "charlie"
         );
-        // --- перемещение из SFTP в локальную правую вкладку нельзя в ту же папку ---
-        ui.invoke_zone_activated(1);
+                ui.invoke_zone_activated(1);
         wait("обновление", || {
             ui.get_right_view().source_kind == 1
         })
@@ -200,8 +189,7 @@ fn two_zones_tabs_remote_and_transfers() {
             names(&ui.get_right_rows()).contains(&"a.txt".to_string())
         })
         .await;
-        // F7: создать папку на сервере
-        assert!(ui.invoke_key(
+                assert!(ui.invoke_key(
             key(slint::platform::Key::F7).into(),
             false,
             false,
@@ -236,8 +224,7 @@ fn two_zones_tabs_remote_and_transfers() {
             "курсор на новой папке"
         );
         assert!(std::path::Path::new(&format!("{remote_dir}/новая")).is_dir());
-        // F2: переименование в существующее имя запрещено
-        let ai = names(&ui.get_right_rows())
+                let ai = names(&ui.get_right_rows())
             .iter()
             .position(|n| n == "a.txt")
             .unwrap();
@@ -255,7 +242,7 @@ fn two_zones_tabs_remote_and_transfers() {
         })
         .await;
         assert!(std::path::Path::new(&format!("{remote_dir}/a.txt")).exists());
-        ui.invoke_input_result(true, "x".into()); // диалог уже закрыт — ничего не должно произойти
+        ui.invoke_input_result(true, "x".into());
         assert!(ui.invoke_key(
             key(slint::platform::Key::F2).into(),
             false,
@@ -269,8 +256,7 @@ fn two_zones_tabs_remote_and_transfers() {
         })
         .await;
         assert!(std::path::Path::new(&format!("{remote_dir}/renamed.txt")).exists());
-        // F3: просмотр удалённого файла
-        let ri = names(&ui.get_right_rows())
+                let ri = names(&ui.get_right_rows())
             .iter()
             .position(|n| n == "renamed.txt")
             .unwrap();
@@ -285,8 +271,7 @@ fn two_zones_tabs_remote_and_transfers() {
         wait("просмотр", || ui.get_view_open()).await;
         assert_eq!(ui.get_view_text(), "alpha");
         ui.invoke_view_close();
-        // F9: свойства и chmod
-        assert!(ui.invoke_key(
+                assert!(ui.invoke_key(
             key(slint::platform::Key::F9).into(),
             false,
             false,
@@ -308,8 +293,7 @@ fn two_zones_tabs_remote_and_transfers() {
                 0o600
             );
         }
-        // F4 на удалённом файле: скачивание во временную папку и вызов «внешней программы»
-        assert!(ui.invoke_key(
+                assert!(ui.invoke_key(
             key(slint::platform::Key::F4).into(),
             false,
             false,
@@ -317,8 +301,7 @@ fn two_zones_tabs_remote_and_transfers() {
             true
         ));
         wait("открытие редактора", || false || true).await;
-        // --- удаление через очередь с подтверждением ---
-        ui.invoke_row_clicked(1, ri as i32, false, false);
+                ui.invoke_row_clicked(1, ri as i32, false, false);
         assert!(ui.invoke_key(
             key(slint::platform::Key::F8).into(),
             false,
@@ -333,8 +316,7 @@ fn two_zones_tabs_remote_and_transfers() {
         })
         .await;
         assert!(!std::path::Path::new(&format!("{remote_dir}/renamed.txt")).exists());
-        // --- клавиатура: быстрый поиск, Tab между зонами, выделение, маска ---
-        assert!(ui.invoke_key(
+                assert!(ui.invoke_key(
             key(slint::platform::Key::Tab).into(),
             false,
             false,
@@ -363,12 +345,10 @@ fn two_zones_tabs_remote_and_transfers() {
             ui.get_left_view().selected_summary.contains("3 объекта")
         })
         .await;
-        // сравнение панелей
-        ui.invoke_tab_activate(1, 0);
+                ui.invoke_tab_activate(1, 0);
         ui.invoke_compare_panes();
         assert!(ui.get_status_text().contains("Сравнение"));
-        // --- перенос вкладки в другую зону и защита последней вкладки ---
-        let lt = ui.get_left_tabs().row_count();
+                let lt = ui.get_left_tabs().row_count();
         ui.invoke_tab_menu(0, 0, 10.0, 10.0);
         ui.invoke_menu_picked(5);
         wait("вкладка перенесена", || {
@@ -376,8 +356,7 @@ fn two_zones_tabs_remote_and_transfers() {
         })
         .await;
         assert_eq!(ui.get_right_tabs().row_count(), 3);
-        // --- очистка ---
-        ui.invoke_path_submitted(1, "/".into());
+                ui.invoke_path_submitted(1, "/".into());
         let _ = &wdir;
         std::fs::remove_dir_all(&remote_dir).ok();
         slint::quit_event_loop().unwrap();

@@ -1,5 +1,3 @@
-//! Модель рабочих зон: вкладки, выделение по ИМЕНАМ (не по индексам — переживает
-//! обновление списка), история, фильтр, быстрый поиск, сравнение панелей.
 
 use std::collections::BTreeSet;
 
@@ -39,8 +37,7 @@ impl SortKey {
 pub struct TabState {
     pub id: u64,
     pub source: Source,
-    /// профиль соединения (для восстановления сессии); None — локальный/демо
-    pub profile: Option<String>,
+        pub profile: Option<String>,
     pub path: String,
     pub raw: Vec<Entry>,
     pub view: Vec<Entry>,
@@ -56,8 +53,7 @@ pub struct TabState {
     pub loading: bool,
     pub error: Option<String>,
     pub quick: String,
-    /// поколение запроса листинга: ответ устаревшего отбрасывается
-    pub gen: u64,
+        pub gen: u64,
     cursor_idx_hint: usize,
 }
 
@@ -139,7 +135,6 @@ impl TabState {
         self.row_entry(self.cursor_index())
     }
 
-    // ---------- наполнение ----------
 
     pub fn rebuild_view(&mut self) {
         let mut v: Vec<Entry> = self
@@ -172,8 +167,7 @@ impl TabState {
             }
         });
         self.view = v;
-        // выделение и курсор — по именам; пропавшие снимаются
-        let names: BTreeSet<&str> = self.view.iter().map(|e| e.name.as_str()).collect();
+                let names: BTreeSet<&str> = self.view.iter().map(|e| e.name.as_str()).collect();
         self.selected.retain(|n| names.contains(n.as_str()));
         if let Some(c) = &self.cursor {
             if self.index_of(c).is_none() {
@@ -186,8 +180,7 @@ impl TabState {
         }
     }
 
-    /// Новый листинг той же папки (обновление) или другой (переход).
-    pub fn set_listing(&mut self, raw: Vec<Entry>, same_dir: bool) {
+        pub fn set_listing(&mut self, raw: Vec<Entry>, same_dir: bool) {
         if !same_dir {
             self.selected.clear();
             self.anchor = None;
@@ -202,14 +195,12 @@ impl TabState {
         self.rebuild_view();
     }
 
-    /// Курсор на конкретное имя (после создания/переименования).
-    pub fn focus_name(&mut self, name: &str) {
+        pub fn focus_name(&mut self, name: &str) {
         if self.index_of(name).is_some() {
             self.cursor = Some(name.to_string());
         }
     }
 
-    // ---------- история ----------
 
     pub fn push_history(&mut self, new_path: &str) {
         if path::normalize(new_path) != self.path {
@@ -231,7 +222,6 @@ impl TabState {
         Some(p)
     }
 
-    // ---------- курсор и выделение ----------
 
     pub fn set_cursor_index(&mut self, i: usize) {
         let i = i.min(self.row_count().saturating_sub(1));
@@ -274,8 +264,7 @@ impl TabState {
         self.cursor_idx_hint = row;
     }
 
-    /// Стрелки: `extend` (Shift) добавляет проходимые строки к выделению.
-    pub fn move_cursor(&mut self, delta: isize, extend: bool) {
+        pub fn move_cursor(&mut self, delta: isize, extend: bool) {
         let n = self.row_count();
         if n == 0 {
             return;
@@ -305,8 +294,7 @@ impl TabState {
         self.set_cursor_index(next);
     }
 
-    /// Ins/Space в стиле Far: пометить и сдвинуться вниз.
-    pub fn toggle_and_advance(&mut self) {
+        pub fn toggle_and_advance(&mut self) {
         let i = self.cursor_index();
         if let Some(n) = self.row_name(i).map(String::from) {
             if n != UP && !self.selected.remove(&n) {
@@ -326,8 +314,7 @@ impl TabState {
         let all: BTreeSet<String> = self.view.iter().map(|e| e.name.clone()).collect();
         self.selected = all.difference(&self.selected).cloned().collect();
     }
-    /// Выделить/снять файлы по маске (папки не затрагиваются). Возвращает число совпавших.
-    pub fn select_mask(&mut self, mask: &str, select: bool) -> usize {
+        pub fn select_mask(&mut self, mask: &str, select: bool) -> usize {
         let m = Mask::parse(mask);
         let mut n = 0;
         for e in self
@@ -345,8 +332,7 @@ impl TabState {
         n
     }
 
-    /// Объекты операции: выделенные, а если ничего — под курсором. Без `..`.
-    pub fn targets(&self) -> Vec<Entry> {
+        pub fn targets(&self) -> Vec<Entry> {
         if !self.selected.is_empty() {
             return self
                 .view
@@ -358,8 +344,7 @@ impl TabState {
         self.cursor_entry().cloned().into_iter().collect()
     }
 
-    /// Быстрый поиск набором текста. true — нашлось.
-    pub fn type_ahead(&mut self, ch: char) -> bool {
+        pub fn type_ahead(&mut self, ch: char) -> bool {
         self.quick.push(ch);
         self.jump_quick()
     }
@@ -415,8 +400,6 @@ impl TabState {
     }
 }
 
-/// Сравнение панелей: какие файлы выделить слева/справа (нет напротив или
-/// отличаются размером/временем; допуск 2 с на округление серверов).
 pub fn compare_select(a: &TabState, b: &TabState) -> (BTreeSet<String>, BTreeSet<String>) {
     let find = |t: &TabState, n: &str| t.view.iter().find(|e| e.name == n && !e.is_dir()).cloned();
     let mut sa = BTreeSet::new();
@@ -448,7 +431,6 @@ pub fn compare_select(a: &TabState, b: &TabState) -> (BTreeSet<String>, BTreeSet
     (sa, sb)
 }
 
-// ---------- рабочие зоны ----------
 
 pub struct Zone {
     pub tabs: Vec<TabState>,
@@ -478,8 +460,7 @@ impl Zone {
         self.tabs.push(t);
         self.active = self.tabs.len() - 1;
     }
-    /// Закрыть вкладку; активной станет соседняя. Возвращает закрытую.
-    pub fn close(&mut self, idx: usize) -> Option<TabState> {
+        pub fn close(&mut self, idx: usize) -> Option<TabState> {
         if idx >= self.tabs.len() {
             return None;
         }
@@ -547,7 +528,7 @@ mod tests {
             .map(|e| e.size)
             .collect();
         assert_eq!(sizes, vec![1, 5, 7, 20]);
-        t.set_sort(SortKey::Size); // повтор — обратное направление, папки всё равно сверху
+        t.set_sort(SortKey::Size);
         assert!(t.view[0].is_dir() && t.view[1].is_dir());
         assert_eq!(t.view[2].size, 20);
         t.set_sort(SortKey::Ext);
@@ -574,21 +555,19 @@ mod tests {
     #[test]
     fn selection_survives_refresh_by_name() {
         let mut t = tab(sample());
-        t.click(3, false, false); // a2.log
-        t.click(5, true, false); // b.txt
+        t.click(3, false, false);
+        t.click(5, true, false);
         assert_eq!(
             t.selected.iter().cloned().collect::<Vec<_>>(),
             vec!["b.txt"],
             "ctrl+клик добавляет к пустому выделению"
         );
-        // новый файл в начале списка сдвигает индексы, но не выделение
-        let mut e = sample();
+                let mut e = sample();
         e.push(Entry::file("0new", 1, 1));
         t.set_listing(e, true);
         assert!(t.selected.contains("b.txt"));
         assert_eq!(t.cursor.as_deref(), Some("b.txt"));
-        // удалённый файл снимается из выделения
-        let e2: Vec<_> = sample().into_iter().filter(|x| x.name != "b.txt").collect();
+                let e2: Vec<_> = sample().into_iter().filter(|x| x.name != "b.txt").collect();
         t.set_listing(e2, true);
         assert!(t.selected.is_empty());
         assert!(t.cursor.is_some());
@@ -600,7 +579,7 @@ mod tests {
         t.click(1, false, false);
         t.click(4, false, true);
         assert_eq!(t.selected.len(), 4);
-        t.click(0, false, true); // «..» в диапазон не попадает
+        t.click(0, false, true);
         assert!(!t.selected.contains(".."));
         assert_eq!(t.targets().len(), t.selected.len());
         t.select_none();
@@ -658,7 +637,7 @@ mod tests {
         t.path = "/a/b/c".into();
         t.push_history("/x");
         assert!(t.fwd.is_empty());
-        t.push_history("/a/b/c"); // повторный переход в ту же папку историю не засоряет
+        t.push_history("/a/b/c");
         assert_eq!(t.back.len(), 3);
     }
 

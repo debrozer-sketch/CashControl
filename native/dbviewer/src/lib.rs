@@ -19,7 +19,6 @@ pub use app::{AuditEvent, AuditFn, ViewerParams};
 
 use std::rc::Rc;
 
-/// Окно «PostgreSQL клиент» (аналог `PostgresToolWindow`).
 pub struct DbViewer {
     win: ViewerWindow,
     #[allow(dead_code)]
@@ -43,8 +42,7 @@ impl DbViewer {
     pub fn window(&self) -> &ViewerWindow {
         &self.win
     }
-    /// Показать окно и начать подключение.
-    pub fn show(&self) -> Result<(), slint::PlatformError> {
+        pub fn show(&self) -> Result<(), slint::PlatformError> {
         self.win.show()?;
         self.app.start();
         Ok(())

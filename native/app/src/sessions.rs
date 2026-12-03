@@ -1,5 +1,3 @@
-//! sessions.json — список IP вкладок (атомарная запись, паритет
-//! session_manager.py:save_sessions).
 
 pub fn load() -> Vec<String> {
     load_from(&crate::paths::sessions_file())

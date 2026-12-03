@@ -1,5 +1,3 @@
-//! Обёртка над alacritty_terminal: приём потока PTY и подготовка
-//! данных для рендера (клетки с разрешёнными RGB, курсор).
 
 use std::sync::mpsc::{self, Receiver};
 
@@ -14,7 +12,6 @@ use alacritty_terminal::vte::ansi::{
     Color, CursorShape as TermCursorShape, NamedColor, Processor, Rgb,
 };
 
-/// Размер экрана: столбцы × строки видимой области.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     pub columns: usize,
@@ -33,17 +30,12 @@ impl Dimensions for Size {
     }
 }
 
-/// События ядра для транспорта и UI (ответы на запросы терминала).
 #[derive(Debug, Clone, PartialEq)]
 pub enum KernelEvent {
-    /// Ответ, который надо отправить в PTY (DSR/DA/цветовые запросы).
-    PtyWrite(String),
-    /// Содержимое экрана изменилось.
-    Wakeup,
-    /// OSC-заголовок окна.
-    Title(String),
-    /// Запрошено копирование в буфер (OSC 52).
-    ClipboardStore(String),
+        PtyWrite(String),
+        Wakeup,
+        Title(String),
+        ClipboardStore(String),
     Bell,
 }
 
@@ -56,7 +48,6 @@ impl EventListener for EventProxy {
     }
 }
 
-/// Одна клетка экрана в готовом к растеризации виде.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub c: char,
@@ -67,7 +58,6 @@ pub struct Cell {
     pub strikeout: bool,
 }
 
-/// Форма курсора.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorShape {
     Block,
@@ -76,7 +66,6 @@ pub enum CursorShape {
     Hidden,
 }
 
-/// Модель экрана для рендера: линейный массив клеток и курсор.
 pub struct RenderModel {
     pub size: Size,
     pub cells: Vec<Cell>,
@@ -85,13 +74,11 @@ pub struct RenderModel {
 }
 
 impl RenderModel {
-    /// Клетка по координатам (столбец, строка).
-    pub fn cell(&self, col: usize, row: usize) -> Option<&Cell> {
+        pub fn cell(&self, col: usize, row: usize) -> Option<&Cell> {
         self.cells.get(row * self.size.columns + col)
     }
 }
 
-/// Состояние режимов терминала (для кодирования клавиш и вставки).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TermState {
     pub app_cursor: bool,
@@ -99,17 +86,13 @@ pub struct TermState {
     pub bracketed_paste: bool,
 }
 
-/// Обёртка над Term: владеет эмулятором и парсером escape-последовательностей.
 pub struct TermKernel {
     term: Term<EventProxy>,
     processor: Processor,
     events: Receiver<Event>,
     size: Size,
-    /// Накопленное смещение конца клавиатурного выделения от курсора
-    /// и сторона якоря.
-    sel_delta: Option<(Side, (i32, i32))>,
-    /// Активное совпадение поиска: (абсолютная линия, колонка, длина).
-    search_match: Option<(i32, usize, usize)>,
+            sel_delta: Option<(Side, (i32, i32))>,
+        search_match: Option<(i32, usize, usize)>,
 }
 
 impl TermKernel {
@@ -126,28 +109,23 @@ impl TermKernel {
         }
     }
 
-    /// Размер экрана.
-    pub fn size(&self) -> Size {
+        pub fn size(&self) -> Size {
         self.size
     }
 
-    /// Поток байт из PTY → эмулятор.
-    pub fn feed(&mut self, bytes: &[u8]) {
+        pub fn feed(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         self.processor.advance(&mut self.term, bytes);
     }
 
-    /// Изменение размера; параллельно надо отправить window_change
-    /// серверу (PtySession::resize).
-    pub fn resize(&mut self, size: Size) {
+            pub fn resize(&mut self, size: Size) {
         self.size = size;
         self.term.resize(size);
     }
 
-    /// Забрать накопленные события ядра.
-    pub fn take_events(&mut self) -> Vec<KernelEvent> {
+        pub fn take_events(&mut self) -> Vec<KernelEvent> {
         let mut out = Vec::new();
         while let Ok(event) = self.events.try_recv() {
             match event {
@@ -158,8 +136,7 @@ impl TermKernel {
                 Event::Bell => out.push(KernelEvent::Bell),
                 Event::ClipboardStore(_, text) => out.push(KernelEvent::ClipboardStore(text)),
                 Event::ClipboardLoad(_, format) => {
-                    // Буфер не отдаём: отвечаем пустой строкой.
-                    out.push(KernelEvent::PtyWrite(format("")));
+                                        out.push(KernelEvent::PtyWrite(format("")));
                 }
                 Event::ColorRequest(index, format) => {
                     let rgb = self.term.colors()[index].unwrap_or_else(|| indexed_rgb(index));
@@ -169,8 +146,7 @@ impl TermKernel {
                     let size = alacritty_terminal::event::WindowSize {
                         num_lines: self.size.screen_lines as u16,
                         num_cols: self.size.columns as u16,
-                        // Клетка подставляется рендером; точность не критична.
-                        cell_width: 9,
+                                                cell_width: 9,
                         cell_height: 18,
                     };
                     out.push(KernelEvent::PtyWrite(format(size)));
@@ -184,8 +160,7 @@ impl TermKernel {
         out
     }
 
-    /// Режимы, нужные кодированию клавиш.
-    pub fn term_state(&self) -> TermState {
+        pub fn term_state(&self) -> TermState {
         let mode = self.term.mode();
         TermState {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
@@ -194,10 +169,8 @@ impl TermKernel {
         }
     }
 
-    // --- Выделение (координаты мыши — строки вьюпорта, 0 = верх).
 
-    /// Точка грида из координат вьюпорта (с учётом прокрутки).
-    fn point_at(&self, col: usize, row: usize) -> Point<Line, Column> {
+        fn point_at(&self, col: usize, row: usize) -> Point<Line, Column> {
         let offset = self.term.grid().display_offset();
         let line = row as i32 - offset as i32;
         let top = self.term.topmost_line().0;
@@ -208,29 +181,25 @@ impl TermKernel {
         )
     }
 
-    /// Начать новое линейное выделение (мышью).
-    pub fn start_selection(&mut self, col: usize, row: usize) {
+        pub fn start_selection(&mut self, col: usize, row: usize) {
         let point = self.point_at(col, row);
         self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
         self.sel_delta = None;
     }
 
-    /// Двойной клик: выделить слово / путь / IP (Semantic).
-    pub fn start_semantic_selection(&mut self, col: usize, row: usize) {
+        pub fn start_semantic_selection(&mut self, col: usize, row: usize) {
         let point = self.point_at(col, row);
         self.term.selection = Some(Selection::new(SelectionType::Semantic, point, Side::Left));
         self.sel_delta = None;
     }
 
-    /// Тройной клик: выделить всю строку целиком (Lines).
-    pub fn start_line_selection(&mut self, col: usize, row: usize) {
+        pub fn start_line_selection(&mut self, col: usize, row: usize) {
         let point = self.point_at(col, row);
         self.term.selection = Some(Selection::new(SelectionType::Lines, point, Side::Left));
         self.sel_delta = None;
     }
 
-    /// Расширить выделение (drag / shift+клик); без выделения — начать.
-    pub fn update_selection(&mut self, col: usize, row: usize) {
+        pub fn update_selection(&mut self, col: usize, row: usize) {
         let point = self.point_at(col, row);
         if let Some(sel) = &mut self.term.selection {
             sel.update(point, Side::Right);
@@ -240,15 +209,11 @@ impl TermKernel {
         self.sel_delta = None;
     }
 
-    /// Shift+стрелки: расширить выделение от курсора с накоплением
-    /// смещения. Возвращает true, если состояние изменилось.
-    pub fn keyboard_extend_selection(&mut self, dcol: i32, drow: i32) -> bool {
+            pub fn keyboard_extend_selection(&mut self, dcol: i32, drow: i32) -> bool {
         let cursor = self.term.grid().cursor.point;
         let (anchor_side, (dc, dr)) = match self.sel_delta {
             None => {
-                // Якорь: правая граница клетки при движении влево —
-                // иначе клетка под курсором выпадает из выделения.
-                let side = if dcol < 0 { Side::Right } else { Side::Left };
+                                                let side = if dcol < 0 { Side::Right } else { Side::Left };
                 (side, (dcol, drow))
             }
             Some((side, (c, r))) => (side, (c + dcol, r + drow)),
@@ -269,14 +234,12 @@ impl TermKernel {
         true
     }
 
-    /// Сбросить выделение.
-    pub fn clear_selection(&mut self) {
+        pub fn clear_selection(&mut self) {
         self.term.selection = None;
         self.sel_delta = None;
     }
 
-    /// Текст выделения (для буфера обмена).
-    pub fn selection_text(&self) -> Option<String> {
+        pub fn selection_text(&self) -> Option<String> {
         self.term.selection_to_string()
     }
 
@@ -284,8 +247,7 @@ impl TermKernel {
         self.term.selection.is_some()
     }
 
-    /// Прокрутка видимой области (scrollback).
-    pub fn scroll_display(&mut self, lines: i32) {
+        pub fn scroll_display(&mut self, lines: i32) {
         use alacritty_terminal::grid::Scroll;
         if lines == 0 {
             return;
@@ -293,8 +255,7 @@ impl TermKernel {
         self.term.scroll_display(Scroll::Delta(lines));
     }
 
-    /// Установить позицию прокрутки по доле [0.0 = верх, 1.0 = низ].
-    pub fn set_scroll_ratio(&mut self, ratio: f32) {
+        pub fn set_scroll_ratio(&mut self, ratio: f32) {
         let history = self.term.grid().history_size();
         if history == 0 {
             return;
@@ -312,9 +273,7 @@ impl TermKernel {
         self.search_match = m;
     }
 
-    /// Найти все вхождения `query` (без учёта регистра) от свежих строк к старым.
-    /// Возвращает (Line.0, col_start, char_len).
-    pub fn find_matches(&self, query: &str) -> Vec<(i32, usize, usize)> {
+            pub fn find_matches(&self, query: &str) -> Vec<(i32, usize, usize)> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return Vec::new();
@@ -350,8 +309,7 @@ impl TermKernel {
         out
     }
 
-    /// Прокрутить экран так, чтобы `line_i` был в видимой области.
-    pub fn scroll_to_line(&mut self, line_i: i32) {
+        pub fn scroll_to_line(&mut self, line_i: i32) {
         use alacritty_terminal::grid::Scroll;
         let hist = self.term.grid().history_size() as i32;
         let half = (self.size.screen_lines as i32) / 2;
@@ -363,8 +321,7 @@ impl TermKernel {
         }
     }
 
-    /// (history_lines, display_offset, screen_lines) для отрисовки скроллбара.
-    pub fn scroll_info(&self) -> (i32, i32, i32) {
+        pub fn scroll_info(&self) -> (i32, i32, i32) {
         let g = self.term.grid();
         (
             g.history_size() as i32,
@@ -383,8 +340,7 @@ impl TermKernel {
         self.term.clear_screen(ClearMode::Saved);
     }
 
-    /// Весь буфер (экран + история) как текст.
-    pub fn dump_all_text(&self) -> String {
+        pub fn dump_all_text(&self) -> String {
         let grid = self.term.grid();
         let top = grid.topmost_line().0;
         let bot = grid.bottommost_line().0;
@@ -405,8 +361,7 @@ impl TermKernel {
         lines.join("\n")
     }
 
-    /// Снимок видимой области для рендера.
-    pub fn render(&self) -> RenderModel {
+        pub fn render(&self) -> RenderModel {
         let content: RenderableContent<'_> = self.term.renderable_content();
         let columns = self.size.columns;
         let rows = self.size.screen_lines;
@@ -424,9 +379,7 @@ impl TermKernel {
         let display_offset = content.display_offset;
         for indexed in content.display_iter {
             let point = &indexed.point;
-            // Относительные линии: Line(0) = верх экрана; при прокрутке
-            // вьюпорт уходит в Line(-offset), строка пикселей = line + offset.
-            let row = point.line.0 + display_offset as i32;
+                                    let row = point.line.0 + display_offset as i32;
             if row < 0 || (row as usize) >= rows {
                 continue;
             }
@@ -451,8 +404,7 @@ impl TermKernel {
             if hidden {
                 fg = bg;
             }
-            // Выделение: синий фон, светлый текст.
-            if let Some(range) = &content.selection {
+                        if let Some(range) = &content.selection {
                 if range.contains_cell(&indexed, content.cursor.point, content.cursor.shape) {
                     bg = Rgb {
                         r: 0x2b,
@@ -468,8 +420,7 @@ impl TermKernel {
                     }
                 }
             }
-            // Активное совпадение поиска: оранжевый фон, белый текст.
-            if let Some((m_line, m_col, m_len)) = self.search_match {
+                        if let Some((m_line, m_col, m_len)) = self.search_match {
                 if point.line.0 == m_line && point.column.0 >= m_col && point.column.0 < m_col + m_len {
                     bg = Rgb { r: 0xb4, g: 0x53, b: 0x09 };
                     fg = Rgb { r: 0xff, g: 0xff, b: 0xff };
@@ -493,14 +444,11 @@ impl TermKernel {
             TermCursorShape::Beam => CursorShape::Beam,
             TermCursorShape::Hidden => CursorShape::Hidden,
         };
-        // Курсор в координатах вьюпорта: при прокрутке уезжает вниз и
-        // рисуется только пока в пределах экрана.
-        let cursor_row = cursor_point.line.0 + display_offset as i32;
+                        let cursor_row = cursor_point.line.0 + display_offset as i32;
         let cursor = if cursor_row >= 0 && (cursor_row as usize) < rows {
             (cursor_point.column.0, cursor_row as usize)
         } else {
-            // Вне вьюпорта — screen.rs не нарисует (строка ≥ rows).
-            (cursor_point.column.0, rows)
+                        (cursor_point.column.0, rows)
         };
         RenderModel {
             size: self.size,
@@ -511,7 +459,6 @@ impl TermKernel {
     }
 }
 
-/// Палитра 256 цветов (16 именованных + куб 6×6×6 + градации серого).
 pub fn indexed_rgb(index: usize) -> Rgb {
     match index {
         0..=15 => {
@@ -553,7 +500,6 @@ pub fn indexed_rgb(index: usize) -> Rgb {
     }
 }
 
-/// Базовая палитра именованных цветов (схема alacritty по умолчанию).
 pub fn palette(named: NamedColor) -> Rgb {
     use NamedColor::*;
     let (r, g, b) = match named {
@@ -590,8 +536,6 @@ pub fn palette(named: NamedColor) -> Rgb {
     Rgb { r, g, b }
 }
 
-/// Разрешение цвета клетки: named/indexed/specified с поправками
-/// BOLD (яркий вариант) и DIM (приглушённый).
 fn resolve(color: Color, colors: &Colors, bold: bool, dim: bool, is_fg: bool) -> Rgb {
     match color {
         Color::Spec(rgb) => rgb,
@@ -629,7 +573,6 @@ fn adjust(base: Rgb, bold: bool, dim: bool) -> Rgb {
     base
 }
 
-/// Точка в координатах (столбец, строка) для тестов.
 #[allow(dead_code)]
 pub fn point(line: i32, column: usize) -> Point<Line, Column> {
     Point {

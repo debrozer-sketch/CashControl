@@ -1,7 +1,3 @@
-//! cc-termui: рендер терминала в Slint (spike).
-//!
-//! Ядро — alacritty_terminal, транспорт — cc-ssh, рендер — свой
-//! растеризатор на fontdue в SharedPixelBuffer.
 
 pub mod font;
 pub mod input;

@@ -1,4 +1,3 @@
-//! Локальная файловая система (tokio::fs). Внутренние пути — с `/`.
 
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
@@ -31,8 +30,7 @@ fn map_err(e: std::io::Error, what: &str, p: &str) -> FsError {
         ErrKind::Permission => format!("{what}: нет доступа к «{p}»"),
         ErrKind::Exists => format!("{what}: «{p}» уже существует"),
         _ => {
-            // каталог не пуст и др. приходят как Other/DirectoryNotEmpty
-            if e.raw_os_error().is_some_and(|c| c == 39 || c == 145) {
+                        if e.raw_os_error().is_some_and(|c| c == 39 || c == 145) {
                 return FsError::new(ErrKind::NotEmpty, format!("{what}: каталог «{p}» не пуст"));
             }
             format!("{what}: «{p}»: {e}")
@@ -141,8 +139,7 @@ impl FsSource for LocalFs {
                 Ok(lm) if lm.file_type().is_symlink() => match tokio::fs::metadata(it.path()).await
                 {
                     Ok(m) => out.push(to_entry(name, &m, Some(&lm))),
-                    // битая ссылка: показываем как ссылку без цели
-                    Err(_) => out.push(Entry {
+                                        Err(_) => out.push(Entry {
                         name,
                         kind: EntryKind::Symlink,
                         size: 0,
@@ -153,8 +150,7 @@ impl FsSource for LocalFs {
                     }),
                 },
                 Ok(lm) => out.push(to_entry(name, &lm, None)),
-                // файл исчез между readdir и stat — пропускаем, листинг не роняем
-                Err(_) => {}
+                                Err(_) => {}
             }
         }
         Ok(out)
@@ -202,8 +198,7 @@ impl FsSource for LocalFs {
     }
 
     async fn rename(&self, from: &str, to: &str) -> FsResult<()> {
-        // rename молча перезаписывает файл назначения — вызывающий обязан проверить заранее
-        tokio::fs::rename(native(from), native(to))
+                tokio::fs::rename(native(from), native(to))
             .await
             .map_err(|e| map_err(e, "Не удалось переименовать", from))
     }

@@ -1,9 +1,3 @@
-//! Виртуальная клавиатура кассы (паритет virtual_keyboard.py v3).
-//!
-//! Окно оператора с кнопками раскладки; клик шлёт `xdotool key` по SSH
-//! на кассу (DISPLAY=:0). Раскладки — JSON в data/keyboard_layouts/,
-//! подбор по модели клавиатуры из XML (localizedName) — нормализация
-//! + алиасы + нечёткое сравнение, как в v3.
 
 use std::path::PathBuf;
 
@@ -11,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::logging;
 
-/// (rows, cols, отображаемое имя) — паритет LAYOUTS v3.
 pub const LAYOUTS: &[(&str, usize, usize, &str)] = &[
     ("csi_hengyu_s84e", 7, 12, "CSI Hengyu S84E"),
     ("vioteh_kb66", 6, 11, "Vioteh KB66"),
@@ -19,7 +12,6 @@ pub const LAYOUTS: &[(&str, usize, usize, &str)] = &[
     ("hengyu_s78a", 6, 13, "Hengyu S78A"),
 ];
 
-/// Нормализованные фрагменты localizedName → stem раскладки.
 const LAYOUT_ALIASES: &[(&str, &str)] = &[
     ("csikeys84", "csi_hengyu_s84e"),
     ("csikeys84e", "csi_hengyu_s84e"),
@@ -34,7 +26,6 @@ const LAYOUT_ALIASES: &[(&str, &str)] = &[
     ("hengyus78a", "hengyu_s78a"),
 ];
 
-/// Внутренние имена клавиш → имена xdotool (паритет XDOTOOL_KEYMAP).
 fn xdotool_key(name: &str) -> String {
     match name {
         "Space" => "space".into(),
@@ -89,7 +80,6 @@ fn xdotool_key(name: &str) -> String {
     }
 }
 
-/// Строка «Ctrl+Alt+Delete» → `DISPLAY=:0 xdotool key --clearmodifiers …`.
 pub fn build_xdotool_cmd(key_seq: &str) -> Option<String> {
     if key_seq.trim().is_empty() {
         return None;
@@ -125,15 +115,12 @@ fn normalize(s: &str) -> String {
         .collect()
 }
 
-/// Подбор раскладки по модели клавиатуры (localizedName). None — нет
-/// совпадения (в окне оператора выбирается вручную).
 pub fn find_layout_for_keyboard(model: &str) -> Option<&'static str> {
     if model.is_empty() {
         return None;
     }
     let normalized = normalize(model);
-    // 1. Алиас: самое длинное вхождение.
-    let best_alias = LAYOUT_ALIASES
+        let best_alias = LAYOUT_ALIASES
         .iter()
         .filter(|(f, _)| normalized.contains(f))
         .max_by_key(|(f, _)| f.len())
@@ -141,8 +128,7 @@ pub fn find_layout_for_keyboard(model: &str) -> Option<&'static str> {
     if let Some(stem) = best_alias {
         return Some(stem);
     }
-    // 2. Точное/нечёткое сравнение с именами файлов.
-    let mut best: Option<&str> = None;
+        let mut best: Option<&str> = None;
     for (stem, _, _, _) in LAYOUTS {
         let clean = normalize(stem);
         if normalized == clean {
@@ -170,7 +156,6 @@ pub struct KeyBtn {
     pub action: String,
 }
 
-/// Отображаемое имя раскладки; используется тестами и внешним UI.
 #[allow(dead_code)]
 pub fn layout_display_name(stem: &str) -> &'static str {
     LAYOUTS
@@ -193,8 +178,7 @@ pub fn load_layout(stem: &str) -> Vec<KeyBtn> {
         }
         logging::error("keyboard", &format!("битая раскладка: {}", path.display()));
     }
-    // Пустая сетка: оператор настраивает через редактор.
-    (0..rows * cols)
+        (0..rows * cols)
         .map(|i| KeyBtn {
             name: format!("btn_{i}"),
             text: String::new(),

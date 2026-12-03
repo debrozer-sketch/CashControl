@@ -1,5 +1,3 @@
-//! Fingerprints из known_hosts в формате WinSCP /hostkey
-//! (паритет core/security/external_tools.py).
 
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -22,15 +20,12 @@ fn read_ssh_string(buf: &[u8], offset: usize) -> Option<(&[u8], usize)> {
 }
 
 fn key_bits(blob: &[u8]) -> Option<u32> {
-    // ed25519 считается WinSCP (наследник PuTTY) за 255 бит.
-    let (algo, off) = read_ssh_string(blob, 0)?;
+        let (algo, off) = read_ssh_string(blob, 0)?;
     match std::str::from_utf8(algo).ok()? {
         "ssh-rsa" => {
             let (_e, off) = read_ssh_string(blob, off)?;
             let (n, _) = read_ssh_string(blob, off)?;
-            // bit_length: ведущие нули пропускаем, старший байт — по его
-            // числу значащих бит (int.from_bytes(n,"big").bit_length()).
-            let first = n.iter().position(|&b| b != 0)?;
+                                    let first = n.iter().position(|&b| b != 0)?;
             Some(((n.len() - first - 1) * 8 + (8 - n[first].leading_zeros() as usize)) as u32)
         }
         "ssh-ed25519" => Some(255),
@@ -44,8 +39,6 @@ fn key_bits(blob: &[u8]) -> Option<u32> {
     }
 }
 
-/// Одна строка known_hosts → "algo bits digest" или None (повреждённые,
-/// |1|-хеши и т.п. пропускаются).
 pub fn fingerprint_entry(line: &str) -> Option<String> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() < 3 || parts[0].starts_with("|1|") {
@@ -64,7 +57,6 @@ pub fn fingerprint_entry(line: &str) -> Option<String> {
     Some(format!("{algo} {bits} {}", dg.trim_end_matches('=')))
 }
 
-/// Все fingerprints хоста (строки дописываются, ротация сохраняет старые).
 pub fn read_host_fingerprints(path: &std::path::Path, host_expr: &str) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return vec![];
@@ -82,8 +74,7 @@ mod tests {
 
     #[test]
     fn ed25519_fingerprint() {
-        // Синтетический блоб: имя алгоритма + 32-байтный ключ.
-        let mut blob = vec![0u8; 4 + 11 + 4 + 32];
+                let mut blob = vec![0u8; 4 + 11 + 4 + 32];
         blob[3] = 11;
         blob[4..15].copy_from_slice(b"ssh-ed25519");
         let off = 15;

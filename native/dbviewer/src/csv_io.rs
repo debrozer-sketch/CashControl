@@ -1,4 +1,3 @@
-//! csv_import.py + экспорт из sql.py: кодировки, превью, чтение, запись.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -13,7 +12,6 @@ use crate::value::{CellValue, CellValueExt};
 pub const ENCODINGS: [&str; 3] = ["utf-8", "cp1251", "utf-8-sig"];
 pub const DELIMITERS: [&str; 3] = [";", ",", "\t"];
 pub const PREVIEW_ROWS: usize = 15;
-/// Для превью читается только начало файла (фикс D2).
 const PREVIEW_BYTES: u64 = 512 * 1024;
 
 fn encoding(name: &str) -> &'static Encoding {
@@ -23,8 +21,6 @@ fn encoding(name: &str) -> &'static Encoding {
     }
 }
 
-/// BOM срезается для utf-8 и utf-8-sig (фикс P6): иначе ломался автоподбор
-/// первого заголовка.
 fn decoded_reader<R: Read>(r: R, enc: &str) -> impl Read {
     DecodeReaderBytesBuilder::new()
         .encoding(Some(encoding(enc)))
@@ -40,7 +36,6 @@ fn csv_reader<R: Read>(r: R, delim: &str) -> csv::Reader<R> {
         .from_reader(r)
 }
 
-/// Первые `PREVIEW_ROWS` строк (потоково, без чтения всего файла).
 pub fn read_preview(path: &Path, enc: &str, delim: &str) -> Result<Vec<Vec<String>>, String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let limited = f.take(PREVIEW_BYTES);
@@ -53,7 +48,7 @@ pub fn read_preview(path: &Path, enc: &str, delim: &str) -> Result<Vec<Vec<Strin
                 if rows.is_empty() {
                     return Err(e.to_string());
                 }
-                break; // обрезанный на границе чтения хвост
+                break;
             }
         }
         if rows.len() >= PREVIEW_ROWS {
@@ -63,7 +58,6 @@ pub fn read_preview(path: &Path, enc: &str, delim: &str) -> Result<Vec<Vec<Strin
     Ok(rows)
 }
 
-/// Потоковое чтение всех строк для импорта.
 pub fn for_each_row(
     path: &Path,
     enc: &str,
@@ -79,7 +73,6 @@ pub fn for_each_row(
     Ok(())
 }
 
-/// Валидация маппинга диалога (D7): заблокированная кнопка + причина.
 pub fn validate_mapping(ncols: usize, mapping: &[Option<usize>]) -> Result<(), String> {
     if ncols == 0 {
         return Err("файл пуст".into());
@@ -97,14 +90,11 @@ pub fn validate_mapping(ncols: usize, mapping: &[Option<usize>]) -> Result<(), S
     Ok(())
 }
 
-/// Автоподбор: индекс цели по имени заголовка.
 pub fn auto_map(header: &str, targets: &[String]) -> Option<usize> {
     targets.iter().position(|t| t == header)
 }
 
-// ---------- экспорт ----------
 
-/// `_csv_cell`.
 pub fn csv_cell(v: &CellValue, safe: bool) -> String {
     match v {
         CellValue::Null => String::new(),
@@ -124,7 +114,6 @@ pub fn csv_cell(v: &CellValue, safe: bool) -> String {
     }
 }
 
-/// `_json_value`.
 pub fn json_value(v: &CellValue) -> Value {
     match v {
         CellValue::Null => Value::Null,
@@ -156,7 +145,6 @@ fn csv_field(s: &str, single: bool) -> String {
     }
 }
 
-/// CSV как csv.writer(delimiter=';') в `utf-8-sig`: BOM, `\r\n`, QUOTE_MINIMAL.
 pub fn csv_bytes(names: &[String], rows: &[Vec<CellValue>]) -> Vec<u8> {
     let mut out = vec![0xEF, 0xBB, 0xBF];
     let line = |cells: Vec<String>, out: &mut Vec<u8>| {
@@ -176,7 +164,6 @@ pub fn csv_bytes(names: &[String], rows: &[Vec<CellValue>]) -> Vec<u8> {
     out
 }
 
-/// JSON построчно: `[{...},\n{...}]`.
 pub fn json_text(names: &[String], rows: &[Vec<CellValue>], per_line: bool) -> String {
     let obj = |r: &Vec<CellValue>| {
         let mut m = Map::new();
@@ -189,7 +176,6 @@ pub fn json_text(names: &[String], rows: &[Vec<CellValue>], per_line: bool) -> S
     format!("[{}]", rows.iter().map(obj).collect::<Vec<_>>().join(sep))
 }
 
-/// Запись файла экспорта. Возвращает число строк.
 pub fn write_export(
     path: &Path,
     fmt_: &str,
@@ -208,7 +194,6 @@ pub fn write_export(
     Ok(rows.len())
 }
 
-/// TSV для буфера обмена (`_copy_result`).
 pub fn tsv(rows: &[Vec<CellValue>]) -> String {
     rows.iter()
         .map(|r| {

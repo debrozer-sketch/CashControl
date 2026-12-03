@@ -1,10 +1,3 @@
-//! Драйвер PostgreSQL: реэкспорт общего `cc_db::DbSession` (волна 0)
-//! плюс обвязка фоновых задач вьюера (аналог `workers.py::_ConnFactory`).
-//!
-//! Раньше здесь жил собственный драйвер на tokio-postgres; теперь
-//! сессия, таймауты и CancelRequest — в cc-db (одна реализация на всё
-//! приложение), а модуль держит только вьюверную прослойку: фабрику
-//! соединений, синхронный `Conn` для фоновых потоков и `spawn_job`.
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -19,7 +12,6 @@ use cc_db::DbError as KernelError;
 pub use cc_db::decode::{CONNECT_TIMEOUT_S, SESSION_TIMEZONE, STATEMENT_TIMEOUT_MS};
 pub use cc_db::{DbSession, QueryFull};
 
-/// `_DbError`: доменная ошибка (текст уже «человеческий»).
 #[derive(Debug, Clone)]
 pub struct DbError(pub String);
 
@@ -38,7 +30,6 @@ impl From<KernelError> for DbError {
 
 pub type DbResult<T> = Result<T, DbError>;
 
-/// `_ConnFactory`.
 #[derive(Clone)]
 pub struct ConnFactory {
     pub host: String,
@@ -79,8 +70,7 @@ impl ConnFactory {
         ))
     }
 
-    /// `_ConnFactory.connect`: connect + `SET TimeZone`; ошибка -> `DbError`.
-    pub async fn connect(&self, database: Option<&str>) -> DbResult<Arc<DbSession>> {
+        pub async fn connect(&self, database: Option<&str>) -> DbResult<Arc<DbSession>> {
         let db = database
             .filter(|d| !d.is_empty())
             .unwrap_or(&self.database)
@@ -107,7 +97,6 @@ impl ConnFactory {
     }
 }
 
-/// Синхронное соединение для задач фонового потока.
 pub struct Conn<'a> {
     pub sess: Arc<DbSession>,
     rt: &'a Runtime,
@@ -122,8 +111,7 @@ impl<'a> Conn<'a> {
             cancelled,
         }
     }
-    /// `worker.isInterruptionRequested()`.
-    pub fn cancelled(&self) -> bool {
+        pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
     pub fn query_full(&self, sql: &str, params: &[Option<String>]) -> DbResult<QueryFull> {
@@ -146,8 +134,6 @@ impl<'a> Conn<'a> {
     }
 }
 
-/// Дескриптор фоновой задачи (`_Worker`). `cancel()` не блокирует поток UI
-/// (исправление W4/P14): флаг + CancelRequest из отдельного потока.
 #[derive(Clone)]
 pub struct JobHandle {
     cancelled: Arc<AtomicBool>,
@@ -178,8 +164,6 @@ impl JobHandle {
     }
 }
 
-/// Запуск фоновой задачи: новый поток, своё соединение, `work(conn)`, затем
-/// `deliver(result)` — только если задачу не отменили (`_Worker.run`).
 pub fn spawn_job<T, W, D>(
     factory: ConnFactory,
     database: Option<String>,

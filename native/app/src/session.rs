@@ -1,5 +1,3 @@
-//! Сессия вкладки: поток с локальным tokio-рантаймом, connect, TOFU-гейт
-//! через UI, ping-цикл, сбор инфы. События — std::mpsc в UI-поток.
 
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -11,16 +9,14 @@ use crate::collect::{self, SessionInfo};
 
 #[derive(Debug)]
 pub enum TabEvent {
-    /// Точка вкладки: "connecting" | "online" | "offline" | "error".
-    Status(&'static str),
+        Status(&'static str),
     Info(SessionInfo),
     HostKey {
         decision: HostKeyDecision,
         fingerprint: String,
         reply: mpsc::Sender<bool>,
     },
-    /// Успешный пароль последнего подключения (в памяти, для kitty/winscp).
-    Authed(String),
+        Authed(String),
 }
 
 pub(crate) fn needs_hostkey_prompt(decision: HostKeyDecision, confirm_first_key: bool) -> bool {
@@ -31,8 +27,6 @@ pub(crate) fn needs_hostkey_prompt(decision: HostKeyDecision, confirm_first_key:
     }
 }
 
-/// Гейт, который спрашивает пользователя через UI-канал. Блокирующий
-/// mpsc-ответ мостится в async через tokio task + spawn_blocking.
 struct UiGate {
     tx: mpsc::Sender<TabEvent>,
     confirm_first_key: bool,
@@ -58,9 +52,7 @@ impl HostKeyGate for UiGate {
             fingerprint,
             reply: rtx,
         });
-        // Ждём ответа UI на blocking-потоке, чтобы не блокировать
-        // async-исполнитель.
-        let verdict = tokio::task::spawn_blocking(move || {
+                        let verdict = tokio::task::spawn_blocking(move || {
             rrx.recv_timeout(std::time::Duration::from_secs(180)).ok()
         })
         .await;
@@ -79,7 +71,6 @@ pub fn status_after_ping(current: &str, alive: bool) -> &'static str {
     }
 }
 
-/// Ручка управления вкладкой: send() в stop-канал завершает поток.
 pub struct TabSession {
     pub stop: mpsc::Sender<()>,
 }
@@ -142,9 +133,7 @@ async fn session_loop(args: SessionLoopArgs) {
     } = args;
     let _ = tx.send(TabEvent::Status("connecting"));
     if let Some(k) = key {
-        // Ключ, который был успешным ранее, пробуем первым (паритет
-        // PasswordManager.cache_success).
-        passwords.retain(|p| *p != k);
+                        passwords.retain(|p| *p != k);
         passwords.insert(0, k);
     }
 
@@ -176,15 +165,12 @@ async fn session_loop(args: SessionLoopArgs) {
         _successful = Some(fp.clone());
     }
     if let Err(e) = &connect_result {
-        // Гейт-отказ и неверный пароль — оба не online; статус error.
-        eprintln!("connect {host}: {e}");
+                eprintln!("connect {host}: {e}");
         let _ = tx.send(TabEvent::Status("error"));
         drain_events(&mut event_rx, &tx);
         return;
     }
-    // successful_password() — blocking_lock: из async-контекста паникует,
-    // уводим на блокирующий пул.
-    if let Ok(Some(pw)) = tokio::task::spawn_blocking({
+            if let Ok(Some(pw)) = tokio::task::spawn_blocking({
         let s = session.clone();
         move || s.successful_password()
     })
@@ -193,16 +179,14 @@ async fn session_loop(args: SessionLoopArgs) {
         let _ = tx.send(TabEvent::Authed(pw));
     }
 
-    // Сбор инфы сразу после подключения.
-    let usb = collect::load_usb_map();
+        let usb = collect::load_usb_map();
     let info = collect::collect_all(&session, &usb).await;
     let _ = tx.send(TabEvent::Info(info));
     let _ = tx.send(TabEvent::Status("online"));
 
-    // Ping-цикл: exec true раз в ping_interval; смена состояния — событие.
-    let mut ticker = tokio::time::interval(Duration::from_secs_f64(cfg.ping_interval.max(1.0)));
+        let mut ticker = tokio::time::interval(Duration::from_secs_f64(cfg.ping_interval.max(1.0)));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    ticker.tick().await; // первый тик мгновенный — пропускаем
+    ticker.tick().await;
     loop {
         if stop.try_recv().is_ok() {
             break;
@@ -231,8 +215,6 @@ async fn session_loop(args: SessionLoopArgs) {
     }
 }
 
-/// Перекладываем HostKey-события ядра (если гейт не перехватил) — туда
-/// попадают события при реконнектах; для среза достаточно тишины.
 fn drain_events(
     rx: &mut tokio::sync::mpsc::Receiver<cc_ssh::SshEvent>,
     tx: &mpsc::Sender<TabEvent>,
@@ -246,9 +228,7 @@ fn drain_events(
             actual_fingerprint,
         } = ev
         {
-            // Ядро шлёт событие, пока гейт думает; UiGate решает сам,
-            // сюда попадаем только на авто-путях. Ничего не делаем.
-            let _ = (decision, algorithm, bits, actual_fingerprint, tx);
+                                    let _ = (decision, algorithm, bits, actual_fingerprint, tx);
         }
     }
 }

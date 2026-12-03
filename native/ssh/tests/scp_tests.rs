@@ -1,11 +1,9 @@
-//! SCP-1 (кусочек 8): чистые функции протокола + env-gated live.
 
 use cc_ssh::scp::{ScpHeader, ScpWire};
 
 #[test]
 fn sink_command_quotes_path_shlex_style() {
-    // Урок «ambiguous target» на TinyCore: путь в кавычках всегда.
-    assert_eq!(
+        assert_eq!(
         ScpWire::sink_command("/tmp/файл.txt", false),
         "scp -t '/tmp/файл.txt'"
     );
@@ -60,8 +58,6 @@ fn ack_codes_follow_scp_semantics() {
     assert_eq!(ScpWire::ack_meaning(0x43), Some("fatal".to_string()));
 }
 
-/// Живой сценарий — только на кассе (env CC4_SSH_HOST): перенос
-/// туда-обратно, кавычки в имени, preserve.
 #[test]
 fn scp_module_exported() {
     let _ = ScpWire::sink_command("x", false);

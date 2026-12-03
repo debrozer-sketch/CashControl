@@ -1,4 +1,3 @@
-//! Тесты ядра и кодирования ввода.
 
 use super::input::{encode, KeyCode, KeyInput};
 use super::kernel::{KernelEvent, Size, TermKernel};
@@ -33,8 +32,7 @@ fn newline_and_color() {
         columns: 10,
         screen_lines: 4,
     });
-    // Красный текст "ab", затем обычный "cd" на новой строке.
-    kernel.feed(b"\x1b[31mab\r\n\x1b[0mcd");
+        kernel.feed(b"\x1b[31mab\r\n\x1b[0mcd");
     let model = kernel.render();
     assert_eq!(model.cell(0, 0).unwrap().c, 'a');
     assert_eq!(model.cell(0, 0).unwrap().fg, (0xcc, 0x66, 0x66).into_rgb());
@@ -77,8 +75,7 @@ fn scrollback_accumulates() {
     for _ in 0..10 {
         kernel.feed(b"line\r\n");
     }
-    // 10 строк записано, видно 3 последних; курсор прижат к низу.
-    let model = kernel.render();
+        let model = kernel.render();
     assert_eq!(model.cell(0, 0).unwrap().c, 'l');
     assert_eq!(model.cursor, (0, 2));
 }
@@ -94,8 +91,7 @@ fn scroll_display_shows_history() {
     }
     kernel.scroll_display(2);
     let model = kernel.render();
-    // При display_offset=2 сверху видна строка line6.
-    let top: String = (0..5).map(|c| model.cell(c, 0).unwrap().c).collect();
+        let top: String = (0..5).map(|c| model.cell(c, 0).unwrap().c).collect();
     assert!(top.starts_with("line6"), "top = {top}");
 }
 
@@ -117,8 +113,7 @@ fn resize_keeps_content() {
 
 #[test]
 fn pty_write_on_da_request() {
-    // DA-запрос (ESC[c) требует ответа в PTY.
-    let mut kernel = TermKernel::new(Size {
+        let mut kernel = TermKernel::new(Size {
         columns: 10,
         screen_lines: 4,
     });
@@ -127,8 +122,7 @@ fn pty_write_on_da_request() {
     assert!(events
         .iter()
         .any(|e| matches!(e, KernelEvent::PtyWrite(text) if text == "\x1b[?6c")));
-    // Очередь событий опустошена.
-    assert!(kernel.take_events().is_empty());
+        assert!(kernel.take_events().is_empty());
 }
 
 #[test]
@@ -221,8 +215,7 @@ fn utf8_multibyte_across_chunks() {
     });
     let text = "привет";
     let bytes = text.as_bytes();
-    // Разрезаем посреди многобайтовой последовательности.
-    kernel.feed(&bytes[..4]);
+        kernel.feed(&bytes[..4]);
     kernel.feed(&bytes[4..]);
     let model = kernel.render();
     let row: String = (0..6).map(|c| model.cell(c, 0).unwrap().c).collect();
@@ -231,9 +224,9 @@ fn utf8_multibyte_across_chunks() {
 
 #[test]
 fn indexed_color_cube() {
-    let rgb = super::kernel::indexed_rgb(196); // ярко-красный куб
+    let rgb = super::kernel::indexed_rgb(196);
     assert_eq!((rgb.r, rgb.g, rgb.b), (255, 0, 0));
-    let rgb = super::kernel::indexed_rgb(244); // серый
+    let rgb = super::kernel::indexed_rgb(244);
     assert_eq!(rgb.r, rgb.g);
 }
 
@@ -244,18 +237,15 @@ fn selection_text_and_render() {
         screen_lines: 4,
     });
     kernel.feed(b"hello\r\nworld");
-    // Выделение с (0,0) до (2,0) → "hel".
-    kernel.start_selection(0, 0);
+        kernel.start_selection(0, 0);
     kernel.update_selection(2, 0);
     assert_eq!(kernel.selection_text().as_deref(), Some("hel"));
-    // В рендере клетки выделения имеют синий фон.
-    let model = kernel.render();
+        let model = kernel.render();
     let sel = model.cell(0, 0).unwrap();
     assert_eq!((sel.bg.r, sel.bg.g, sel.bg.b), (0x2b, 0x4a, 0x6f));
     let off = model.cell(4, 0).unwrap();
     assert_eq!((off.bg.r, off.bg.g, off.bg.b), (0x10, 0x14, 0x18));
-    // Снятие выделения возвращает обычный фон.
-    kernel.clear_selection();
+        kernel.clear_selection();
     assert!(!kernel.has_selection());
     let model = kernel.render();
     assert_eq!(
@@ -275,11 +265,10 @@ fn selection_across_lines() {
         screen_lines: 4,
     });
     kernel.feed(b"hello\r\nworld");
-    kernel.start_selection(3, 0); // "lo\r\nwo"
+    kernel.start_selection(3, 0);
     kernel.update_selection(2, 1);
     let text = kernel.selection_text().unwrap();
-    // alacritty склеивает переносы строк: "lo\r\nwo" или "lo\nwo".
-    assert!(
+        assert!(
         text.contains("lo") && text.contains("wo"),
         "text = {text:?}"
     );
@@ -294,8 +283,7 @@ fn selection_with_scrollback() {
     for i in 0..10 {
         kernel.feed(format!("line{i}\r\n").as_bytes());
     }
-    // Прокрутка вверх на 2: клик по верхней строке вьюпорта — line6.
-    kernel.scroll_display(2);
+        kernel.scroll_display(2);
     kernel.start_selection(0, 0);
     kernel.update_selection(4, 0);
     let text = kernel.selection_text().unwrap();
@@ -309,9 +297,7 @@ fn keyboard_selection_from_cursor() {
         screen_lines: 4,
     });
     kernel.feed(b"hello world");
-    // Shift+Right ×4: выделение от курсора (после 'd' — конец, левее не бывает)
-    // Старт берёт курсор, расширение движется влево.
-    kernel.keyboard_extend_selection(-3, 0);
+            kernel.keyboard_extend_selection(-3, 0);
     let text = kernel.selection_text().unwrap();
     assert!(text.contains("rl"), "text = {text:?}");
 }

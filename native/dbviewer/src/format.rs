@@ -1,5 +1,3 @@
-//! Порт formatting.py: `_fmt`, `_kind`, `_parse_value`, `_human`, квотирование,
-//! а также python-совместимый JSON/float (json.dumps, repr(float)).
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use regex::Regex;
@@ -8,14 +6,11 @@ use std::sync::OnceLock;
 
 use crate::value::{iso_datetime, iso_time, CellValue};
 
-// ---------- квотирование ----------
 
-/// `_qi` / `_ident`: идентификатор в двойных кавычках.
 pub fn qi(n: &str) -> String {
     format!("\"{}\"", n.replace('"', "\"\""))
 }
 
-/// `_qtable`: "schema"."table".
 pub fn qtable(s: &str, t: &str) -> String {
     format!("{}.{}", qi(s), qi(t))
 }
@@ -28,10 +23,7 @@ pub fn hex(b: &[u8]) -> String {
     s
 }
 
-// ---------- python float repr ----------
 
-/// `str(float)` как в Python: кратчайшее представление, экспонента при
-/// exp < -4 или exp >= 16, всегда есть `.0` у целых.
 pub fn py_float(f: f64) -> String {
     if f.is_nan() {
         return "nan".into();
@@ -46,8 +38,7 @@ pub fn py_float(f: f64) -> String {
             "0.0".into()
         };
     }
-    // `{:e}` даёт кратчайшие значащие цифры: "1.2345e2"
-    let e = format!("{f:e}");
+        let e = format!("{f:e}");
     let (mant, exp) = e.split_once('e').unwrap();
     let exp: i32 = exp.parse().unwrap();
     let neg = mant.starts_with('-');
@@ -83,7 +74,6 @@ pub fn py_float(f: f64) -> String {
     }
 }
 
-// ---------- python json.dumps ----------
 
 fn dumps_str(s: &str, out: &mut String) {
     out.push('"');
@@ -172,23 +162,19 @@ fn dumps_into(v: &Value, indent: Option<usize>, level: usize, out: &mut String) 
     }
 }
 
-/// `json.dumps(v, ensure_ascii=False)`: разделители `', '` и `': '`.
 pub fn py_dumps(v: &Value) -> String {
     let mut s = String::new();
     dumps_into(v, None, 0, &mut s);
     s
 }
 
-/// `json.dumps(v, ensure_ascii=False, indent=n)`.
 pub fn py_dumps_indent(v: &Value, n: usize) -> String {
     let mut s = String::new();
     dumps_into(v, Some(n), 0, &mut s);
     s
 }
 
-// ---------- _fmt ----------
 
-/// `_fmt`: значение -> текст ячейки.
 pub fn fmt(v: &CellValue) -> String {
     match v {
         CellValue::Null => "NULL".into(),
@@ -204,7 +190,6 @@ pub fn fmt(v: &CellValue) -> String {
     }
 }
 
-// ---------- _kind ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -220,7 +205,6 @@ pub enum Kind {
     Other,
 }
 
-/// `_kind`: format_type PG -> категория.
 pub fn kind(t: &str) -> Kind {
     let t = t.to_lowercase();
     if t.ends_with("[]") {
@@ -259,12 +243,10 @@ pub fn kind(t: &str) -> Kind {
     }
 }
 
-/// `_EDITABLE`: правка разрешена всем kind, кроме `other` (массивы).
 pub fn editable_kind(k: Kind) -> bool {
     k != Kind::Other
 }
 
-// ---------- _parse_value ----------
 
 fn re(cell: &'static OnceLock<Regex>, p: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(p).unwrap())
@@ -305,8 +287,7 @@ fn parse_float(s: &str) -> Result<f64, String> {
 fn parse_time(s: &str) -> Result<NaiveTime, String> {
     let bad = || format!("Invalid isoformat string: '{s}'");
     let core = s.trim_end_matches('Z');
-    // отрезаем смещение зоны: время хранится без неё
-    let core = match core.rfind(['+', '-']) {
+        let core = match core.rfind(['+', '-']) {
         Some(i) if i > 0 => &core[..i],
         _ => core,
     };
@@ -315,8 +296,7 @@ fn parse_time(s: &str) -> Result<NaiveTime, String> {
             return Ok(t);
         }
     }
-    // «HHMMSS»
-    if core.len() == 6 && core.chars().all(|c| c.is_ascii_digit()) {
+        if core.len() == 6 && core.chars().all(|c| c.is_ascii_digit()) {
         if let Ok(t) = NaiveTime::parse_from_str(core, "%H%M%S") {
             return Ok(t);
         }
@@ -330,12 +310,10 @@ fn parse_date(s: &str) -> Result<NaiveDate, String> {
         .map_err(|_| format!("Invalid isoformat string: '{s}'"))
 }
 
-/// Возвращает строку-параметр вида `str(datetime)` (aware).
 fn parse_ts(s: &str) -> Result<String, String> {
     let bad = || format!("Invalid isoformat string: '{s}'");
     let t = s.replace('Z', "+00:00");
-    // с зоной
-    for f in [
+        for f in [
         "%Y-%m-%d %H:%M:%S%.f%:z",
         "%Y-%m-%dT%H:%M:%S%.f%:z",
         "%Y-%m-%d %H:%M:%S%.f%z",
@@ -355,8 +333,7 @@ fn parse_ts(s: &str) -> Result<String, String> {
             return Ok(format!("{}{}", iso_datetime(&dt.naive_local()), z));
         }
     }
-    // naive -> UTC
-    let naive: Option<NaiveDateTime> = [
+        let naive: Option<NaiveDateTime> = [
         "%Y-%m-%d %H:%M:%S%.f",
         "%Y-%m-%dT%H:%M:%S%.f",
         "%Y-%m-%d %H:%M",
@@ -375,11 +352,6 @@ fn parse_ts(s: &str) -> Result<String, String> {
     }
 }
 
-/// `_parse_value`: текст ячейки -> **строковый параметр** для
-/// `(($n::text)::type)` (в python возвращалось python-значение, которое тут же
-/// превращалось в строку через `_py_to_param`; результат одинаков).
-///
-/// `Ok(None)` — NULL. Ошибка: `«text» не разобрать как coltype: ...`.
 pub fn parse_value(text: &str, coltype: &str) -> Result<Option<String>, String> {
     let s = text.trim();
     if s.is_empty() || s.to_uppercase() == "NULL" {
@@ -410,9 +382,7 @@ pub fn parse_value(text: &str, coltype: &str) -> Result<Option<String>, String> 
     r.map(Some).map_err(wrap)
 }
 
-// ---------- _human ----------
 
-/// `_human`: сообщение ошибки -> одна строка, не длиннее 300 символов.
 pub fn human_msg(raw: &str, fallback: &str) -> String {
     let s = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let n = s.chars().count();
@@ -540,8 +510,7 @@ mod tests {
             r#"{"a": 1}"#
         );
         assert!(parse_value("{oops", "json").is_err());
-        // текст не обрезается
-        assert_eq!(parse_value("  hi ", "text").unwrap().unwrap(), "  hi ");
+                assert_eq!(parse_value("  hi ", "text").unwrap().unwrap(), "  hi ");
         assert_eq!(
             parse_value("1e3", "double precision").unwrap().unwrap(),
             "1000.0"

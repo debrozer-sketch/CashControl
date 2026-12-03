@@ -1,5 +1,3 @@
-//! sql_console.py: чистая логика консоли (без UI): классификатор команд,
-//! подтверждение записи, история, комплитер, подсветка.
 
 use regex::Regex;
 use std::collections::HashMap;
@@ -138,7 +136,6 @@ pub const SQL_FUNCS: &[&str] = &[
     "EXTRACT",
 ];
 
-/// `_WRITE_RE`: запрос, меняющий данные.
 pub fn is_write(sql: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
@@ -150,7 +147,6 @@ pub fn is_write(sql: &str) -> bool {
     .is_match(sql)
 }
 
-/// Предпросмотр для окна подтверждения: пробелы схлопнуты, ≤200 символов.
 pub fn preview(sql: &str) -> String {
     let p = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     if p.chars().count() > 200 {
@@ -160,9 +156,6 @@ pub fn preview(sql: &str) -> String {
     }
 }
 
-/// `_multi_statement`: больше одной команды (`;` вне строк/комментариев).
-/// Учитывает то, чего не знал python (C2/C4): `$$…$$`/`$tag$…$tag$`,
-/// `E'…\'…'` и вложенные `/* /* */ */`.
 pub fn multi_statement(sql: &str) -> bool {
     let c: Vec<char> = sql.chars().collect();
     let n = c.len();
@@ -171,15 +164,13 @@ pub fn multi_statement(sql: &str) -> bool {
     while i < n {
         let ch = c[i];
         let nx = c.get(i + 1).copied().unwrap_or('\0');
-        // строчный комментарий
-        if ch == '-' && nx == '-' {
+                if ch == '-' && nx == '-' {
             while i < n && c[i] != '\n' {
                 i += 1;
             }
             continue;
         }
-        // блочный (вложенные)
-        if ch == '/' && nx == '*' {
+                if ch == '/' && nx == '*' {
             let mut depth = 1;
             i += 2;
             while i < n && depth > 0 {
@@ -195,8 +186,7 @@ pub fn multi_statement(sql: &str) -> bool {
             }
             continue;
         }
-        // строка; E'' — с обратным слэшем как escape
-        if ch == '\'' {
+                if ch == '\'' {
             let escape = i > 0
                 && matches!(c[i - 1], 'e' | 'E')
                 && (i < 2 || !(c[i - 2].is_alphanumeric() || c[i - 2] == '_'));
@@ -228,8 +218,7 @@ pub fn multi_statement(sql: &str) -> bool {
             i += 1;
             continue;
         }
-        // dollar-quoting
-        if ch == '$' && !(i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_')) {
+                if ch == '$' && !(i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_')) {
             let mut j = i + 1;
             while j < n && (c[j].is_alphanumeric() || c[j] == '_') {
                 j += 1;
@@ -269,7 +258,6 @@ pub fn multi_statement(sql: &str) -> bool {
     stmts > 1
 }
 
-// ---------- история (Up/Down) ----------
 
 #[derive(Default)]
 pub struct History {
@@ -285,8 +273,7 @@ impl History {
         self.items = items;
         self.pos = -1;
     }
-    /// `_push_history`: dedup только с головой, лимит 100. true — изменилось.
-    pub fn push(&mut self, sql: &str) -> bool {
+        pub fn push(&mut self, sql: &str) -> bool {
         if self.items.first().is_some_and(|h| h == sql) {
             return false;
         }
@@ -295,9 +282,7 @@ impl History {
         self.pos = -1;
         true
     }
-    /// Обработка Up/Down. `Some(Some(text))` — подставить, `Some(None)` —
-    /// очистить, `None` — клавиша не перехвачена (обычное движение курсора).
-    pub fn navigate(&mut self, up: bool, editor_empty: bool) -> Option<Option<String>> {
+            pub fn navigate(&mut self, up: bool, editor_empty: bool) -> Option<Option<String>> {
         if self.items.is_empty() {
             return None;
         }
@@ -315,8 +300,7 @@ impl History {
             None
         })
     }
-    /// Пункт меню истории: 80 символов, `\n` -> ⏎.
-    pub fn menu_labels(&self) -> Vec<String> {
+        pub fn menu_labels(&self) -> Vec<String> {
         self.items
             .iter()
             .take(30)
@@ -325,7 +309,6 @@ impl History {
     }
 }
 
-// ---------- комплитер ----------
 
 #[derive(Default)]
 pub struct CompletionData {
@@ -335,8 +318,7 @@ pub struct CompletionData {
 }
 
 impl CompletionData {
-    /// Свёртка строк (nsp, rel, att): колонки ≤200 на таблицу.
-    pub fn from_rows(rows: &[(String, String, String)]) -> Self {
+        pub fn from_rows(rows: &[(String, String, String)]) -> Self {
         let mut d = CompletionData::default();
         for (nsp, rel, att) in rows {
             let qn = format!("{nsp}.{rel}");
@@ -360,7 +342,6 @@ impl CompletionData {
     }
 }
 
-/// `_span`: границы слова под курсором (индексы в символах).
 pub fn word_span(text: &[char], pos: usize) -> (usize, usize) {
     let mut start = pos.min(text.len());
     while start > 0 && (text[start - 1].is_alphanumeric() || "_.$".contains(text[start - 1])) {
@@ -369,7 +350,6 @@ pub fn word_span(text: &[char], pos: usize) -> (usize, usize) {
     (start, pos)
 }
 
-/// `show_for`: кандидаты (≤300).
 pub fn candidates(data: &CompletionData, word: &str) -> Vec<String> {
     let lw = word.to_lowercase();
     let mut cands: Vec<String>;
@@ -413,7 +393,6 @@ pub fn candidates(data: &CompletionData, word: &str) -> Vec<String> {
     cands
 }
 
-// ---------- подсветка ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hl {
@@ -427,10 +406,6 @@ pub enum Hl {
     Comment,
 }
 
-/// Подсветка по правилам python (порядок = приоритет, последнее совпавшее
-/// побеждает; строки и комментарии — последними), но по всему тексту:
-/// многострочные `/* */` и строки подсвечиваются целиком (фикс C2).
-/// Возвращает класс на каждый символ.
 pub fn highlight(text: &str) -> Vec<Hl> {
     static RULES: OnceLock<Vec<(Regex, Hl)>> = OnceLock::new();
     let rules = RULES.get_or_init(|| {
@@ -469,7 +444,6 @@ pub fn highlight(text: &str) -> Vec<Hl> {
     out
 }
 
-/// Серия одинаково окрашенных символов одной строки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub col: usize,
@@ -521,8 +495,7 @@ mod tests {
         assert!(!multi_statement("select 1 /* ; */"));
         assert!(!multi_statement("select 1 -- ; x\n"));
         assert!(multi_statement("select 1;\n-- c\nselect 2;"));
-        // C2/C4
-        assert!(!multi_statement("do $$ begin perform 1; perform 2; end $$"));
+                assert!(!multi_statement("do $$ begin perform 1; perform 2; end $$"));
         assert!(!multi_statement("select $f$a;b$f$"));
         assert!(!multi_statement("select E'a\\';b'"));
         assert!(!multi_statement("select 1 /* a /* ; */ ; */"));
@@ -544,18 +517,15 @@ mod tests {
     #[test]
     fn history_nav() {
         let mut h = History::new(vec!["c".into(), "b".into(), "a".into()]);
-        // непустой редактор — не перехватываем
-        assert_eq!(h.navigate(true, false), None);
+                assert_eq!(h.navigate(true, false), None);
         assert_eq!(h.navigate(true, true), Some(Some("a".into())));
-        // паритет python: первый Up показывает ПОСЛЕДНИЙ элемент списка
-        // (самый старый), дальнейшие Up идут к голове, Up с головы — очистка
-        assert_eq!(h.navigate(true, false), Some(Some("b".into())));
+                        assert_eq!(h.navigate(true, false), Some(Some("b".into())));
         assert_eq!(h.navigate(true, false), Some(Some("c".into())));
         assert_eq!(h.navigate(true, false), Some(None));
         assert_eq!(h.pos, -1);
         assert_eq!(h.navigate(false, false), None);
         h.pos = 2;
-        assert_eq!(h.navigate(false, false), Some(Some("a".into()))); // кламп
+        assert_eq!(h.navigate(false, false), Some(Some("a".into())));
         assert!(h.push("x"));
         assert!(!h.push("x"));
         for i in 0..150 {
@@ -573,7 +543,7 @@ mod tests {
             ("public".into(), "orders".into(), "id".into()),
         ]);
         assert_eq!(d.tables, vec!["public.customers", "public.orders"]);
-        assert!(candidates(&d, "public.cu").is_empty()); // как в python: до точки — таблица
+        assert!(candidates(&d, "public.cu").is_empty());
         assert_eq!(candidates(&d, "public.customers.n"), vec!["name"]);
         assert_eq!(candidates(&d, "customers.n"), vec!["name"]);
         assert_eq!(candidates(&d, "public.orders.")[..], ["id"]);

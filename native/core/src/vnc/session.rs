@@ -1,12 +1,3 @@
-//! Сессия: два таска над разделённым соединением.
-//!
-//! Reader владеет половиной чтения и читает сообщения СТРОГО атомарно —
-//! никаких select! вокруг read_event: отмена посреди чтения теряет
-//! недочитанные байты и рвёт кадрирование (на живой кассе это давало
-//! «незапрошенное кодирование -1» под мышным трафиком).
-//! Writer владеет половиной записи: команды ввода и запросы кадров;
-//! write_all не отменяется посреди записи.
-//! UI-агностик: знает только RFB и tokio.
 
 use std::time::Duration;
 
@@ -14,7 +5,6 @@ use tokio::sync::mpsc;
 
 use super::{Depth, RfbClient, VncError, VncEvent};
 
-/// Команды сессии от владельца handle (моста/GUI).
 #[derive(Debug, Clone)]
 pub enum Cmd {
     Pointer { x: u16, y: u16, mask: u8 },
@@ -23,27 +13,22 @@ pub enum Cmd {
     Close,
 }
 
-/// Сигнал от reader к writer: кадр полностью декодирован.
 #[derive(Debug)]
 enum Ctrl {
     FrameDone,
 }
 
-/// Ручка сессии: события вычитываются, команды отправляются.
 pub struct SessionHandle {
     events: mpsc::Receiver<Result<VncEvent, VncError>>,
     cmds: mpsc::Sender<Cmd>,
 }
 
 impl SessionHandle {
-    /// Следующее событие сессии. None — сессия завершена.
-    pub async fn next_event(&mut self) -> Option<Result<VncEvent, VncError>> {
+        pub async fn next_event(&mut self) -> Option<Result<VncEvent, VncError>> {
         self.events.recv().await
     }
 
-    /// Неблокирующее вычитывание: Some — событие, None — очередь пуста
-    /// либо сессия завершена. Для поллинга из внешнего цикла (мост/GUI).
-    pub fn try_next_event(&mut self) -> Option<Result<VncEvent, VncError>> {
+            pub fn try_next_event(&mut self) -> Option<Result<VncEvent, VncError>> {
         self.events.try_recv().ok()
     }
 
@@ -55,18 +40,12 @@ impl SessionHandle {
     }
 }
 
-/// Подключиться и запустить пару тасков. Возвращает handle немедленно
-/// после рукопожатия; кадры и статусы текут в канал.
 pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle, VncError> {
     let mut client = RfbClient::connect(host, port, depth, Duration::from_secs(5)).await?;
     let width = client.width;
     let height = client.height;
 
-    // Стартовый порядок 3.x: формат пикселей, кодирования, полный запрос.
-    // Формат анонсируется всегда: серверный дефолт может не совпасть с
-    // запрошенной глубиной (bpp8 против 32-битного дефолта x11vnc) —
-    // без SetPixelFormat декодирование едет и рвёт фрейминг.
-    client.send_pixel_format().await?;
+                    client.send_pixel_format().await?;
     client.send_encodings().await?;
     client.request_update(false).await?;
 
@@ -81,9 +60,7 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
         .send(Ok(VncEvent::Connected { width, height }))
         .await;
 
-    // Reader: чистый цикл чтения. read_event не выбирается в select! —
-    // будущее чтения не должно отменяться.
-    let reader_event_tx = event_tx.clone();
+            let reader_event_tx = event_tx.clone();
     tokio::spawn(async move {
         loop {
             match reader.read_event().await {
@@ -101,7 +78,7 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
                         break;
                     }
                 }
-                Ok(None) => {} // colormap/bell/cuttext поглощены
+                Ok(None) => {}
                 Err(err) => {
                     let _ = reader_event_tx.send(Err(err)).await;
                     break;
@@ -111,19 +88,11 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
         let _ = reader_event_tx.send(Ok(VncEvent::Closed)).await;
     });
 
-    // Writer: команды ввода + запросы кадров после каждого кадра.
-    // recv() каналов отмено-безопасен; write_all живёт вне select!.
-    let writer_event_tx = event_tx.clone();
+            let writer_event_tx = event_tx.clone();
     tokio::spawn(async move {
-        // Смена глубины применяется только на границе кадра: пока у сервера
-        // есть outstanding-запрос, ответ идёт в СТАРОМ формате — наивный
-        // SetPixelFormat посреди потока даёт мусорный кадр (как в vnc_worker
-        // CashControl_3, где этот порядок был вылизан).
-        let mut pending_depth: Option<Depth> = None;
+                                        let mut pending_depth: Option<Depth> = None;
         loop {
-            // biased: команды имеют приоритет над кадрами — SetDepth,
-            // пришедший до кадра, применится на его границе.
-            tokio::select! {
+                                    tokio::select! {
                 biased;
                 cmd = cmd_rx.recv() => match cmd {
                     None | Some(Cmd::Close) => break,
@@ -159,10 +128,7 @@ pub async fn spawn(host: &str, port: u16, depth: Depth) -> Result<SessionHandle,
                 },
             }
         }
-        // writer выходит раньше reader (Cmd::Close): закрытие записи
-        // заставит сервер закрыть соединение, reader увидит EOF и
-        // пришлёт Closed. Здесь финальное событие не дублируется.
-    });
+                            });
 
     Ok(SessionHandle {
         events: event_rx,

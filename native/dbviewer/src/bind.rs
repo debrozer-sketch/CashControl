@@ -1,4 +1,3 @@
-//! Подключение callback-ов Slint к контроллеру.
 
 use slint::ComponentHandle;
 use std::rc::Rc;
@@ -14,19 +13,16 @@ pub fn bind(app: &Rc<App>) {
             ui.$setter(move |$($p),*| $body);
         }};
     }
-    // шапка / вкладки
-    on!(on_refresh_clicked, |a| a.refresh_clicked());
+        on!(on_refresh_clicked, |a| a.refresh_clicked());
     on!(on_toggle_console, |a| a.toggle_console());
     on!(on_tab_activate, |a, i| a.activate_tab(i.max(0) as usize));
     on!(on_tab_close, |a, i| a.close_tab(i.max(0) as usize));
-    // левая панель
-    on!(on_db_selected, |a, v| a.db_selected(v.to_string()));
+        on!(on_db_selected, |a, v| a.db_selected(v.to_string()));
     on!(on_tables_search_edited, |a, _t| a.apply_tables_search());
     on!(on_table_clicked, |a, i| a.table_clicked(i));
     on!(on_table_activated, |a, i| a.table_activated(i));
     on!(on_table_context, |a, i, x, y| a.table_context(i, x, y));
-    // панель данных
-    on!(on_filter_edited, |a, t| a.filter_edited(t.to_string()));
+        on!(on_filter_edited, |a, t| a.filter_edited(t.to_string()));
     on!(on_apply_filter, |a| a.apply_filter());
     on!(on_reset_filter, |a| a.reset_filter());
     on!(on_import_csv, |a| a.import_csv());
@@ -77,8 +73,7 @@ pub fn bind(app: &Rc<App>) {
     on!(on_key_delete, |a| a.delete_selected());
     on!(on_key_nav, |a, d| a.key_nav(d));
     on!(on_grid_viewport, |a, w| a.grid_viewport(w));
-    // консоль
-    on!(on_run, |a| a.execute(None));
+        on!(on_run, |a| a.execute(None));
     on!(on_cancel_run, |a| a.cancel_run());
     on!(on_history_menu, |a, x, y| a.history_menu(x, y));
     on!(on_bookmark_menu, |a, x, y| a.bookmark_menu(x, y));
@@ -107,8 +102,7 @@ pub fn bind(app: &Rc<App>) {
     on!(on_res_context, |a, r, c, x, y| a
         .grid_context(true, r, c, x, y));
     on!(on_res_viewport, |a, w| a.res_viewport(w));
-    // оверлеи
-    on!(on_confirm_result, |a, ok| a.confirm_result(ok));
+        on!(on_confirm_result, |a, ok| a.confirm_result(ok));
     on!(on_cell_copy, |a| a.cell_copy());
     on!(on_cell_close, |a| a.ui().set_cell_open(false));
     on!(on_edit_apply, |a, t| a.edit_dialog_apply(t.to_string()));
@@ -120,8 +114,7 @@ pub fn bind(app: &Rc<App>) {
     on!(on_menu_picked, |a, i| a
         .console_menu_picked(i.max(0) as usize));
     on!(on_menu_dismissed, |a| a.menu_dismissed());
-    // CSV-диалог
-    on!(on_csv_browse, |a| a.csv_browse());
+        on!(on_csv_browse, |a| a.csv_browse());
     on!(on_csv_path_edited, |a, _t| a.csv_refresh(true));
     on!(on_csv_enc_selected, |a, _i| a.csv_refresh(true));
     on!(on_csv_delim_selected, |a, _i| a.csv_refresh(true));
@@ -130,8 +123,7 @@ pub fn bind(app: &Rc<App>) {
     on!(on_csv_empty_null_toggled, |_a, _b| ());
     on!(on_csv_accept, |a| a.csv_accept());
     on!(on_csv_cancel, |a| a.csv_cancel());
-    // закрытие окна
-    {
+        {
         let a = app.clone();
         ui.window().on_close_requested(move || a.request_close());
     }

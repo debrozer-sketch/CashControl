@@ -1,11 +1,3 @@
-//! SFTP-сессия ядра: RawSftpSession поверх канала SSH (срез 3в).
-//!
-//! Высокоуровневый SftpSession russh-sftp приватит raw-сессию —
-//! posix-rename из него недостижим, поэтому весь слой строится на
-//! RawSftpSession (ревизия спеки). Метаданные-операции сериализуются
-//! Mutex'ом (одна RPC за раз); отмены/прогресс (задача 2) Mutex не
-//! берут. Слот SFTP — отдельный once-слот вне channel_limit, паритет
-//! pty_slots.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,22 +9,15 @@ use russh_sftp::client::rawsession::RawSftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use tokio_util::sync::CancellationToken;
 
-/// Блок копирования: 32 КиБ (паритет сетевых чанков проекта).
 const CHUNK: usize = 32 * 1024;
-/// Вместимость очереди прогресса (финальное событие не вытесняется).
 const PROGRESS_CAP: usize = 32;
 
-/// Опции передачи (подмножество TransferOptions фасада, живущее в ядре).
 #[derive(Debug, Clone, Default)]
 pub struct TransferOptions {
-    /// mtime локального файла выставить на remote (setstat после копирования)
-    pub preserve_mtime: bool,
-    /// Пропустить atomic (temp+rename) и писать напрямую
-    pub direct: bool,
+        pub preserve_mtime: bool,
+        pub direct: bool,
 }
 
-/// Событие прогресса: последний снапшот — истина; финальное
-/// (done/cancelled) не вытесняется из очереди.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgressEvent {
     pub transferred: u64,
@@ -41,7 +26,6 @@ pub struct ProgressEvent {
     pub cancelled: bool,
 }
 
-/// Ошибки SFTP-слоя: теги — часть контракта моста.
 #[derive(Debug, thiserror::Error)]
 pub enum SftpError {
     #[error("not_connected")]
@@ -65,8 +49,7 @@ pub enum SftpError {
 }
 
 impl SftpError {
-    /// Маппинг errno/статусов russh-sftp в теги.
-    pub fn from_raw(err: russh_sftp::client::error::Error) -> Self {
+        pub fn from_raw(err: russh_sftp::client::error::Error) -> Self {
         use russh_sftp::client::error::Error as Raw;
         match err {
             Raw::Status(status) => match status.status_code {
@@ -81,7 +64,6 @@ impl SftpError {
     }
 }
 
-/// Запись каталога: то, что нужно GUI/сервису (паритет parse_ls_la_line).
 #[derive(Debug, Clone)]
 pub struct SftpEntry {
     pub name: String,
@@ -103,7 +85,6 @@ fn entry_of(name: String, attrs: FileAttributes) -> SftpEntry {
     }
 }
 
-/// Абстракция raw-операций: живой impl — RawSftpSession, тесты — моки.
 #[async_trait::async_trait]
 pub trait SftpOps: Send + Sync {
     async fn lstat(&self, path: String) -> Result<FileAttributes, SftpError>;
@@ -112,8 +93,7 @@ pub trait SftpOps: Send + Sync {
     async fn rmdir(&self, path: String) -> Result<(), SftpError>;
     async fn remove(&self, path: String) -> Result<(), SftpError>;
     async fn rename(&self, old: String, new: String) -> Result<(), SftpError>;
-    /// posix-rename@openssh.com — только для temp→target (atomic).
-    async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError>;
+        async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError>;
     async fn open(
         &self,
         path: String,
@@ -126,20 +106,16 @@ pub trait SftpOps: Send + Sync {
     async fn opendir(&self, path: String) -> Result<String, SftpError>;
     async fn readdir(&self, handle: String) -> Result<Vec<(String, FileAttributes)>, SftpError>;
     async fn close_dir(&self, handle: String) -> Result<(), SftpError>;
-    /// stat с проходом по симлинку (для «ссылка на каталог»).
-    async fn stat_follow(&self, path: String) -> Result<FileAttributes, SftpError> {
+        async fn stat_follow(&self, path: String) -> Result<FileAttributes, SftpError> {
         let _ = path;
         Err(SftpError::Protocol("stat_follow не поддерживается".into()))
     }
-    /// Канонический путь (realpath) — домашний каталог SFTP-сессии.
-    async fn canonicalize(&self, path: String) -> Result<String, SftpError> {
+        async fn canonicalize(&self, path: String) -> Result<String, SftpError> {
         let _ = path;
         Err(SftpError::Protocol("canonicalize не поддерживается".into()))
     }
 }
 
-/// Живой impl над RawSftpSession. Живой тест — sftp_live.rs;
-/// конвертация ошибок через SftpError::from_raw.
 pub struct RawOps {
     pub(crate) raw: RawSftpSession,
 }
@@ -201,9 +177,7 @@ impl SftpOps for RawOps {
     }
 
     async fn posix_rename(&self, old: String, new: String) -> Result<(), SftpError> {
-        // posix-rename@openssh.com: аргументы — два SSH-string
-        // (u32-длина + utf-8 байты), паритет wire-формата openssh.
-        let mut data = Vec::with_capacity(old.len() + new.len() + 8);
+                        let mut data = Vec::with_capacity(old.len() + new.len() + 8);
         data.extend_from_slice(&(old.len() as u32).to_be_bytes());
         data.extend_from_slice(old.as_bytes());
         data.extend_from_slice(&(new.len() as u32).to_be_bytes());
@@ -213,8 +187,7 @@ impl SftpOps for RawOps {
             Err(err) => {
                 let mapped = SftpError::from_raw(err);
                 match mapped {
-                    // расширение не поддержано сервером → фолбэк remove+rename
-                    SftpError::Protocol(_) => {
+                                        SftpError::Protocol(_) => {
                         self.raw.remove(&new).await.map_err(SftpError::from_raw)?;
                         self.raw
                             .rename(old, new)
@@ -253,9 +226,7 @@ impl SftpOps for RawOps {
         use russh_sftp::client::error::Error as Raw;
         match self.raw.read(handle, offset, len).await {
             Ok(d) => Ok(d.data),
-            // Read за концом файла: сервер отвечает Status(EOF) — это
-            // штатный конец потока, а не ошибка.
-            Err(Raw::Status(status)) if status.status_code == StatusCode::Eof => Ok(vec![]),
+                                    Err(Raw::Status(status)) if status.status_code == StatusCode::Eof => Ok(vec![]),
             Err(err) => Err(SftpError::from_raw(err)),
         }
     }
@@ -320,9 +291,6 @@ impl SftpOps for RawOps {
     }
 }
 
-/// Once-слот SFTP: один терминал-подобный канал на соединение,
-/// вне channel_limit. Тестам не нужен токен — семантика как у
-/// pty_slots (open/close_active/занят).
 #[derive(Clone, Default)]
 pub struct SftpSlots {
     inner: Arc<std::sync::atomic::AtomicBool>,
@@ -345,25 +313,17 @@ impl SftpSlots {
         self.inner.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Клон-ручка для on_close (закрытие из KernelSftp).
-    pub(crate) fn clone_handle(&self) -> Self {
+        pub(crate) fn clone_handle(&self) -> Self {
         self.clone()
     }
 }
 
-/// Метаданные-операции SFTP (транспорт — SftpOps). Передачи (задача 2)
-/// не берут rpc-Mutex.
 pub struct KernelSftp {
     ops: Arc<dyn SftpOps>,
-    /// Сериализация RPC: одна операция за раз (паритет TransferQueue
-    /// concurrency=1). cancel/progress НЕ берут этот Mutex.
-    rpc: Mutex<()>,
-    /// Прогресс передач: очередь с cap + гарантированный финал.
-    progress: std::sync::Mutex<std::collections::VecDeque<ProgressEvent>>,
-    /// Активная передача: cancel() — без rpc-Mutex.
-    active_token: std::sync::Mutex<Option<CancellationToken>>,
-    /// Освобождение слота/канала при close (ставит sftp_open в session).
-    on_close: Box<dyn Fn() + Send + Sync>,
+            rpc: Mutex<()>,
+        progress: std::sync::Mutex<std::collections::VecDeque<ProgressEvent>>,
+        active_token: std::sync::Mutex<Option<CancellationToken>>,
+        on_close: Box<dyn Fn() + Send + Sync>,
 }
 
 impl KernelSftp {
@@ -377,22 +337,19 @@ impl KernelSftp {
         }
     }
 
-    /// Колбэк освобождения слота (вызывает sftp_open в session.rs).
-    pub fn set_on_close(&mut self, f: Box<dyn Fn() + Send + Sync>) {
+        pub fn set_on_close(&mut self, f: Box<dyn Fn() + Send + Sync>) {
         self.on_close = f;
     }
 
-    /// Закрыть сессию: освободить слот, дропнуть канал (stream).
-    pub fn close(&self) {
+        pub fn close(&self) {
         (self.on_close)();
     }
 
-    // ---- прогресс и отмена (без rpc-Mutex) ----
 
     fn push_progress(&self, event: ProgressEvent) {
         let mut q = self.progress.lock().unwrap();
         if event.done || event.cancelled {
-            q.clear(); // финал: предыдущие снапшоты не нужны
+            q.clear();
         } else {
             while q.len() >= PROGRESS_CAP {
                 q.pop_front();
@@ -401,15 +358,12 @@ impl KernelSftp {
         q.push_back(event);
     }
 
-    /// Вычитать накопленный прогресс (GUI-poll, без блокировок RPC).
-    pub fn drain_progress(&self) -> Vec<ProgressEvent> {
+        pub fn drain_progress(&self) -> Vec<ProgressEvent> {
         let mut q = self.progress.lock().unwrap();
         q.drain(..).collect()
     }
 
-    /// Отменить активную передачу: token.cancel(), temp зачищает сама
-    /// передача. Не блокируется передачей.
-    pub fn cancel(&self) {
+            pub fn cancel(&self) {
         if let Some(token) = self.active_token.lock().unwrap().as_ref() {
             token.cancel();
         }
@@ -439,8 +393,7 @@ impl KernelSftp {
         self.ops.lstat(path.to_string()).await
     }
 
-    /// stat с проходом по симлинку (атрибуты цели).
-    pub async fn stat_follow(&self, path: &str) -> Result<FileAttributes, SftpError> {
+        pub async fn stat_follow(&self, path: &str) -> Result<FileAttributes, SftpError> {
         let _guard = self.rpc.lock().await;
         self.ops.stat_follow(path.to_string()).await
     }
@@ -475,8 +428,7 @@ impl KernelSftp {
 
     pub async fn rename(&self, old: &str, new: &str) -> Result<(), SftpError> {
         let _guard = self.rpc.lock().await;
-        // Паритет sftp_backend.rename: голый rename БЕЗ перезаписи.
-        self.ops.rename(old.to_string(), new.to_string()).await
+                self.ops.rename(old.to_string(), new.to_string()).await
     }
 
     pub async fn remove(&self, path: &str) -> Result<(), SftpError> {
@@ -516,9 +468,7 @@ impl KernelSftp {
             .await
     }
 
-    /// Выставить время модификации (unix-секунды). Файловому менеджеру —
-    /// сохранение mtime при копировании.
-    pub async fn set_mtime(&self, path: &str, unix: i64) -> Result<(), SftpError> {
+            pub async fn set_mtime(&self, path: &str, unix: i64) -> Result<(), SftpError> {
         let _guard = self.rpc.lock().await;
         let t = unix.clamp(0, u32::MAX as i64) as u32;
         self.ops
@@ -533,27 +483,19 @@ impl KernelSftp {
             .await
     }
 
-    /// Канонический путь (realpath): домашний каталог SFTP-сессии.
-    pub async fn canonicalize(&self, path: &str) -> Result<String, SftpError> {
+        pub async fn canonicalize(&self, path: &str) -> Result<String, SftpError> {
         let _guard = self.rpc.lock().await;
         self.ops.canonicalize(path.to_string()).await
     }
 
-    // ---- потоковые handle-операции (файловый менеджер) ----
-    //
-    // rpc-Mutex НЕ берётся: передача живёт долго, метаданные-RPC
-    // блокировать нельзя (паритет upload/download).
 
-    /// Открыть файл на чтение, вернуть handle. Куски — read_chunk.
-    pub async fn open_read_handle(&self, path: &str) -> Result<String, SftpError> {
+        pub async fn open_read_handle(&self, path: &str) -> Result<String, SftpError> {
         self.ops
             .open(path.to_string(), OpenFlags::READ, FileAttributes::default())
             .await
     }
 
-    /// Открыть файл на запись. `truncate` — обнулить; иначе запись с
-    /// произвольного offset (докачка).
-    pub async fn open_write_handle(&self, path: &str, truncate: bool) -> Result<String, SftpError> {
+            pub async fn open_write_handle(&self, path: &str, truncate: bool) -> Result<String, SftpError> {
         let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
         if truncate {
             flags |= OpenFlags::TRUNCATE;
@@ -563,8 +505,7 @@ impl KernelSftp {
             .await
     }
 
-    /// Прочитать кусок файла: до `len` байт с offset; пустой Vec — EOF.
-    pub async fn read_chunk(
+        pub async fn read_chunk(
         &self,
         handle: &str,
         offset: u64,
@@ -573,8 +514,7 @@ impl KernelSftp {
         self.ops.read(handle.to_string(), offset, len).await
     }
 
-    /// Записать кусок файла по offset.
-    pub async fn write_chunk(
+        pub async fn write_chunk(
         &self,
         handle: &str,
         offset: u64,
@@ -583,17 +523,12 @@ impl KernelSftp {
         self.ops.write(handle.to_string(), offset, data).await
     }
 
-    /// Закрыть handle потоковой передачи.
-    pub async fn close_handle(&self, handle: &str) -> Result<(), SftpError> {
+        pub async fn close_handle(&self, handle: &str) -> Result<(), SftpError> {
         self.ops.close_handle(handle.to_string()).await
     }
 
-    // ---- передачи (задача 2) ----
 
-    /// Загрузка локального файла на remote. Атомарно: temp +
-    /// posix-rename (фолбэк remove+rename). Отмена — token, temp
-    /// зачищается. Прогресс — в очередь (drain_progress).
-    pub async fn upload(
+                pub async fn upload(
         &self,
         local: &Path,
         remote: &str,
@@ -621,8 +556,7 @@ impl KernelSftp {
             Self::temp_name(remote)
         };
 
-        // Цикл копирования: отмена/ошибка → зачистка temp.
-        let write_result = async {
+                let write_result = async {
             let handle = self
                 .ops
                 .open(
@@ -680,8 +614,7 @@ impl KernelSftp {
             }
         };
 
-        // Права/время — до rename (setstat по temp).
-        if opts.preserve_mtime {
+                if opts.preserve_mtime {
             if let Ok(meta) = std::fs::metadata(local) {
                 if let Ok(mtime) = meta.modified() {
                     if let Ok(secs) = mtime.duration_since(std::time::UNIX_EPOCH) {
@@ -710,8 +643,7 @@ impl KernelSftp {
             return Ok(());
         }
 
-        // atomic: posix-rename, при отказе расширения — remove+rename.
-        let rename_result = self
+                let rename_result = self
             .ops
             .posix_rename(temp.clone(), remote.to_string())
             .await;
@@ -747,8 +679,7 @@ impl KernelSftp {
         }
     }
 
-    /// Скачивание remote в локальный файл (без atomic — читаем готовое).
-    pub async fn download(
+        pub async fn download(
         &self,
         remote: &str,
         local: &Path,
@@ -816,8 +747,7 @@ impl KernelSftp {
         let written = match copy_result {
             Ok(w) => w,
             Err(err) => {
-                // недокачанный локальный файл не оставляем
-                let _ = tokio::fs::remove_file(local).await;
+                                let _ = tokio::fs::remove_file(local).await;
                 self.push_progress(ProgressEvent {
                     transferred: 0,
                     total,
@@ -837,9 +767,7 @@ impl KernelSftp {
         Ok(())
     }
 
-    /// Чтение файла целиком с лимитом (редактор): паритет
-    /// sftp_backend.read_file — читаем max_bytes+1, превышение → ошибка.
-    pub async fn read_file(&self, remote: &str, max_bytes: u64) -> Result<Vec<u8>, SftpError> {
+            pub async fn read_file(&self, remote: &str, max_bytes: u64) -> Result<Vec<u8>, SftpError> {
         let _guard = self.rpc.lock().await;
         let handle = self
             .ops
@@ -868,8 +796,7 @@ impl KernelSftp {
         Ok(out)
     }
 
-    /// Атомарная запись: temp + posix-rename (режим — на temp).
-    pub async fn write_file_atomic(
+        pub async fn write_file_atomic(
         &self,
         remote: &str,
         data: Vec<u8>,

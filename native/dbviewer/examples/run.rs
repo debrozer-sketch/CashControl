@@ -1,4 +1,3 @@
-//! Ручной запуск: PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE (необязательные).
 fn main() {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     let data_dir = std::env::temp_dir().join("dbviewer");

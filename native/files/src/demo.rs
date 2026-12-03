@@ -1,4 +1,3 @@
-//! Демо-источник в памяти: «кассовый сервер» для проверки без сети и в тестах.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -42,8 +41,7 @@ impl DemoFs {
         })
     }
 
-    /// Дерево `/home/tc/crystal-cash/{logs,config,storage}`.
-    pub fn cash_server(name: &str, seed: i64) -> Arc<Self> {
+        pub fn cash_server(name: &str, seed: i64) -> Arc<Self> {
         let fs = Self::empty(name);
         let base = 1_740_000_000 + seed * 3600;
         for d in [

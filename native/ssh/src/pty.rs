@@ -1,15 +1,3 @@
-//! PTY-канал терминала: актёр с командным инбоксом.
-//!
-//! Поля russh::Channel pub(crate) — снаружи канал нельзя держать в
-//! Mutex (blocking_lock из GUI против await'а читателя = дедлок):
-//! PtySession держит unbounded-sender команд PtyCmd, читатель-таск в
-//! select! по {cmd_rx, channel.wait(), shared.token}. Канал берётся
-//! МИМО семафора channel_limit: живой терминал не съедает один из
-//! четырёх каналов кассы (лимит pty — отдельный once-слот).
-//!
-//! Владение без циклов: читатель-таск не держит PtySession (только
-//! клон alive-флага и sender событий); Shared хранит PtyLink
-//! {event_tx, alive} — disconnected рассылает PtyClosed без Arc.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,13 +9,10 @@ use tokio::sync::mpsc;
 
 use crate::pty_decoder::PtyDecoder;
 
-/// События pty для poll().
 #[derive(Debug, Clone, PartialEq)]
 pub enum PtyEvent {
-    /// Декодированный текст (utf-8/cp1251 — решение в ядре).
-    Data(String),
-    /// Канал закрыт; код выхода (None — сервер не успел сообщить).
-    Closed {
+        Data(String),
+        Closed {
         exit_code: Option<i32>,
         reason: Option<String>,
     },
@@ -57,8 +42,6 @@ enum PtyCmd {
     Close,
 }
 
-/// Ссылка на живой pty в Shared: disconnected/abort закрывают через
-/// неё, не имея Arc<PtySession> (нет цикла владения).
 #[derive(Clone)]
 pub(crate) struct PtyLink {
     event_tx: mpsc::Sender<PtyEvent>,
@@ -66,8 +49,7 @@ pub(crate) struct PtyLink {
 }
 
 impl PtyLink {
-    /// Закрытие со стороны сессии (разрыв сети, abort).
-    pub(crate) fn shutdown(&self, reason: &str) {
+        pub(crate) fn shutdown(&self, reason: &str) {
         if self.alive.swap(false, Ordering::SeqCst) {
             let reason = reason.to_string();
             let event_tx = self.event_tx.clone();
@@ -83,15 +65,13 @@ impl PtyLink {
     }
 }
 
-/// Разовый слот pty сессии: один терминал на соединение.
 #[derive(Default)]
 pub(crate) struct PtySlots {
     pub(crate) link: Mutex<Option<PtyLink>>,
 }
 
 impl PtySlots {
-    /// Закрыть активный pty (disconnect/abort сессии).
-    pub(crate) fn close_active(&self, reason: &str) {
+        pub(crate) fn close_active(&self, reason: &str) {
         if let Ok(mut guard) = self.link.lock() {
             if let Some(link) = guard.take() {
                 link.shutdown(reason);
@@ -100,7 +80,6 @@ impl PtySlots {
     }
 }
 
-/// Владелец PTY-канала со стороны Python (Arc из pty_open).
 pub struct PtySession {
     cmd_tx: mpsc::UnboundedSender<PtyCmd>,
     events: Mutex<mpsc::Receiver<PtyEvent>>,
@@ -108,30 +87,25 @@ pub struct PtySession {
 }
 
 impl PtySession {
-    /// Команда в инбокс читателя — синхронно, без block_on (GUI-поток).
-    pub fn write(&self, data: &[u8]) {
+        pub fn write(&self, data: &[u8]) {
         if self.alive.load(Ordering::SeqCst) {
             let _ = self.cmd_tx.send(PtyCmd::Write(data.to_vec()));
         }
     }
 
-    /// window_change; разворот rows/cols — на границе моста
-    /// (адаптер PtyStream хранит rows-first).
-    pub fn resize(&self, cols: u32, rows: u32) {
+            pub fn resize(&self, cols: u32, rows: u32) {
         if self.alive.load(Ordering::SeqCst) {
             let _ = self.cmd_tx.send(PtyCmd::Resize(cols, rows));
         }
     }
 
-    /// Закрытие канала: команда читателю + сброс alive.
-    pub fn close(&self) {
+        pub fn close(&self) {
         if self.alive.swap(false, Ordering::SeqCst) {
             let _ = self.cmd_tx.send(PtyCmd::Close);
         }
     }
 
-    /// Неблокирующее вычитывание события (poll-модель, QTimer 16 мс).
-    pub fn poll(&self) -> Option<PtyEvent> {
+        pub fn poll(&self) -> Option<PtyEvent> {
         self.events
             .try_lock()
             .ok()
@@ -149,8 +123,6 @@ impl Drop for PtySession {
     }
 }
 
-/// Открыть PTY-канал: request_pty + request_shell + читатель-актёр.
-/// Вызывается из SshSession::pty_open после is_connected-гейта.
 pub(crate) async fn open_pty(
     shared: &Arc<crate::session::Shared>,
     cols: u32,
@@ -172,9 +144,7 @@ pub(crate) async fn open_pty(
         .clone();
 
     let mut channel: russh::Channel<client::Msg> = handle.channel_open_session().await?;
-    // want_reply=false — паритет examples: отказ pty виден по смерти
-    // канала (OpenFailure/None), Success/Failure читать не нужно.
-    channel
+            channel
         .request_pty(false, term, cols, rows, 0, 0, &[])
         .await?;
     channel.request_shell(false).await?;
@@ -216,8 +186,7 @@ pub(crate) async fn open_pty(
                             break;
                         }
                     }
-                    // PTY сливает stderr в stdout сам; ветка для полноты.
-                    Some(ChannelMsg::ExtendedData { ref data, .. }) => {
+                                        Some(ChannelMsg::ExtendedData { ref data, .. }) => {
                         let text = decoder.push(data);
                         if !text.is_empty()
                             && event_tx.send(PtyEvent::Data(text)).await.is_err()
@@ -228,16 +197,13 @@ pub(crate) async fn open_pty(
                     Some(ChannelMsg::ExitStatus { exit_status }) => {
                         exit_code = Some(exit_status as i32);
                     }
-                    // Eof не завершает: exit code приходит до Close;
-                    // закрытие по первому из трёх теряло бы код.
-                    Some(ChannelMsg::Eof) => continue,
+                                                            Some(ChannelMsg::Eof) => continue,
                     Some(ChannelMsg::Close) | None => break,
                     Some(_) => continue,
                 },
             }
         }
-        // Финал: флаш хвоста + ровно одно PtyClosed.
-        let _ = channel.close().await;
+                let _ = channel.close().await;
         if let Some(tail) = decoder.flush() {
             let _ = event_tx.send(PtyEvent::Data(tail)).await;
         }

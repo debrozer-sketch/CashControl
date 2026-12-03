@@ -1,4 +1,3 @@
-/* ── Единая дизайн-система CashControl 4 ───────────────── */
 :root {
   --radius-panel: 12px;
   --radius-control: 8px;
@@ -53,7 +52,6 @@ html[data-theme="dark"] {
   --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
-/* ── Vice City Sunset (основная светлая тема) ──────────── */
 html[data-theme="vice-light"] {
   --bg-primary: #FFF5EF;
   --app-bg:
@@ -84,7 +82,6 @@ html[data-theme="vice-light"] {
   --neon-display: block;
 }
 
-/* ── Vice City Midnight (тёмная редакция) ──────────────── */
 html[data-theme="vice-dark"] {
   --bg-primary: #100D19;
   --app-bg:
@@ -233,7 +230,6 @@ html[data-theme^="vice"] .main-column {
   color: #ffffff;
 }
 
-/* ── Левый сайдбар ─────────────────────────────────────── */
 .sidebar-rail {
   width: 54px;
   background: var(--bg-rail);
@@ -281,7 +277,6 @@ html[data-theme^="vice"] .main-column {
 }
 .rail-btn:active { transform: scale(0.96); }
 
-/* ── Основная правая колонка ───────────────────────────── */
 .main-column {
   flex: 1;
   display: flex;
@@ -291,7 +286,6 @@ html[data-theme^="vice"] .main-column {
   background: transparent !important;
 }
 
-/* ── Верхняя панель: вкладки + тулбар ──────────────────── */
 .topbar-box {
   background: var(--bg-topbar);
   border: 1px solid var(--border-primary);
@@ -300,7 +294,6 @@ html[data-theme^="vice"] .main-column {
   overflow: hidden;
 }
 
-/* ── Вкладки (бесшовный папочный стиль) ─────────────────── */
 html[data-theme="light"]      { --bg-topbar-solid: #FFFFFF; }
 html[data-theme="dark"]       { --bg-topbar-solid: #161B22; }
 html[data-theme="vice-light"] { --bg-topbar-solid: #FCECE8; }
@@ -324,8 +317,8 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding: 2px 12px 0 12px; /* 0 снизу, чтобы активная вкладка доходила до края */
-  margin: 0 -12px -1px -12px; /* наезжает на border-bottom у .tab-strip на 1px */
+  padding: 2px 12px 0 12px;
+  margin: 0 -12px -1px -12px;
   position: relative;
   z-index: 4;
 }
@@ -337,7 +330,7 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   align-items: center;
   gap: 7px;
   padding: 6px 12px 7px 12px;
-  margin-bottom: 1px; /* неактивные стоят НАД полосой, не закрывая её */
+  margin-bottom: 1px;
   border-radius: 10px 10px 0 0;
   background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
   border: 1px solid transparent;
@@ -357,7 +350,7 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
 
 .tab-pill.active {
   z-index: 5;
-  margin-bottom: 0; /* активная опускается на 1px и закрашивает полосу */
+  margin-bottom: 0;
   padding-bottom: 8px;
   background: var(--bg-topbar-solid);
   border: 1px solid var(--border-primary);
@@ -367,7 +360,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   box-shadow: none !important;
 }
 
-/* Плавные вогнутые "ушки" с продолжением 1px рамки */
 .tab-pill.active::before,
 .tab-pill.active::after {
   content: "";
@@ -407,7 +399,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   flex-shrink: 0;
 }
 
-/* Кнопка ×: всегда видна на активной, на остальных — при наведении */
 .tab-close {
   margin-left: 2px;
   width: 16px;
@@ -499,7 +490,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   color: var(--text-primary);
 }
 
-/* ── Тулбар с подписями ────────────────────────────────── */
 .action-toolbar {
   display: flex;
   align-items: center;
@@ -582,7 +572,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   color: var(--error);
 }
 
-/* Активная VNC-кнопка */
 .tile-btn.is-active svg {
   background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 16%, var(--bg-surface));
   border-color: var(--accent-secondary, var(--accent));
@@ -594,7 +583,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   font-weight: 600;
 }
 
-/* Анимация во время обновления / сбора логов */
 @keyframes tileSpin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -669,7 +657,6 @@ html[data-theme="vice-dark"]  { --bg-topbar-solid: #191426; }
   box-shadow: 0 0 10px var(--accent-glow);
 }
 
-/* ── Анимации Vice-тем ─────────────────────────────────── */
 @keyframes viceRainbow {
   0% { background-position: 0% 50%; }
   100% { background-position: 300% 50%; }
@@ -697,7 +684,6 @@ body.no-animations .tab-pill.active {
   transition: none !important;
 }
 
-/* ── Рабочая область (VNC слева + карточки справа) ────── */
 .session-workspace {
   flex: 1;
   min-height: 0;
@@ -781,7 +767,6 @@ html[data-theme^="vice"] .vnc-screen {
   padding-top: 8px;
 }
 
-/* Клик-копирование в карточках */
 .info-line:hover {
   background: var(--bg-hover);
 }
@@ -835,7 +820,6 @@ html[data-theme^="vice"] .vnc-screen {
   filter: brightness(1.06);
 }
 
-/* ── Карточки справа ───────────────────────────────────── */
 .info-pane {
   overflow-y: auto;
   display: flex;
@@ -936,7 +920,6 @@ html[data-theme^="vice"] .info-card h3 {
   color: var(--text-primary);
 }
 
-/* ── Статус-бар снизу ──────────────────────────────────── */
 textarea.pw-masked {
   -webkit-text-security: disc;
 }
@@ -1072,7 +1055,6 @@ textarea.pw-masked {
 .status-log-line.is-error { color: var(--error); }
 .status-log-line.is-warn  { color: var(--warning); }
 
-/* ── Модальные окна ────────────────────────────────────── */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1211,7 +1193,6 @@ textarea.pw-masked {
 .help-body { font-size: 13px; line-height: 1.5; color: var(--text-primary); }
 .help-body p { margin: 6px 0; }
 
-/* ── DB Viewer (паритет v3 + единый стиль CashControl 4) ──── */
 .db-shell {
   display: flex;
   flex-direction: column;
@@ -1579,7 +1560,6 @@ textarea.pw-masked {
   font-weight: 600;
 }
 
-/* ── Справочник (HelpDialog 1-в-1 с v3) ────────────────── */
 .modal-help {
   width: min(1040px, 92vw);
   height: min(740px, 88vh);
@@ -1729,7 +1709,6 @@ textarea.pw-masked {
   color: var(--text-secondary);
 }
 
-/* ── Расширенное окно настроек (4 раздела как в v3) ─────── */
 .modal-settings {
   width: min(800px, 92vw);
   height: min(600px, 86vh);
@@ -1841,7 +1820,6 @@ textarea.pw-masked {
   background: var(--bg-secondary);
 }
 
-/* ── Виртуальная клавиатура POS ─────────────────────────── */
 .modal-kb {
   width: min(1060px, 95vw);
   max-height: 90vh;
@@ -1942,7 +1920,6 @@ textarea.pw-masked {
   border-top: 1px solid var(--border-primary);
 }
 
-/* ── Конструктор команд ─────────────────────────────────── */
 .cmd-ed-sidebar {
   width: 220px;
 }
@@ -2021,7 +1998,6 @@ textarea.pw-masked {
   outline: none;
 }
 
-/* ── Просмотрщик логов программы ────────────────────────── */
 .lv-tabs {
   display: flex;
   gap: 6px;
@@ -2093,7 +2069,6 @@ textarea.pw-masked {
   background: rgba(245, 108, 108, 0.1);
 }
 
-/* ── Мастер первого запуска ─────────────────────────────── */
 .modal-wizard {
   width: min(820px, 94vw);
   max-height: 90vh;
@@ -2159,7 +2134,6 @@ textarea.pw-masked {
   margin-top: 8px;
 }
 
-/* ── Единое скругление и затухающие разделители для всех модалок ── */
 .modal-box,
 .modal-settings,
 .modal-help,
@@ -2184,7 +2158,6 @@ textarea.pw-masked {
   border-radius: var(--radius-control, 8px);
 }
 
-/* Убираем сплошные прямые линии у шапок и футеров модалок -> затухающий градиент */
 .settings-head,
 .help-modal-head {
   position: relative;
@@ -2217,7 +2190,6 @@ textarea.pw-masked {
   background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
 }
 
-/* Боковое меню в Настройках, Конструкторе и Справке — как скруглённая карточка с отступом */
 .settings-layout,
 .help-layout {
   padding: 10px;
@@ -2243,7 +2215,6 @@ textarea.pw-masked {
   border-radius: var(--radius-panel, 12px);
 }
 
-/* Журнал и логи: скруглённые вкладки-пилюли без прямых стыков */
 .lv-tabs {
   border-bottom: none;
   padding: 10px 16px 6px;
@@ -2273,7 +2244,6 @@ textarea.pw-masked {
   background: linear-gradient(90deg, transparent, var(--border-primary) 18%, var(--border-primary) 82%, transparent);
 }
 
-/* Автономное окно БД и VNC: мягкие затухающие разделители и скругления */
 .db-topbar,
 .vnc-shell-bar {
   border-bottom: none;
@@ -2295,7 +2265,6 @@ textarea.pw-masked {
   border-radius: var(--radius-panel, 12px);
   margin: 8px 0 8px 8px;
 }
-/* ── Стартовая карточка на пустом экране ────────────────── */
 .welcome-card {
   width: min(760px, 100%);
   margin: 0;
@@ -2373,7 +2342,6 @@ textarea.pw-masked {
 .welcome-keys b {
   color: var(--accent);
 }
-/* ── Сворачиваемые карточки (grid-template-rows) ────────── */
 .info-card-head {
   position: relative;
   display: flex;
@@ -2440,7 +2408,6 @@ textarea.pw-masked {
   grid-template-rows: 0fr;
   opacity: 0;
 }
-/* ── Окно БД: строгая горизонтальная полоса вкладок ─────── */
 .db-main .db-tabs-bar {
   display: flex;
   flex-direction: row;
@@ -2510,7 +2477,6 @@ textarea.pw-masked {
   opacity: 1;
   color: var(--error);
 }
-/* ── Окно БД: темы вместо сплошного белого + шапка грида ── */
 .db-topbar,
 .db-status {
   background: var(--bg-topbar, var(--bg-secondary));
@@ -2539,7 +2505,6 @@ textarea.pw-masked {
   white-space: nowrap;
   flex-shrink: 0;
 }
-/* ── Окно БД: вставка/клонирование строк и моно-ячейка ──── */
 #dbCellText {
   font-family: Consolas, monospace;
   font-size: 12.5px;
@@ -2565,7 +2530,6 @@ textarea.pw-masked {
   font-size: 12px;
   min-width: 0;
 }
-/* ── Окно БД: закрепление таблиц (★ pinned) ─────────────── */
 .db-table-item {
   justify-content: space-between;
 }
@@ -2610,7 +2574,6 @@ textarea.pw-masked {
   margin: 4px 6px;
   background: linear-gradient(90deg, transparent, var(--border-primary) 20%, var(--border-primary) 80%, transparent);
 }
-/* ── Окно БД: омнибар быстрого поиска (Ctrl+K) ──────────── */
 .db-omni-box {
   width: min(560px, 92vw);
   padding: 0;
@@ -2666,7 +2629,6 @@ textarea.pw-masked {
   color: var(--text-secondary);
   flex-shrink: 0;
 }
-/* ── Окно БД: Safe Mode (отложенные правки) ─────────────── */
 .db-cell-dirty {
   background: rgba(235, 170, 40, 0.22) !important;
   box-shadow: inset 2px 0 0 #e6a23c;
@@ -2694,7 +2656,6 @@ textarea.pw-masked {
   width: auto;
   margin: 0;
 }
-/* ── Окно БД: переход по внешним ключам (FK peek) ───────── */
 .db-fk-btn {
   margin-left: 6px;
   padding: 0 5px;
@@ -2712,7 +2673,6 @@ textarea.pw-masked {
   color: #fff;
   border-color: var(--accent);
 }
-/* ── Окно БД: булевы бейджи и дерево JSON/XML в редакторе ── */
 .db-bool-true,
 .db-bool-false {
   display: inline-block;
@@ -2762,7 +2722,6 @@ textarea.pw-masked {
 .db-tree-val {
   color: var(--text-primary);
 }
-/* ── VNC: сглаженное масштабирование canvas ─────────────── */
 #vncCanvas,
 #vncSoloCanvas {
   image-rendering: auto;

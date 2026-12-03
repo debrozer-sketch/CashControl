@@ -1,18 +1,10 @@
-//! Файловый лог приложения: logs/app_YYYYMMDD_<pid>.log — паритет
-//! audit_logger.py v3 (без python-logging, но с тем же контрактом:
-//! по файлу на процесс, ротация по размеру, чистка старше месяца).
-//!
-//! Аудит действий (audit_log) здесь не отдельный файл: пишем в общий
-//! лог строками `AUDIT | ...` — средство разбора то же.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-/// Потолок одного файла — паритет v3 (_LOG_MAX_BYTES).
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
-/// Файлы старше этого возраста удаляются при старте (_LOG_KEEP_DAYS).
 const KEEP_DAYS: i64 = 30;
 
 struct Logger {
@@ -39,8 +31,7 @@ impl Level {
             Level::Error => "ERROR",
         }
     }
-    /// Разбор метки уровня из строки лога («… | INFO | …»).
-    pub fn parse(s: &str) -> Option<Level> {
+        pub fn parse(s: &str) -> Option<Level> {
         match s.trim() {
             "DEBUG" => Some(Level::Debug),
             "INFO" => Some(Level::Info),
@@ -55,7 +46,6 @@ pub fn logs_dir() -> PathBuf {
     crate::paths::app_root().join("logs")
 }
 
-/// Инициализация при старте. Идемпотентна: повторные вызовы — no-op.
 pub fn init() {
     let dir = logs_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -94,8 +84,7 @@ pub fn log(level: Level, module: &str, msg: &str) {
         Ok(g) => g,
         Err(p) => p.into_inner(),
     };
-    // Ротация по размеру: закрыть, переименовать в .1, открыть заново.
-    if let Ok(meta) = std::fs::metadata(&l.path) {
+        if let Ok(meta) = std::fs::metadata(&l.path) {
         if meta.len() > MAX_BYTES {
             let rotated = l.path.with_extension("log.1");
             *guard = None;
@@ -110,8 +99,7 @@ pub fn log(level: Level, module: &str, msg: &str) {
     if let Some(f) = guard.as_mut() {
         let _ = f.write_all(line.as_bytes());
     }
-    // INFO+ дублируем в консоль — паритет StreamHandler(stdout) v3.
-    if level >= Level::Info {
+        if level >= Level::Info {
         eprint!("{line}");
     }
 }
@@ -128,8 +116,6 @@ pub fn error(module: &str, msg: &str) {
     log(Level::Error, module, msg);
 }
 
-/// Запись аудита: те же поля, что в v3 audit_log(). Используется
-/// подсистемой команд (конструктор команд).
 #[allow(dead_code)]
 pub fn audit(action_type: &str, action_name: &str, target: &str, result: &str, detail: &str) {
     let mut parts = vec![action_type.to_string(), action_name.to_string()];
@@ -152,9 +138,7 @@ fn prune_old(dir: &Path) {
     };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        // app_YYYYMMDD[_pid].log[.N] — дату берём из имени; ротационные
-        // копии (.log.1) удаляются вместе с файлом дня.
-        let Some(rest) = name.strip_prefix("app_") else {
+                        let Some(rest) = name.strip_prefix("app_") else {
             continue;
         };
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -169,7 +153,6 @@ fn prune_old(dir: &Path) {
     }
 }
 
-/// Список файлов логов, новые сверху (для окна просмотра).
 pub fn list_files() -> Vec<PathBuf> {
     let dir = logs_dir();
     let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -187,7 +170,6 @@ pub fn list_files() -> Vec<PathBuf> {
     out
 }
 
-/// Хвост файла (до `max_bytes` с конца), без обрыва строки посередине.
 pub fn read_tail(path: &Path, max_bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = File::open(path) else {
@@ -204,8 +186,7 @@ pub fn read_tail(path: &Path, max_bytes: u64) -> String {
     }
     let raw = String::from_utf8_lossy(&buf);
     let trimmed = if start > 0 {
-        // первая строка может быть обрезана — пропускаем её
-        match raw.find('\n') {
+                match raw.find('\n') {
             Some(i) => &raw[i + 1..],
             None => "",
         }

@@ -1,10 +1,6 @@
-//! Содержимое справки v4 (переписано под текущие возможности,
-//! без скриншотов — паритет структуры help_content.py v3: дерево
-//! разделов слева, страница справа).
 
 pub struct Line {
-    /// h1 | h2 | p | li | note
-    pub style: &'static str,
+        pub style: &'static str,
     pub text: &'static str,
 }
 

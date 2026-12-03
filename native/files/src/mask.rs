@@ -1,4 +1,3 @@
-//! Маски выделения в стиле WinSCP/Far: `*.log;*.txt`, `a?.dat`, исключения после `|`.
 
 fn glob_match(pat: &[char], s: &[char]) -> bool {
     let (mut p, mut i) = (0usize, 0usize);
@@ -40,9 +39,7 @@ fn parse_list(s: &str) -> Vec<Vec<char>> {
 }
 
 impl Mask {
-    /// Пустая маска или `*.*` — всё. Файлы без точки подходят под `*.*`
-    /// (как в WinSCP, а не как в DOS).
-    pub fn parse(text: &str) -> Mask {
+            pub fn parse(text: &str) -> Mask {
         let (inc, exc) = match text.split_once('|') {
             Some((a, b)) => (a, b),
             None => (text, ""),
@@ -68,7 +65,6 @@ impl Mask {
     }
 }
 
-/// Простой фильтр списка: подстрока без учёта регистра, либо маска, если есть `*`/`?`.
 pub fn filter_match(filter: &str, name: &str) -> bool {
     let f = filter.trim();
     if f.is_empty() {

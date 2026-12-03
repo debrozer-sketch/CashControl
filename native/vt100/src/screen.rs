@@ -1,9 +1,3 @@
-//! Модель экрана — построчный порт pyte.screens.Screen 0.8.2.
-//!
-//! Отличия от pyte только в представлении данных: буфер плотный
-//! (`Vec<Vec<Cell>>` вместо разреженных dict) — семантика та же,
-//! потому что StaticDefaultDict в pyte всегда возвращает одну ячейку
-//! по умолчанию, а все операции пишут в явные координаты.
 
 use std::collections::BTreeSet;
 
@@ -73,7 +67,6 @@ pub struct Margins {
     pub bottom: usize,
 }
 
-/// События, которые pyte отдавал методам экрана (python перехватывал).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     WriteProcessInput(String),
@@ -95,11 +88,8 @@ pub struct Screen {
     pub tabstops: BTreeSet<usize>,
     savepoints: Vec<Savepoint>,
     saved_columns: Option<usize>,
-    /// События DA/DSR (write_process_input) с последнего осушения.
-    pub events: Vec<Event>,
-    /// Когда true, index() при скролле вверх отдаёт уходящую верхнюю
-    /// строку в `scrolled_lines` (scrollback primary-экрана).
-    pub scroll_notify: bool,
+        pub events: Vec<Event>,
+            pub scroll_notify: bool,
     pub scrolled_lines: Vec<Vec<Cell>>,
 }
 
@@ -197,9 +187,7 @@ impl Screen {
         }
         self.lines = lines;
         self.columns = columns;
-        // Плотный буфер держим строго lines×columns (pyte — разреженный,
-        // лишние строки у него исчезают сами).
-        if self.buffer.len() > self.lines {
+                        if self.buffer.len() > self.lines {
             self.buffer.truncate(self.lines);
         }
         while self.buffer.len() < self.lines {
@@ -223,9 +211,7 @@ impl Screen {
             None => cur_bottom,
             Some(b) => (b.saturating_sub(1)).min(self.lines - 1),
         };
-        // VT102/VT220 требуют регион >= 2 строк, но aptitude и другие
-        // полагаются на меньшие — как pyte, практичность выше чистоты.
-        if bottom > top {
+                        if bottom > top {
             self.margins = Some(Margins { top, bottom });
             self.cursor_position(None, None);
         }
@@ -465,8 +451,7 @@ impl Screen {
             self.g1_charset = sp.g1_charset;
             self.charset = sp.charset;
             if sp.origin {
-                // pyte вызывает set_mode: DECOM требует курсор в home.
-                self.set_mode(&[mo::DECOM], false);
+                                self.set_mode(&[mo::DECOM], false);
             }
             if sp.wrap {
                 self.set_mode(&[mo::DECAWM], false);
@@ -522,9 +507,7 @@ impl Screen {
         let cols = self.columns;
         let def = self.default_char();
         let line = &mut self.buffer[cy];
-        // Сдвиг вправо: pyte итерирует x от columns вниз до cursor.x,
-        // копируя line[x] -> line[x+count] (x+count <= columns).
-        let mut dest = cols;
+                        let mut dest = cols;
         while dest > cx + count && dest > 0 {
             dest -= 1;
             line[dest] = line[dest - count].clone();
@@ -715,8 +698,7 @@ impl Screen {
 
         while let Some(attr) = stack.pop() {
             if attr == 0 {
-                // Полный сброс: как pyte — replace.update(default_char._asdict()).
-                let d = self.default_char();
+                                let d = self.default_char();
                 replace_fg = Some(d.fg.clone());
                 replace_bg = Some(d.bg.clone());
                 replace.clear();
@@ -813,11 +795,7 @@ impl Screen {
 }
 
 fn is_combining(ch: char) -> bool {
-    // Приближение unicodedata.combining(ch) != 0: combining-диакритика
-    // имеет нулевую ширину. Экзотические нулевые сепараторы (ZWJ и т.п.)
-    // pyte тоже объединяет не всегда — расхождение возможно только на
-    // экзотике, в терминале не встречается.
-    char_width(ch) == 0
+                    char_width(ch) == 0
 }
 
 #[cfg(test)]

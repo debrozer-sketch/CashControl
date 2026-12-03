@@ -22,7 +22,6 @@ pub use app::{App, AppParams, Bootstrap};
 
 use std::rc::Rc;
 
-/// Окно файлового менеджера (две зоны со своими вкладками).
 pub struct FileManager {
     win: MainWindow,
     pub app: Rc<App>,

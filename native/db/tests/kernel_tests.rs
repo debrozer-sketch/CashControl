@@ -1,5 +1,3 @@
-//! Юнит-тесты ядра cc-db: классификация ошибок, конверсия ячеек.
-//! Интеграционные (env CC4_DB_HOST) — в session.rs после реализации.
 
 use std::time::Duration;
 
@@ -100,13 +98,9 @@ async fn execute_params_before_connect_is_closed_error() {
     assert!(matches!(err, DbError::Closed(_)));
 }
 
-/// Контракт ячеек проверяется через реальный сервер в интеграционных
-/// тестах; здесь — только то, что конверсия доступна как функция
-/// (Row-конструктор вне крейта не собрать).
 #[tokio::test]
 async fn cell_values_cover_core_types() {
-    // Поле type-checked только компилятором; smoke: функция живёт.
-    let row_ptr: Option<&Row> = None;
+        let row_ptr: Option<&Row> = None;
     assert!(row_ptr.is_none());
     let _ = cell_value;
 }
