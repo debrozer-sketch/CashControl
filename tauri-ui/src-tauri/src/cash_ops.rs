@@ -1,0 +1,2152 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+#[cfg(windows)]
+fn spawn_no_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x0800_0000);
+    cmd.spawn()
+}
+
+#[cfg(not(windows))]
+fn spawn_no_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+use std::sync::Arc;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use cc_crypto::fernet::Fernet;
+use cc_ssh::{AutoTrustGate, EventBus, HostKeyGate, SshSession};
+use serde::{Deserialize, Serialize};
+
+const ENTROPY: &[u8] = b"CashControl.keystore.v1";
+
+pub fn atomic_write_file(target: &Path, content: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Создание каталога: {e}"))?;
+    }
+    let pid = std::process::id();
+    let tmp = target.with_extension(format!("tmp.{pid}"));
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)
+            .map_err(|e| format!("Запись временного файла: {e}"))?;
+        f.write_all(content)
+            .map_err(|e| format!("Запись данных: {e}"))?;
+        let _ = f.sync_all();
+    }
+    if target.is_file() {
+        let bak = target.with_extension("json.bak");
+        let _ = std::fs::copy(target, &bak);
+    }
+    if let Err(e) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Атомарная замена файла {}: {e}", target.display()));
+    }
+    Ok(())
+}
+
+fn read_settings_root_safe(data_dir: &Path) -> (serde_json::Value, Option<String>) {
+    let settings_path = data_dir.join("settings.json");
+    if !settings_path.is_file() {
+        return (serde_json::json!({}), None);
+    }
+    let raw = match std::fs::read_to_string(&settings_path) {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("Не удалось прочитать settings.json: {e}");
+            append_app_log(data_dir, "app", "ERROR", &msg);
+            return (serde_json::json!({}), Some(msg));
+        }
+    };
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if val.is_object() {
+            return (val, None);
+        }
+    }
+
+    let ts = timestamp_label_utc();
+    let corrupt_path = data_dir.join(format!("settings.json.corrupt.{ts}"));
+    let _ = std::fs::copy(&settings_path, &corrupt_path);
+
+    let bak_path = data_dir.join("settings.json.bak");
+    if let Ok(bak_raw) = std::fs::read_to_string(&bak_path) {
+        if let Ok(bak_val) = serde_json::from_str::<serde_json::Value>(&bak_raw) {
+            if bak_val.is_object() {
+                let _ = atomic_write_file(&settings_path, bak_raw.as_bytes());
+                let msg = format!(
+                    "settings.json был повреждён и восстановлен из резервной копии (битый файл: {})",
+                    corrupt_path.file_name().and_then(|n| n.to_str()).unwrap_or("corrupt")
+                );
+                append_app_log(data_dir, "app", "WARNING", &msg);
+                return (bak_val, Some(msg));
+            }
+        }
+    }
+
+    let msg = format!(
+        "settings.json повреждён (сохранена копия {}), используются настройки по умолчанию",
+        corrupt_path.file_name().and_then(|n| n.to_str()).unwrap_or("corrupt")
+    );
+    append_app_log(data_dir, "app", "ERROR", &msg);
+    (serde_json::json!({}), Some(msg))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SettingsFile {
+    connection: ConnCfg,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct ConnCfg {
+    ssh_login: String,
+    ssh_passwords_encrypted: Vec<String>,
+    ssh_port: u16,
+    db_login: String,
+    db_passwords_encrypted: Vec<String>,
+    db_port: u16,
+    timeout: f64,
+    connect_timeout: f64,
+}
+
+impl Default for ConnCfg {
+    fn default() -> Self {
+        Self {
+            ssh_login: if cfg!(feature = "public") {
+                String::new()
+            } else {
+                "tc".to_string()
+            },
+            ssh_passwords_encrypted: Vec::new(),
+            ssh_port: 22,
+            db_login: "postgres".to_string(),
+            db_passwords_encrypted: Vec::new(),
+            db_port: 5432,
+            timeout: 15.0,
+            connect_timeout: 5.0,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct UiRowDto {
+    pub k: String,
+    pub v: String,
+    pub cls: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_confirm: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct AliasesFile {
+    version: u32,
+    aliases: HashMap<String, String>,
+}
+
+pub fn aliases_list(data_dir: &Path) -> HashMap<String, String> {
+    let path = data_dir.join("aliases.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<AliasesFile>(&s).ok())
+        .map(|f| f.aliases)
+        .unwrap_or_default()
+}
+
+pub fn alias_set(data_dir: &Path, key: &str, name: &str) -> Result<(), String> {
+    let clean_key = key.trim();
+    let clean_name = name.trim();
+    if clean_key.is_empty() || clean_name.is_empty() {
+        return Err("Ключ и название алиаса не могут быть пустыми".into());
+    }
+    let mut map = aliases_list(data_dir);
+    map.insert(clean_key.to_string(), clean_name.to_string());
+    let body = serde_json::to_string_pretty(&AliasesFile { version: 1, aliases: map })
+        .map_err(|e| e.to_string())?;
+    atomic_write_file(&data_dir.join("aliases.json"), body.as_bytes())
+}
+
+pub fn alias_delete(data_dir: &Path, key: &str) -> Result<(), String> {
+    let mut map = aliases_list(data_dir);
+    if map.remove(key.trim()).is_some() {
+        let body = serde_json::to_string_pretty(&AliasesFile { version: 1, aliases: map })
+            .map_err(|e| e.to_string())?;
+        atomic_write_file(&data_dir.join("aliases.json"), body.as_bytes())?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct UiSectionDto {
+    pub title: String,
+    pub rows: Vec<UiRowDto>,
+}
+
+#[derive(Serialize)]
+pub struct CashInfoResponse {
+    pub online: bool,
+    pub status_text: String,
+    pub sections: Vec<UiSectionDto>,
+}
+
+#[derive(Serialize)]
+pub struct SshSettingsDto {
+    pub ssh_login: String,
+    pub ssh_port: u16,
+    pub ssh_passwords: Vec<String>,
+    pub data_dir: String,
+}
+
+fn load_conn_cfg(data_dir: &Path) -> (ConnCfg, Vec<String>) {
+    let settings_path = data_dir.join("settings.json");
+    let cfg: SettingsFile = std::fs::read_to_string(settings_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let mut passwords = Vec::new();
+    let ks_path = data_dir.join(".keystore");
+    if let Ok(raw) = std::fs::read(ks_path) {
+        let key_bytes = cc_crypto::dpapi_unprotect(&raw, ENTROPY).unwrap_or(raw);
+        if let Ok(key) = String::from_utf8(key_bytes) {
+            if let Ok(f) = Fernet::new(&key) {
+                for tok in &cfg.connection.ssh_passwords_encrypted {
+                    if let Ok(plain) = f.decrypt(tok) {
+                        if let Ok(p) = String::from_utf8(plain) {
+                            if !p.is_empty() {
+                                passwords.push(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (cfg.connection, passwords)
+}
+
+pub fn load_db_cfg(data_dir: &Path) -> (String, u16, Vec<String>) {
+    let settings_path = data_dir.join("settings.json");
+    let cfg: SettingsFile = std::fs::read_to_string(settings_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let mut passwords = Vec::new();
+    let ks_path = data_dir.join(".keystore");
+    if let Ok(raw) = std::fs::read(ks_path) {
+        let key_bytes = cc_crypto::dpapi_unprotect(&raw, ENTROPY).unwrap_or(raw);
+        if let Ok(key) = String::from_utf8(key_bytes) {
+            if let Ok(f) = Fernet::new(&key) {
+                for tok in &cfg.connection.db_passwords_encrypted {
+                    if let Ok(plain) = f.decrypt(tok) {
+                        if let Ok(p) = String::from_utf8(plain) {
+                            if !p.is_empty() {
+                                passwords.push(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if passwords.is_empty() {
+                let (_, ssh_pw) = load_conn_cfg(data_dir);
+        passwords = ssh_pw;
+    }
+    (cfg.connection.db_login, cfg.connection.db_port, passwords)
+}
+
+pub fn get_ssh_settings(data_dir: &Path) -> SshSettingsDto {
+    let (cfg, passwords) = load_conn_cfg(data_dir);
+    SshSettingsDto {
+        ssh_login: cfg.ssh_login,
+        ssh_port: cfg.ssh_port,
+        ssh_passwords: passwords,
+        data_dir: data_dir.display().to_string(),
+    }
+}
+
+pub fn save_ssh_settings(
+    data_dir: &Path,
+    ssh_login: String,
+    ssh_port: u16,
+    ssh_passwords: Vec<String>,
+) -> Result<(), String> {
+    let ks_path = data_dir.join(".keystore");
+    let key = if ks_path.is_file() {
+        let raw = std::fs::read(&ks_path).map_err(|e| e.to_string())?;
+        let key_bytes = cc_crypto::dpapi_unprotect(&raw, ENTROPY).unwrap_or(raw);
+        String::from_utf8(key_bytes).map_err(|e| e.to_string())?
+    } else {
+        let k = cc_crypto::fernet::generate_key();
+        let blob = cc_crypto::dpapi_protect(k.as_bytes(), ENTROPY).map_err(|e| format!("{e:?}"))?;
+        std::fs::write(&ks_path, blob).map_err(|e| e.to_string())?;
+        k
+    };
+    let f = Fernet::new(&key).map_err(|e| format!("{e:?}"))?;
+    let encrypted: Vec<String> = ssh_passwords
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| f.encrypt(s.as_bytes()))
+        .collect();
+
+    let settings_path = data_dir.join("settings.json");
+    let (mut root, _) = read_settings_root_safe(data_dir);
+    if !root.is_object() {
+        root = serde_json::json!({});
+    }
+    let conn = root
+        .as_object_mut()
+        .ok_or_else(|| "settings.json: некорректный JSON".to_string())?
+        .entry("connection")
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(obj) = conn.as_object_mut() {
+        obj.insert("ssh_login".into(), serde_json::json!(ssh_login.trim()));
+        obj.insert("ssh_port".into(), serde_json::json!(ssh_port));
+        obj.insert("ssh_passwords_encrypted".into(), serde_json::json!(encrypted));
+    }
+    let body = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    atomic_write_file(&settings_path, body.as_bytes())
+}
+
+pub async fn connect_ssh(host: &str, data_dir: &Path) -> Result<SshSession, String> {
+    let (cfg, passwords) = load_conn_cfg(data_dir);
+    let known_hosts = data_dir.join("known_hosts");
+    let (events, _rx) = EventBus::new(16);
+    let gate: Arc<dyn HostKeyGate> = Arc::new(AutoTrustGate);
+    let pw_cnt = passwords.len();
+    let login = cfg.ssh_login.clone();
+    let session = SshSession::new(
+        host.to_string(),
+        cfg.ssh_port,
+        cfg.ssh_login,
+        passwords,
+        known_hosts,
+        gate,
+        events,
+        Duration::from_secs_f64(cfg.connect_timeout.max(1.0)),
+        Duration::from_secs_f64(cfg.timeout.max(1.0)),
+        4,
+        None,
+        2,
+        Duration::from_secs(1),
+    );
+    session
+        .connect()
+        .await
+        .map_err(|e| format!("SSH ({login}, паролей={pw_cnt}, data={}): {e}", data_dir.display()))?;
+    Ok(session)
+}
+
+fn resolve_cash_type(modules_xml: &str) -> &'static str {
+    let low = modules_xml.to_ascii_lowercase();
+            if low.contains("sco3") || low.contains("sco-v3") || low.contains("scov3") {
+        "sco3"
+    } else if low.contains("touch") {
+        "touch"
+    } else if low.contains("sco") {
+        "sco"
+    } else if low.contains("pos") {
+        "pos"
+    } else {
+        "unknown"
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CustomCashTypeFile {
+    cash_type: CustomCashTypeDef,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CustomCashTypeDef {
+    id: String,
+    #[allow(dead_code)]
+    name: String,
+    match_any: Vec<String>,
+}
+
+fn resolve_cash_type_dynamic(app_root: &Path, modules_xml: &str) -> String {
+    let low = modules_xml.to_ascii_lowercase();
+    let dir = app_root.join("cash_types");
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            if p.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                if let Ok(parsed) = toml::from_str::<CustomCashTypeFile>(&raw) {
+                    let id = parsed.cash_type.id.trim();
+                    if !id.is_empty()
+                        && parsed
+                            .cash_type
+                            .match_any
+                            .iter()
+                            .any(|m| !m.is_empty() && low.contains(&m.to_ascii_lowercase()))
+                    {
+                        return id.to_string();
+                    }
+                }
+            }
+        }
+    }
+    resolve_cash_type(modules_xml).to_string()
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct CustomCollectorMeta {
+    pub id: String,
+    pub section: String,
+    pub order: i32,
+    pub cash_types: Vec<String>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct CustomFieldDef {
+    pub key: String,
+    pub label: String,
+    pub command: String,
+    pub fallback: String,
+    pub hide_if_empty: bool,
+    pub hidden: bool,
+    pub cash_types: Vec<String>,
+    pub map: std::collections::HashMap<String, String>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct CustomRuleDef {
+    pub key: String,
+    pub op: String,
+    pub value: String,
+    pub target_section: String,
+    pub label: String,
+    pub message: String,
+    pub severity: String,
+    pub fix_label: String,
+    pub fix_command: String,
+    pub fix_confirm: bool,
+    pub cash_types: Vec<String>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct CustomCollectorFile {
+    collector: CustomCollectorMeta,
+    fields: Vec<CustomFieldDef>,
+    rules: Vec<CustomRuleDef>,
+        rule: Vec<CustomRuleDef>,
+}
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct CustomCollectorFileDebug {
+    pub collector: CustomCollectorMeta,
+    pub fields: Vec<CustomFieldDef>,
+    pub rules: Vec<CustomRuleDef>,
+    pub rule: Vec<CustomRuleDef>,
+}
+
+fn load_custom_collector_files(app_root: &Path) -> Vec<(String, CustomCollectorFile)> {
+    let dir = app_root.join("collectors");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("toml") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.starts_with('_'))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let fname = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(parsed) = toml::from_str::<CustomCollectorFile>(&raw) else {
+            continue;
+        };
+                if parsed.collector.id.trim().is_empty() {
+            continue;
+        }
+        out.push((fname, parsed));
+    }
+    out.sort_by(|a, b| {
+        a.1.collector
+            .order
+            .cmp(&b.1.collector.order)
+            .then(a.0.cmp(&b.0))
+    });
+    out
+}
+
+fn custom_eval_rule_op(actual: &str, op: &str, expected: &str) -> bool {
+    let a = actual.trim();
+    let e = expected.trim();
+    match op.trim() {
+        "==" => a == e,
+        "!=" => a != e,
+        "contains" => a.contains(e),
+        "not_contains" => !a.contains(e),
+        "starts_with" => a.starts_with(e),
+        "ends_with" => a.ends_with(e),
+        "empty" | "is_null" => a.is_empty() || a == "—",
+        "not_empty" | "not_null" => !a.is_empty() && a != "—",
+        ">" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x > y)
+            .unwrap_or(false),
+        "<" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x < y)
+            .unwrap_or(false),
+        ">=" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x >= y)
+            .unwrap_or(false),
+        "<=" => a
+            .parse::<f64>()
+            .ok()
+            .zip(e.parse::<f64>().ok())
+            .map(|(x, y)| x <= y)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn extract_sw_version(modules_xml: &str) -> Option<String> {
+    let open = modules_xml.find('<')?;
+    let end = modules_xml[open..].find('>')? + open;
+    let tag = &modules_xml[open + 1..end];
+    let pos = tag.find("productVersion")?;
+    let after = &tag[pos + "productVersion".len()..];
+    let eq = after.find('=')?;
+    let after = after[eq + 1..].trim_start();
+    let quote = after.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let after = &after[1..];
+    let close = after.find(quote)?;
+    let ver = after[..close].trim();
+    if ver.is_empty() { None } else { Some(ver.to_string()) }
+}
+
+pub async fn collect_cash_info(ip: &str, app_root: &Path, data_dir: &Path) -> CashInfoResponse {
+    let session = match connect_ssh(ip, data_dir).await {
+        Ok(s) => s,
+        Err(err) => {
+            return CashInfoResponse {
+                online: false,
+                status_text: err.clone(),
+                sections: vec![UiSectionDto {
+                    title: "Подключение".into(),
+                    rows: vec![UiRowDto {
+                        k: "Ошибка".into(),
+                        v: err,
+                        cls: "warning".into(),
+                        fix: None,
+                        alias_key: None,
+                        fix_label: None,
+                        fix_confirm: None,
+                    }],
+                }],
+            };
+        }
+    };
+
+        let (mod_part, cash_type) = (String::new(), "unknown".to_string());
+    let used_pw = session
+        .successful_password_async()
+        .await
+        .unwrap_or_default();
+
+    let engine_sections =
+        collect_custom_collectors(&session, ip, &cash_type, &used_pw, app_root).await;
+    session.disconnect().await;
+
+    let mut kassa_rows = vec![
+        UiRowDto {
+            k: "IP".into(),
+            v: ip.to_string(),
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        },
+        UiRowDto {
+            k: "Тип кассы".into(),
+            v: cash_type.clone(),
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        },
+    ];
+    if let Some(ver) = extract_sw_version(&mod_part) {
+        kassa_rows.push(UiRowDto {
+            k: "Версия ПО".into(),
+            v: ver,
+            cls: String::new(),
+            fix: None,
+            alias_key: None,
+            fix_label: None,
+            fix_confirm: None,
+        });
+    }
+
+    let mut sections: Vec<UiSectionDto> = Vec::new();
+    let mut problems: Vec<UiRowDto> = Vec::new();
+    for sec in engine_sections {
+        match sec.title.as_str() {
+            "Касса" => kassa_rows.extend(sec.rows),
+            "Оборудование" => {
+                let mut rows = sec.rows;
+                if rows.is_empty() {
+                    rows.push(UiRowDto {
+                        k: "Оборудование".into(),
+                        v: "нет данных".into(),
+                        cls: "muted".into(),
+                        fix: None,
+                        alias_key: None,
+                        fix_label: None,
+                        fix_confirm: None,
+                    });
+                }
+                sections.push(UiSectionDto {
+                    title: "Оборудование".into(),
+                    rows,
+                });
+            }
+            "Проблемы" => problems = sec.rows,
+            other => sections.push(UiSectionDto {
+                title: other.to_string(),
+                rows: sec.rows,
+            }),
+        }
+    }
+    sections.insert(0, UiSectionDto { title: "Касса".into(), rows: kassa_rows });
+    if !problems.is_empty() {
+        sections.push(UiSectionDto { title: "Проблемы".into(), rows: problems });
+    }
+
+    CashInfoResponse {
+        online: true,
+        status_text: format!("{ip}: данные обновлены"),
+        sections,
+    }
+}
+
+pub async fn collect_custom_collectors(
+    session: &SshSession,
+    ip: &str,
+    cash_type: &str,
+    used_pw: &str,
+    app_root: &Path,
+) -> Vec<UiSectionDto> {
+    let custom_files = load_custom_collector_files(app_root);
+    let mut custom_raw: HashMap<String, String> = HashMap::new();
+    let mut batch_fields: Vec<(&CustomFieldDef, String)> = Vec::new();
+    for (fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        for field in &file.fields {
+            if field.command.trim().is_empty() {
+                continue;
+            }
+            if !field.cash_types.is_empty()
+                && !field.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
+                continue;
+            }
+            batch_fields.push((field, fname.clone()));
+        }
+    }
+    if !batch_fields.is_empty() {
+        let mut script = String::new();
+        for (i, (field, _)) in batch_fields.iter().enumerate() {
+            script.push_str(&format!(
+                "echo '===CC_F_{i}==='; ( {} ) 2>/dev/null\n",
+                field.command.trim()
+            ));
+        }
+        if let Ok(out) = session.exec(&script, Some(Duration::from_secs(20))).await {
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            for (i, (field, _)) in batch_fields.iter().enumerate() {
+                let marker = format!("===CC_F_{i}===");
+                let next_marker = format!("===CC_F_{}===", i + 1);
+                let chunk = match text.find(&marker) {
+                    Some(pos) => {
+                        let rest = &text[pos + marker.len()..];
+                        match rest.find(&next_marker) {
+                            Some(end) => rest[..end].to_string(),
+                            None => rest.to_string(),
+                        }
+                    }
+                    None => String::new(),
+                };
+                                                                let mut lines_out: Vec<String> = Vec::new();
+                for line in chunk.lines() {
+                    let t = line.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    if lines_out.last().map(String::as_str) == Some(t) {
+                        continue;
+                    }
+                    lines_out.push(t.to_string());
+                }
+                let val = lines_out.join("\n");
+                custom_raw.insert(field.key.trim().to_string(), val);
+            }
+        }
+    }
+    custom_raw.insert("ip".into(), ip.to_string());
+    custom_raw.insert("cash_type".into(), cash_type.to_string());
+    custom_raw.insert("ssh_password_used".into(), used_pw.to_string());
+
+    let mut kassa_rows: Vec<UiRowDto> = Vec::new();
+    let mut hw_rows: Vec<UiRowDto> = Vec::new();
+    let mut other_rows: Vec<UiRowDto> = Vec::new();
+    let mut problem_rows: Vec<UiRowDto> = Vec::new();
+    let mut custom_section_rows: Vec<(i32, String, Vec<UiRowDto>)> = Vec::new();
+
+    for (_fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        let section = if file.collector.section.trim().is_empty() {
+            "Прочее"
+        } else {
+            file.collector.section.trim()
+        };
+        let mut rows: Vec<UiRowDto> = Vec::new();
+        for field in &file.fields {
+                                    if field.hidden {
+                continue;
+            }
+            if !field.cash_types.is_empty()
+                && !field.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
+                continue;
+            }
+            let raw = custom_raw
+                .get(field.key.trim())
+                .cloned()
+                .unwrap_or_default();
+            if field.hide_if_empty && raw.trim().is_empty() {
+                continue;
+            }
+            let val = if raw.trim().is_empty() {
+                field.fallback.clone()
+            } else {
+                raw.clone()
+            };
+            let mapped = field.map.get(&val).cloned().unwrap_or(val);
+            rows.push(UiRowDto {
+                k: if field.label.trim().is_empty() {
+                    field.key.trim().to_string()
+                } else {
+                    field.label.trim().to_string()
+                },
+                v: mapped,
+                cls: String::new(),
+                fix: None,
+                alias_key: None,
+                fix_label: None,
+                fix_confirm: None,
+            });
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        match section {
+            "Касса" => kassa_rows.append(&mut rows),
+            "Оборудование" => hw_rows.append(&mut rows),
+            "Проблемы" => problem_rows.append(&mut rows),
+            "Прочее" | "" => other_rows.append(&mut rows),
+            other => custom_section_rows.push((file.collector.order, other.to_string(), rows)),
+        }
+    }
+
+    for (fname, file) in &custom_files {
+        if !file.collector.cash_types.is_empty()
+            && !file
+                .collector
+                .cash_types
+                .iter()
+                .any(|t| t.trim() == cash_type)
+        {
+            continue;
+        }
+        let all_rules: Vec<&CustomRuleDef> =
+            file.rules.iter().chain(file.rule.iter()).collect();
+        for (ridx, rule) in all_rules.into_iter().enumerate() {
+            if rule.key.trim().is_empty() {
+                continue;
+            }
+            if !rule.cash_types.is_empty()
+                && !rule.cash_types.iter().any(|t| t.trim() == cash_type)
+            {
+                continue;
+            }
+            let actual = custom_raw
+                .get(rule.key.trim())
+                .map(String::as_str)
+                .unwrap_or("");
+            if custom_eval_rule_op(actual, &rule.op, &rule.value) {
+                let msg = rule.message.replace("{value}", actual);
+                let cls = if rule.severity == "error" {
+                    "error"
+                } else {
+                    "warning"
+                };
+                let has_fix = !rule.fix_command.trim().is_empty();
+                let row = UiRowDto {
+                    k: if rule.label.trim().is_empty() {
+                        rule.key.trim().to_string()
+                    } else {
+                        rule.label.trim().to_string()
+                    },
+                    v: msg,
+                    cls: cls.to_string(),
+                    fix: if has_fix {
+                        Some(format!("toml:{fname}:{ridx}"))
+                    } else {
+                        None
+                    },
+                    alias_key: None,
+                    fix_label: if has_fix && !rule.fix_label.trim().is_empty() {
+                        Some(rule.fix_label.trim().to_string())
+                    } else {
+                        None
+                    },
+                    fix_confirm: if has_fix {
+                        Some(rule.fix_confirm)
+                    } else {
+                        None
+                    },
+                };
+                match rule.target_section.trim() {
+                    "" | "Проблемы" => problem_rows.push(row),
+                    "Касса" => kassa_rows.push(row),
+                    "Оборудование" => hw_rows.push(row),
+                    "Прочее" => other_rows.push(row),
+                    other => {
+                        if let Some(entry) = custom_section_rows.iter_mut().find(|(_, t, _)| t == other)
+                        {
+                            entry.2.push(row);
+                        } else {
+                            custom_section_rows
+                                .push((file.collector.order, other.to_string(), vec![row]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut sections = vec![
+        UiSectionDto { title: "Касса".into(), rows: kassa_rows },
+        UiSectionDto { title: "Оборудование".into(), rows: hw_rows },
+        UiSectionDto { title: "Прочее".into(), rows: other_rows },
+    ];
+    custom_section_rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, title, rows) in custom_section_rows {
+        sections.push(UiSectionDto { title, rows });
+    }
+    if !problem_rows.is_empty() {
+        sections.push(UiSectionDto { title: "Проблемы".into(), rows: problem_rows });
+    }
+    sections
+}
+pub async fn exec_cash_action(
+    ip: &str,
+    action: &str,
+    data_dir: &Path,
+    app_root: &Path,
+) -> Result<String, String> {
+    let session = connect_ssh(ip, data_dir).await?;
+    if let Some(rest) = action.strip_prefix("toml:") {
+        let parts: Vec<&str> = rest.splitn(2, ':').collect();
+        if parts.len() == 2 {
+            let fname = parts[0];
+            let ridx: usize = parts[1].parse().unwrap_or(usize::MAX);
+            let files = load_custom_collector_files(app_root);
+            if let Some((_, file)) = files.into_iter().find(|(n, _)| n == fname) {
+                let all_rules: Vec<CustomRuleDef> = file
+                    .rules
+                    .iter()
+                    .cloned()
+                    .chain(file.rule.iter().cloned())
+                    .collect();
+                if let Some(r) = all_rules.get(ridx) {
+                    if !r.fix_command.trim().is_empty() {
+                        let cmd = r.fix_command.replace("{ip}", ip);
+                        append_app_log(
+                            data_dir,
+                            "audit",
+                            "INFO",
+                            &format!("{ip}: действие {action}"),
+                        );
+                        let res = session.exec(&cmd, Some(Duration::from_secs(30))).await;
+                        session.disconnect().await;
+                        return match res {
+                            Ok(out) if out.exit_code == 0 => Ok(format!(
+                                "{action}: выполнено ({})",
+                                String::from_utf8_lossy(&out.stdout).trim()
+                            )),
+                            Ok(out) => Err(format!(
+                                "{action}: код {} ({})",
+                                out.exit_code,
+                                String::from_utf8_lossy(&out.stderr).trim()
+                            )),
+                            Err(e) => Err(format!("{action}: ошибка {e}")),
+                        };
+                    }
+                }
+            }
+        }
+        session.disconnect().await;
+        return Err(format!("Неизвестное toml-действие: {action}"));
+    }
+    let (cmd, timeout_secs, ignore_dc) = match action {
+        "restart" => ("cash restart".to_string(), 60, false),
+        "reboot" => ("cash reboot".to_string(), 10, true),
+        other => {
+            session.disconnect().await;
+            return Err(format!("Неизвестное действие: {other}"));
+        }
+    };
+
+    append_app_log(data_dir, "audit", "INFO", &format!("{ip}: действие {action}"));
+    let res = session.exec(&cmd, Some(Duration::from_secs(timeout_secs))).await;
+    session.disconnect().await;
+
+    match res {
+        Ok(out) if out.exit_code == 0 => Ok(format!("{action}: выполнено ({})", String::from_utf8_lossy(&out.stdout).trim())),
+        Ok(out) => Err(format!("{action}: код {} ({})", out.exit_code, String::from_utf8_lossy(&out.stderr).trim())),
+        Err(e) if ignore_dc => Ok(format!("{action}: команда отправлена ({e})")),
+        Err(e) => Err(format!("{action}: ошибка {e}")),
+    }
+}
+
+#[derive(Serialize)]
+pub struct UserCommandDto {
+    pub id: String,
+    pub description: String,
+    pub requires_confirmation: bool,
+    pub prompt_label: Option<String>,
+    pub cash_types: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TomlCmdFile {
+    command: TomlCmdMeta,
+    #[serde(default)]
+    steps: Vec<TomlStep>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TomlCmdMeta {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    requires_confirmation: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TomlStep {
+    command: String,
+}
+
+#[derive(Deserialize)]
+struct JsonCmdFile {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    requires_confirmation: bool,
+    #[serde(default)]
+    commands: Vec<String>,
+}
+
+pub fn list_user_commands(app_root: &Path) -> Vec<UserCommandDto> {
+    let dir = app_root.join("commands");
+    let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let id = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        if ext == "toml" {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(parsed) = toml::from_str::<TomlCmdFile>(&raw) {
+                    let desc = if parsed.command.description.is_empty() {
+                        parsed.command.name
+                    } else {
+                        parsed.command.description
+                    };
+                    out.push(UserCommandDto {
+                        id,
+                        description: desc,
+                        requires_confirmation: parsed.command.requires_confirmation,
+                        prompt_label: None,
+                        cash_types: vec![],
+                    });
+                }
+            }
+        } else if ext == "json" {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(parsed) = serde_json::from_str::<JsonCmdFile>(&raw) {
+                    let desc = if parsed.description.is_empty() {
+                        parsed.name
+                    } else {
+                        parsed.description
+                    };
+                    out.push(UserCommandDto {
+                        id,
+                        description: desc,
+                        requires_confirmation: parsed.requires_confirmation,
+                        prompt_label: None,
+                        cash_types: vec![],
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+pub async fn run_user_command(
+    ip: &str,
+    cmd_file: &str,
+    user_input: Option<String>,
+    cash_type: Option<String>,
+    app_root: &Path,
+    data_dir: &Path,
+) -> Result<String, String> {
+    match cmd_file {
+        _ => {}
+    }
+    let path = app_root.join("commands").join(cmd_file);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("Чтение команды: {e}"))?;
+    let steps: Vec<String> = if ext == "toml" {
+        let parsed: TomlCmdFile = toml::from_str(&raw).map_err(|e| format!("TOML: {e}"))?;
+        parsed.steps.into_iter().map(|s| s.command).collect()
+    } else if ext == "json" {
+        let parsed: JsonCmdFile = serde_json::from_str(&raw).map_err(|e| format!("JSON: {e}"))?;
+        parsed.commands
+    } else {
+        return Err("Неподдерживаемый формат команды".into());
+    };
+    if steps.is_empty() {
+        return Err("В команде нет шагов".into());
+    }
+    let session = connect_ssh(ip, data_dir).await?;
+    let mut output = Vec::new();
+    for step in steps {
+        let res = session.exec(&step, Some(Duration::from_secs(30))).await;
+        match res {
+            Ok(out) => {
+                let so = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let se = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                output.push(format!("$ {step}
+{so}{}", if se.is_empty() { String::new() } else { format!("
+[stderr] {se}") }));
+                if out.exit_code != 0 {
+                    session.disconnect().await;
+                    return Err(format!("Код {}:
+{}", out.exit_code, output.join("
+
+")));
+                }
+            }
+            Err(e) => {
+                session.disconnect().await;
+                return Err(format!("Ошибка SSH: {e}"));
+            }
+        }
+    }
+    session.disconnect().await;
+    Ok(output.join("
+
+"))
+}
+
+pub fn launch_terminal(
+    ip: &str,
+    theme: Option<&str>,
+    app_root: &Path,
+    data_dir: &Path,
+) -> Result<String, String> {
+    let prog = load_programs_cfg(data_dir);
+    let ext = prog.ssh_client_path.trim();
+    if !ext.is_empty() && Path::new(ext).is_file() {
+        let (cfg, passwords) = load_conn_cfg(data_dir);
+        let pw = passwords.first().cloned().unwrap_or_default();
+        let mut cmd = std::process::Command::new(ext);
+        let low = ext.to_ascii_lowercase();
+        if low.contains("kitty") || low.contains("putty") {
+            cmd.args(["-ssh", &format!("{}@{}", cfg.ssh_login, ip), "-P", &cfg.ssh_port.to_string()]);
+            if !pw.is_empty() {
+                cmd.args(["-pw", &pw]);
+            }
+            if let Some(fp) = kitty_hostkey_arg(ip, cfg.ssh_port, data_dir) {
+                cmd.args(["-hostkey", &fp]);
+            }
+        } else {
+            cmd.args([&format!("{}@{}", cfg.ssh_login, ip), "-p", &cfg.ssh_port.to_string()]);
+        }
+        spawn_no_window(&mut cmd)
+            .map_err(|e| format!("Не удалось запустить внешний SSH-клиент: {e}"))?;
+        return Ok(format!("{ip}: открыт внешний SSH-клиент"));
+    }
+
+    let exe_name = if cfg!(windows) { "cc-termui.exe" } else { "cc-termui" };
+    let mut candidates = Vec::new();
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            candidates.push(dir.join(exe_name));
+        }
+    }
+    candidates.push(app_root.join("bin").join(exe_name));
+    candidates.push(app_root.join(exe_name));
+    candidates.push(app_root.join("native").join("target").join("release").join(exe_name));
+    candidates.push(app_root.join("native").join("target").join("debug").join(exe_name));
+
+    let bin = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            "Не найден cc-termui. Соберите его командой: cargo build --release -p cc-termui --manifest-path native/Cargo.toml".to_string()
+        })?;
+
+    let (cfg, passwords) = load_conn_cfg(data_dir);
+    let pw_json = serde_json::to_string(&passwords).unwrap_or_else(|_| "[]".to_string());
+    let first_pw = passwords.first().cloned().unwrap_or_default();
+    let known_hosts = data_dir.join("known_hosts");
+
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.env("TERMUI_HOST", ip)
+        .env("TERMUI_PORT", cfg.ssh_port.to_string())
+        .env("TERMUI_LOGIN", &cfg.ssh_login)
+        .env("TERMUI_PASS", &first_pw)
+        .env("TERMUI_PASSWORDS_JSON", &pw_json)
+        .env("TERMUI_KNOWN_HOSTS", &known_hosts)
+        .env("TERMUI_THEME", theme.unwrap_or("vice-dark"));
+    spawn_no_window(&mut cmd)
+        .map_err(|e| format!("Не удалось запустить терминал: {e}"))?;
+
+    Ok(format!("{ip}: открыт терминал"))
+}
+
+pub fn open_folder_in_explorer(dir: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+}
+
+fn kitty_hostkey_arg(ip: &str, port: u16, data_dir: &Path) -> Option<String> {
+    let expr = if port == 22 { ip.to_string() } else { format!("[{ip}]:{port}") };
+    let text = std::fs::read_to_string(data_dir.join("known_hosts")).ok()?;
+    let line = text
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some(expr.as_str()))?;
+    let key = line.splitn(3, ' ').nth(1)?.to_string() + " " + line.splitn(3, ' ').nth(2)?;
+    Some(cc_ssh::fingerprint_of_openssh(&key))
+}
+
+fn winscp_hostkey_arg(ip: &str, port: u16, data_dir: &Path) -> Option<String> {
+    let expr = if port == 22 { ip.to_string() } else { format!("[{ip}]:{port}") };
+    let text = std::fs::read_to_string(data_dir.join("known_hosts")).ok()?;
+    let line = text.lines().find(|l| l.split_whitespace().next() == Some(expr.as_str()))?;
+    let key = line.splitn(3, ' ').nth(1)?.to_string() + " " + line.splitn(3, ' ').nth(2)?;
+    Some(format!("-hostkey={}", cc_ssh::winscp_fingerprint_of_openssh(&key)))
+}
+
+fn winscp_url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+static FILE_PROTO_CACHE: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
+
+async fn detect_winscp_proto(ip: &str, data_dir: &Path) -> String {
+    let cache = FILE_PROTO_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(p) = map.get(ip) {
+            return p.clone();
+        }
+    }
+    let proto = match connect_ssh(ip, data_dir).await {
+        Ok(session) => {
+            let probe = session
+                .exec(
+                    "test -e /etc/sysconfig/tcedir; echo TCDIR_RC=$?",
+                    Some(Duration::from_secs(8)),
+                )
+                .await;
+            let out = probe
+                .as_ref()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .unwrap_or_default();
+            session.disconnect().await;
+            if out.lines().any(|l| l.trim() == "TCDIR_RC=0") {
+                "scp".to_string()
+            } else {
+                "sftp".to_string()
+            }
+        }
+        Err(_) => "sftp".to_string(),
+    };
+    if let Ok(mut map) = cache.lock() {
+        map.insert(ip.to_string(), proto.clone());
+    }
+    proto
+}
+
+pub async fn launch_file_manager(
+    ip: &str,
+    theme: Option<&str>,
+    app_root: &Path,
+    data_dir: &Path,
+) -> Result<String, String> {
+    let prog = load_programs_cfg(data_dir);
+    let ext = prog.winscp_path.trim();
+    if !ext.is_empty() && Path::new(&ext).is_file() {
+        let (cfg, passwords) = load_conn_cfg(data_dir);
+        let pw = passwords.first().cloned().unwrap_or_default();
+        let start = prog.file_manager_start_dir.trim();
+        let proto = detect_winscp_proto(ip, data_dir).await;
+        let url = if pw.is_empty() {
+            format!("{}://{}@{}:{}{}", proto, cfg.ssh_login, ip, cfg.ssh_port, start)
+        } else {
+            format!(
+                "{}://{}:{}@{}:{}{}",
+                proto,
+                winscp_url_encode(&cfg.ssh_login),
+                winscp_url_encode(&pw),
+                ip,
+                cfg.ssh_port,
+                start
+            )
+        };
+        std::process::Command::new(ext)
+            .arg("/browse")
+            .args(winscp_hostkey_arg(ip, cfg.ssh_port, data_dir))
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить WinSCP: {e}"))?;
+        return Ok(format!("{ip}: открыт WinSCP ({proto})"));
+    }
+
+    let exe_name = if cfg!(windows) { "cc-files.exe" } else { "cc-files" };
+    let mut candidates = Vec::new();
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            candidates.push(dir.join(exe_name));
+        }
+    }
+    candidates.push(app_root.join("bin").join(exe_name));
+    candidates.push(app_root.join(exe_name));
+    candidates.push(app_root.join("native").join("target").join("release").join(exe_name));
+    candidates.push(app_root.join("native").join("target").join("debug").join(exe_name));
+
+    let bin = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            "Не найден cc-files. Соберите его командой: cargo build --release -p cc-files --manifest-path native/Cargo.toml".to_string()
+        })?;
+
+    let (cfg, passwords) = load_conn_cfg(data_dir);
+    let first_pw = passwords.first().cloned().unwrap_or_default();
+    let files_data_dir = data_dir.join("files");
+
+    let mut cmd = std::process::Command::new(&bin);
+    cmd
+        .env("CC_FILES_DATA_DIR", &files_data_dir)
+        .env("CC_FILES_THEME", theme.unwrap_or("vice-dark"))
+        .env("CC_FILES_HOST", ip)
+        .env("CC_FILES_PORT", cfg.ssh_port.to_string())
+        .env("CC_FILES_LOGIN", &cfg.ssh_login)
+        .env("CC_FILES_PASS", &first_pw)
+        .env("CC_FILES_START_DIR", &prog.file_manager_start_dir);
+    spawn_no_window(&mut cmd)
+        .map_err(|e| format!("Не удалось запустить файловый менеджер: {e}"))?;
+
+    Ok(format!("{ip}: открыт файловый менеджер"))
+}
+
+fn timestamp_label_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+        let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    format!("{d:02}_{m:02}_{y:04}-{hh:02}_{mm:02}_{ss:02}")
+}
+
+fn human_size(bytes: u64) -> String {
+    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < units.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{bytes} {}", units[u])
+    } else {
+        format!("{v:.1} {}", units[u])
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct LogsProgressPayload {
+    pub ip: String,
+    pub stage: String,
+    pub percent: u8,
+    pub active: bool,
+}
+
+fn emit_logs_progress(app: &tauri::AppHandle, ip: &str, stage: impl Into<String>, percent: u8, active: bool) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "logs-progress",
+        LogsProgressPayload {
+            ip: ip.to_string(),
+            stage: stage.into(),
+            percent,
+            active,
+        },
+    );
+}
+
+pub async fn collect_cash_logs(app: &tauri::AppHandle, ip: &str, data_dir: &Path) -> Result<String, String> {
+    const MAX_BYTES: u64 = 512 * 1024 * 1024;
+                const LOG_SOURCES: &[&str] = &["/var/log"];
+        const REMOTE_ARCHIVE: &str = "/var/tmp/logs-cash.tar.gz";
+
+    emit_logs_progress(app, ip, format!("{ip}: подключение по SSH..."), 5, true);
+    let session = match connect_ssh(ip, data_dir).await {
+        Ok(s) => s,
+        Err(e) => {
+            emit_logs_progress(app, ip, "", 0, false);
+            return Err(e);
+        }
+    };
+
+    emit_logs_progress(app, ip, format!("{ip}: упаковка логов на кассе..."), 18, true);
+    let joined = LOG_SOURCES
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let tar_cmd = format!(
+        "rm -f '{REMOTE_ARCHIVE}'; tar -czf '{REMOTE_ARCHIVE}' {joined} 2>/dev/null || true"
+    );
+    if let Err(e) = session.exec(&tar_cmd, Some(Duration::from_secs(120))).await {
+        session.disconnect().await;
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!("{ip}: упаковка логов — {e}"));
+    }
+
+    let bytes = match session
+        .exec(&format!("wc -c < '{REMOTE_ARCHIVE}' 2>/dev/null || echo 0"), Some(Duration::from_secs(15)))
+        .await
+    {
+        Ok(out) => String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(0),
+        Err(e) => {
+            session.disconnect().await;
+            emit_logs_progress(app, ip, "", 0, false);
+            return Err(format!("{ip}: проверка размера логов — {e}"));
+        }
+    };
+
+    if bytes == 0 {
+        let _ = session.exec(&format!("rm -f '{REMOTE_ARCHIVE}'"), Some(Duration::from_secs(10))).await;
+        session.disconnect().await;
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!("{ip}: архив логов пуст или не создан"));
+    }
+
+    if bytes > MAX_BYTES {
+        let _ = session.exec(&format!("rm -f '{REMOTE_ARCHIVE}'"), Some(Duration::from_secs(10))).await;
+        session.disconnect().await;
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!(
+            "{ip}: архив {} больше лимита 512 МБ",
+            human_size(bytes)
+        ));
+    }
+
+    let dir = data_dir.join("collected");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        session.disconnect().await;
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!("{ip}: создание папки логов — {e}"));
+    }
+
+    let final_name = format!("logs-cash_{ip}_{}.tar.gz", timestamp_label_utc());
+    let target = dir.join(&final_name);
+    let part = dir.join(format!("{final_name}.part"));
+
+    let total_human = human_size(bytes);
+    emit_logs_progress(app, ip, format!("{ip}: скачивание {total_human} (0%)..."), 25, true);
+
+    let app_c = app.clone();
+    let ip_c = ip.to_string();
+    let part_c = part.clone();
+    let total_h_c = total_human.clone();
+    let poller = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tick.tick().await;
+            let got = std::fs::metadata(&part_c).map(|m| m.len()).unwrap_or(0);
+            if bytes > 0 {
+                let dl_pct = ((got.saturating_mul(100)) / bytes).min(100) as u8;
+                let bar_pct = 25 + ((dl_pct as u16 * 75) / 100) as u8;
+                emit_logs_progress(
+                    &app_c,
+                    &ip_c,
+                    format!("{ip_c}: скачивание {total_h_c} ({dl_pct}%)..."),
+                    bar_pct,
+                    true,
+                );
+            }
+        }
+    });
+
+    let dl_res = session.scp_download(REMOTE_ARCHIVE, &part, false).await;
+    poller.abort();
+
+    if let Err(e) = dl_res {
+        let _ = std::fs::remove_file(&part);
+        let _ = session.exec(&format!("rm -f '{REMOTE_ARCHIVE}'"), Some(Duration::from_secs(10))).await;
+        session.disconnect().await;
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!("{ip}: скачивание логов — {e}"));
+    }
+
+    let _ = session.exec(&format!("rm -f '{REMOTE_ARCHIVE}'"), Some(Duration::from_secs(10))).await;
+    session.disconnect().await;
+
+    if let Err(e) = std::fs::rename(&part, &target) {
+        emit_logs_progress(app, ip, "", 0, false);
+        return Err(format!("{ip}: сохранение архива — {e}"));
+    }
+
+    append_app_log(data_dir, "audit", "INFO", &format!("{ip}: собраны логи ({final_name}, {total_human})"));
+    emit_logs_progress(app, ip, format!("{ip}: логи сохранены ({final_name}, {total_human})"), 100, false);
+    open_folder_in_explorer(&dir);
+    Ok(format!("{ip}: логи сохранены ({final_name}, {total_human})"))
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct ProgramsCfg {
+    pub ssh_client_path: String,
+    pub vnc_client_path: String,
+    pub winscp_path: String,
+    pub db_client_path: String,
+    pub db_args_template: String,
+    pub file_manager_start_dir: String,
+    pub vnc_start_mode: String,
+    pub vnc_default_depth: u8,
+}
+
+#[derive(Serialize)]
+pub struct FullSettingsDto {
+    pub ssh_login: String,
+    pub ssh_port: u16,
+    pub ssh_passwords: Vec<String>,
+    pub db_login: String,
+    pub db_port: u16,
+    pub db_passwords: Vec<String>,
+    pub timeout: f64,
+    pub connect_timeout: f64,
+    pub programs: ProgramsCfg,
+    pub data_dir: String,
+    pub soft_dir: String,
+    pub wizard_completed: bool,
+    pub settings_warning: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct FullSettingsSaveDto {
+    pub ssh_login: String,
+    pub ssh_port: u16,
+    pub ssh_passwords: Vec<String>,
+    pub db_login: String,
+    pub db_port: u16,
+    pub db_passwords: Vec<String>,
+    pub timeout: f64,
+    pub connect_timeout: f64,
+    pub programs: ProgramsCfg,
+}
+
+fn decrypt_pw_list(data_dir: &Path, encrypted: &[serde_json::Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    let ks_path = data_dir.join(".keystore");
+    let Ok(raw) = std::fs::read(ks_path) else {
+        return out;
+    };
+    let key_bytes = cc_crypto::dpapi_unprotect(&raw, ENTROPY).unwrap_or(raw);
+    let Ok(key) = String::from_utf8(key_bytes) else {
+        return out;
+    };
+    let Ok(f) = Fernet::new(&key) else {
+        return out;
+    };
+    for v in encrypted {
+        if let Some(tok) = v.as_str() {
+            if let Ok(plain) = f.decrypt(tok) {
+                if let Ok(p) = String::from_utf8(plain) {
+                    if !p.is_empty() {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn encrypt_pw_list(data_dir: &Path, passwords: Vec<String>) -> Result<Vec<String>, String> {
+    let ks_path = data_dir.join(".keystore");
+    let key = if ks_path.is_file() {
+        let raw = std::fs::read(&ks_path).map_err(|e| e.to_string())?;
+        let key_bytes = cc_crypto::dpapi_unprotect(&raw, ENTROPY).unwrap_or(raw);
+        String::from_utf8(key_bytes).map_err(|e| e.to_string())?
+    } else {
+        let k = cc_crypto::fernet::generate_key();
+        let blob = cc_crypto::dpapi_protect(k.as_bytes(), ENTROPY).map_err(|e| format!("{e:?}"))?;
+        std::fs::write(&ks_path, blob).map_err(|e| e.to_string())?;
+        k
+    };
+    let f = Fernet::new(&key).map_err(|e| format!("{e:?}"))?;
+    Ok(passwords
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| f.encrypt(s.as_bytes()))
+        .collect())
+}
+
+pub fn load_programs_cfg(data_dir: &Path) -> ProgramsCfg {
+    let settings_path = data_dir.join("settings.json");
+    let root: serde_json::Value = std::fs::read_to_string(settings_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let mut prog: ProgramsCfg = root
+        .get("programs")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    if prog.file_manager_start_dir.trim().is_empty() {
+        prog.file_manager_start_dir = "/".to_string();
+    }
+    if prog.db_args_template.trim().is_empty() {
+        prog.db_args_template = "-h {host} -p {db_port} -U {db_login}".to_string();
+    }
+    if prog.vnc_start_mode.trim().is_empty() {
+        prog.vnc_start_mode = "window".to_string();
+    }
+    if prog.vnc_default_depth == 0 {
+        prog.vnc_default_depth = 8;
+    }
+    prog
+}
+
+pub fn get_full_settings(app_root: &Path, data_dir: &Path) -> FullSettingsDto {
+    let (root, settings_warning) = read_settings_root_safe(data_dir);
+    let conn = root.get("connection");
+    let ssh_login = conn
+        .and_then(|c| c.get("ssh_login"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(if cfg!(feature = "public") { "" } else { "tc" })
+        .to_string();
+    let ssh_port = conn
+        .and_then(|c| c.get("ssh_port"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(22) as u16;
+    let db_login = conn
+        .and_then(|c| c.get("db_login"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("postgres")
+        .to_string();
+    let db_port = conn
+        .and_then(|c| c.get("db_port"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5432) as u16;
+    let timeout = conn
+        .and_then(|c| c.get("timeout"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(15.0);
+    let connect_timeout = conn
+        .and_then(|c| c.get("connect_timeout"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(5.0);
+
+    let ssh_enc = conn
+        .and_then(|c| c.get("ssh_passwords_encrypted"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let db_enc = conn
+        .and_then(|c| c.get("db_passwords_encrypted"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    FullSettingsDto {
+        ssh_login,
+        ssh_port,
+        ssh_passwords: decrypt_pw_list(data_dir, &ssh_enc),
+        db_login,
+        db_port,
+        db_passwords: decrypt_pw_list(data_dir, &db_enc),
+        timeout,
+        connect_timeout,
+        programs: load_programs_cfg(data_dir),
+        data_dir: data_dir.display().to_string(),
+        soft_dir: app_root.join("soft").display().to_string(),
+        wizard_completed: root.get("wizard_completed").and_then(|v| v.as_bool()).unwrap_or(false),
+        settings_warning,
+    }
+}
+
+pub fn save_full_settings(data_dir: &Path, dto: FullSettingsSaveDto) -> Result<(), String> {
+    let ssh_enc = encrypt_pw_list(data_dir, dto.ssh_passwords)?;
+    let db_enc = encrypt_pw_list(data_dir, dto.db_passwords)?;
+
+    let settings_path = data_dir.join("settings.json");
+    let (mut root, _) = read_settings_root_safe(data_dir);
+    if !root.is_object() {
+        root = serde_json::json!({});
+    }
+    {
+        let conn = root
+            .as_object_mut()
+            .ok_or_else(|| "settings.json: некорректный JSON".to_string())?
+            .entry("connection")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(obj) = conn.as_object_mut() {
+            obj.insert("ssh_login".into(), serde_json::json!(dto.ssh_login.trim()));
+            obj.insert("ssh_port".into(), serde_json::json!(dto.ssh_port));
+            obj.insert("ssh_passwords_encrypted".into(), serde_json::json!(ssh_enc));
+            obj.insert("db_login".into(), serde_json::json!(dto.db_login.trim()));
+            obj.insert("db_port".into(), serde_json::json!(dto.db_port));
+            obj.insert("db_passwords_encrypted".into(), serde_json::json!(db_enc));
+            obj.insert("timeout".into(), serde_json::json!(dto.timeout.clamp(1.0, 120.0)));
+            obj.insert("connect_timeout".into(), serde_json::json!(dto.connect_timeout.clamp(1.0, 60.0)));
+        }
+    }
+    root.as_object_mut()
+        .ok_or_else(|| "settings.json: некорректный JSON".to_string())?
+        .insert("programs".into(), serde_json::to_value(&dto.programs).map_err(|e| e.to_string())?);
+
+    let body = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    atomic_write_file(&settings_path, body.as_bytes())
+}
+
+#[derive(Serialize)]
+pub struct AutoFindSoftDto {
+    pub soft_dir: String,
+    pub ssh_client_path: Option<String>,
+    pub vnc_client_path: Option<String>,
+    pub winscp_path: Option<String>,
+    pub db_client_path: Option<String>,
+    pub found_count: usize,
+}
+
+fn collect_files_recursive(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_files_recursive(&p, out, depth + 1);
+        } else if p.is_file() {
+            out.push(p);
+        }
+    }
+}
+
+fn match_candidate(files: &[std::path::PathBuf], exact_names: &[&str], contains: &[&str]) -> Option<String> {
+    for target in exact_names {
+        if let Some(p) = files.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case(target))
+                .unwrap_or(false)
+        }) {
+            return Some(p.display().to_string());
+        }
+    }
+    for sub in contains {
+        if let Some(p) = files.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| {
+                    let low = n.to_ascii_lowercase();
+                    low.contains(sub) && (!cfg!(windows) || low.ends_with(".exe"))
+                })
+                .unwrap_or(false)
+        }) {
+            return Some(p.display().to_string());
+        }
+    }
+    None
+}
+
+pub fn auto_find_soft(app_root: &Path) -> AutoFindSoftDto {
+    let soft_dir = app_root.join("soft");
+    let _ = std::fs::create_dir_all(&soft_dir);
+    let mut files = Vec::new();
+    collect_files_recursive(&soft_dir, &mut files, 0);
+    files.sort();
+
+    let ssh_client_path = match_candidate(
+        &files,
+        &["kitty.exe", "kitty_portable.exe", "putty.exe", "kitty", "putty"],
+        &["kitty", "putty"],
+    );
+    let vnc_client_path = match_candidate(
+        &files,
+        &["vncviewer_new.exe", "vncviewer.exe", "tvnviewer.exe", "vncviewer"],
+        &["vncviewer", "tvnviewer", "tightvnc"],
+    );
+    let winscp_path = match_candidate(
+        &files,
+        &["WinSCP.exe", "winscp.exe", "winscp"],
+        &["winscp"],
+    );
+    let db_client_path = match_candidate(
+        &files,
+        &["pgAdmin4.exe", "dbeaver.exe", "heidisql.exe", "psql.exe"],
+        &["pgadmin", "dbeaver", "heidisql", "psql"],
+    );
+
+    let found_count = [&ssh_client_path, &vnc_client_path, &winscp_path, &db_client_path]
+        .iter()
+        .filter(|x| x.is_some())
+        .count();
+
+    AutoFindSoftDto {
+        soft_dir: soft_dir.display().to_string(),
+        ssh_client_path,
+        vnc_client_path,
+        winscp_path,
+        db_client_path,
+        found_count,
+    }
+}
+
+pub fn browse_executable_file(app_root: &Path) -> Result<Option<String>, String> {
+    let initial = app_root.join("soft");
+    let init_str = initial.display().to_string();
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms;              $d = New-Object System.Windows.Forms.OpenFileDialog;              $d.Filter = 'Программы (*.exe)|*.exe|Все файлы (*.*)|*.*';              if (Test-Path '{}') {{ $d.InitialDirectory = '{}' }};              if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }}",
+            init_str.replace('\u{27}', "''"),
+            init_str.replace('\u{27}', "''"),
+        );
+        let mut ps = std::process::Command::new("powershell");
+        ps.args(["-NoProfile", "-STA", "-Command", &script]);
+        let out = spawn_no_window(&mut ps)
+            .map_err(|e| format!("Ошибка выбора файла: {e}"))?
+            .wait_with_output()
+            .map_err(|e| format!("Ошибка выбора файла: {e}"))?;
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(chosen));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = init_str;
+        Ok(None)
+    }
+}
+
+pub fn clear_logs_dir(data_dir: &Path) -> Result<usize, String> {
+    let mut removed = 0usize;
+    for sub in ["logs", "collected"] {
+        let dir = data_dir.join(sub);
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file() && std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    Ok(removed)
+}
+
+#[derive(Serialize)]
+pub struct CommandEditorItemDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub requires_confirmation: bool,
+    pub steps: Vec<String>,
+    pub format: String,
+    pub builtin: bool,
+}
+
+#[derive(Deserialize)]
+pub struct CommandSaveDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub requires_confirmation: bool,
+    pub steps: Vec<String>,
+}
+
+pub fn cmd_list_files(app_root: &Path) -> Vec<CommandEditorItemDto> {
+    let dir = app_root.join("commands");
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let id = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let builtin = id.starts_with("_builtin_");
+        if ext == "toml" {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(parsed) = toml::from_str::<TomlCmdFile>(&raw) {
+                    out.push(CommandEditorItemDto {
+                        id,
+                        name: parsed.command.name,
+                        description: parsed.command.description,
+                        requires_confirmation: parsed.command.requires_confirmation,
+                        steps: parsed.steps.into_iter().map(|st| st.command).collect(),
+                        format: "toml".into(),
+                        builtin,
+                    });
+                }
+            }
+        } else if ext == "json" {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(parsed) = serde_json::from_str::<JsonCmdFile>(&raw) {
+                    out.push(CommandEditorItemDto {
+                        id,
+                        name: parsed.name,
+                        description: parsed.description,
+                        requires_confirmation: parsed.requires_confirmation,
+                        steps: parsed.commands,
+                        format: "json".into(),
+                        builtin,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn cmd_save_file(app_root: &Path, dto: CommandSaveDto) -> Result<String, String> {
+    let raw_id = dto.id.trim();
+    if raw_id.is_empty() || raw_id.contains('/') || raw_id.contains('\\') || raw_id.contains("..") {
+        return Err("Некорректное имя файла команды".into());
+    }
+    let file_name = if raw_id.ends_with(".toml") {
+        raw_id.to_string()
+    } else {
+        format!("{}.toml", raw_id.trim_end_matches(".json"))
+    };
+    if file_name.starts_with("_builtin_") {
+        return Err("Встроенные команды _builtin_* защищены от перезаписи".into());
+    }
+    let steps: Vec<TomlStep> = dto
+        .steps
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|command| TomlStep { command })
+        .collect();
+    if steps.is_empty() {
+        return Err("Добавьте хотя бы одну SSH-команду".into());
+    }
+    let file = TomlCmdFile {
+        command: TomlCmdMeta {
+            name: if dto.name.trim().is_empty() {
+                file_name.trim_end_matches(".toml").to_string()
+            } else {
+                dto.name.trim().to_string()
+            },
+            description: dto.description.trim().to_string(),
+            requires_confirmation: dto.requires_confirmation,
+        },
+        steps,
+    };
+    let dir = app_root.join("commands");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let body = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(&file_name), body).map_err(|e| e.to_string())?;
+    Ok(file_name)
+}
+
+pub fn cmd_delete_file(app_root: &Path, id: &str) -> Result<(), String> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return Err("Некорректное имя файла".into());
+    }
+    if id.starts_with("_builtin_") {
+        return Err("Встроенные команды _builtin_* нельзя удалить".into());
+    }
+    let path = app_root.join("commands").join(id);
+    if path.is_file() {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn date_ymd_utc() -> (i64, i64, i64, i64, i64, i64) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    (y, m, d, hh, mm, ss)
+}
+
+pub fn append_app_log(data_dir: &Path, kind: &str, level: &str, msg: &str) {
+    use std::io::Write;
+    let dir = data_dir.join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let (y, m, d, hh, mm, ss) = date_ymd_utc();
+    let prefix = if kind == "audit" { "audit" } else { "cashcontrol" };
+    let file = dir.join(format!("{prefix}_{y:04}-{m:02}-{d:02}.log"));
+    let lvl = match level.to_ascii_uppercase().as_str() {
+        "WARN" | "WARNING" => "WARNING",
+        "ERR" | "ERROR" | "CRITICAL" => "ERROR",
+        "DEBUG" => "DEBUG",
+        _ => "INFO",
+    };
+    let clean_msg = msg.replace('\r', " ").replace('\n', " ");
+    let line = format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02} | {lvl} | {clean_msg}\n");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+pub fn app_logs_list(data_dir: &Path, kind: &str) -> Vec<String> {
+    let dir = data_dir.join("logs");
+    let prefix = if kind == "audit" { "audit_" } else { "cashcontrol_" };
+    let mut files = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with(prefix) && name.ends_with(".log") {
+                        files.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    files.sort();
+    files.reverse();
+    files
+}
+
+pub fn app_logs_read(data_dir: &Path, file_name: &str) -> Result<String, String> {
+    if file_name.is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains("..")
+    {
+        return Err("Некорректное имя файла лога".into());
+    }
+    let path = data_dir.join("logs").join(file_name);
+    let data = std::fs::read(&path).map_err(|e| format!("Чтение лога: {e}"))?;
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    if data.len() > MAX_BYTES {
+        let tail = &data[data.len() - MAX_BYTES..];
+        let text = String::from_utf8_lossy(tail);
+        let trimmed = text.split_once('\n').map(|(_, rest)| rest).unwrap_or(&text);
+        Ok(format!("⚠ Файл больше 2 МБ — показан хвост.\n{trimmed}"))
+    } else {
+        Ok(String::from_utf8_lossy(&data).to_string())
+    }
+}
+
+pub fn mark_wizard_completed(data_dir: &Path) -> Result<(), String> {
+    let settings_path = data_dir.join("settings.json");
+    let (mut root, _) = read_settings_root_safe(data_dir);
+    if !root.is_object() {
+        root = serde_json::json!({});
+    }
+    root.as_object_mut()
+        .ok_or_else(|| "settings.json: некорректный JSON".to_string())?
+        .insert("wizard_completed".into(), serde_json::json!(true));
+    let body = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    atomic_write_file(&settings_path, body.as_bytes())
+}
+
+#[cfg(test)]
+mod settings_safety_tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_creates_bak_and_content() {
+        let dir = std::env::temp_dir().join(format!("cc_atomic_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("settings.json");
+        std::fs::write(&target, br#"{"a":1}"#).unwrap();
+        atomic_write_file(&target, br#"{"a":2}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), r#"{"a":2}"#);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.json.bak")).unwrap(),
+            r#"{"a":1}"#
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_settings_recovers_from_bak() {
+        let dir = std::env::temp_dir().join(format!("cc_safe_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), b"not json at all").unwrap();
+        std::fs::write(
+            dir.join("settings.json.bak"),
+            br#"{"connection":{"ssh_login":"tc"}}"#,
+        )
+        .unwrap();
+        let (root, warning) = read_settings_root_safe(&dir);
+        assert!(warning.is_some());
+        assert_eq!(root["connection"]["ssh_login"], "tc");
+        assert!(dir.join("settings.json").is_file());
+        let corrupt: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt."))
+            .collect();
+        assert_eq!(corrupt.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "cc-crypto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror = "2"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+hmac = "0.12"
+sha2 = "0.10"
+subtle = "2"
+base64 = "0.22"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
+] }

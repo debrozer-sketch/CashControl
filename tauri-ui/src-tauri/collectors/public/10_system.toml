@@ -1,0 +1,52 @@
+# Базовый публичный коллектор: только универсальные проверки.
+
+[collector]
+id = "system_base"
+section = "Система"
+order = 10
+cash_types = []
+
+[[fields]]
+key = "hostname"
+label = "Имя хоста"
+command = "hostname"
+fallback = "—"
+
+[[fields]]
+key = "os"
+label = "ОС"
+command = "grep -m1 PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'"
+fallback = "Linux"
+
+[[fields]]
+key = "cpu"
+label = "Процессор"
+command = "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs"
+fallback = "—"
+
+[[fields]]
+key = "disk_root"
+label = "Свободно на /"
+command = "df -h / | awk 'NR==2 {print $4 \" из \" $2 \" (\" $5 \")\"}'"
+fallback = "—"
+
+[[fields]]
+key = "uptime"
+label = "Аптайм"
+command = "uptime -p 2>/dev/null || uptime"
+fallback = "—"
+
+[[fields]]
+key = "disk_pct"
+label = "Занято на /"
+fallback = "0"
+command = "df -h / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}'"
+
+[[rules]]
+key = "disk_pct"
+op = ">="
+value = "90"
+target_section = "Проблемы"
+label = "Диск"
+message = "Мало места на /: занято {value}%"
+severity = "warning"

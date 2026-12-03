@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capabilities for CashControl 4 windows",
+  "windows": ["main", "term_*", "db_*", "vnc_*"],
+  "permissions": ["core:default"]
+}

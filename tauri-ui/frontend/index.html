@@ -1,0 +1,590 @@
+﻿<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CashControl 4</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="custom-titlebar" id="customTitlebar">
+      <div class="titlebar-drag" id="titlebarDrag">
+        <img class="titlebar-icon" src="icon.png" alt="" />
+        <span class="titlebar-title" id="titlebarText">CashControl 4.0</span>
+      </div>
+      <div class="titlebar-controls">
+        <button type="button" class="tb-btn" id="tbMin" title="Свернуть">
+          <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <button type="button" class="tb-btn" id="tbMax" title="Развернуть">
+          <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button type="button" class="tb-btn tb-close" id="tbClose" title="Закрыть">
+          <svg viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="window-frame">
+    <aside class="sidebar-rail">
+      <div class="rail-group">
+        <button class="rail-btn" id="btnSettings" title="Настройки">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button class="rail-btn" id="btnCmdEditor" title="Редактор команд">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+      </div>
+      <div class="rail-group">
+        <button class="rail-btn" id="btnQuickTheme" title="ЛКМ: светлая / тёмная · ПКМ: все темы">
+          <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="rail-btn" id="btnHistory" title="История и уведомления">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <div class="topbar-box collapsed" id="topbarBox">
+        <div class="tab-strip">
+          <div class="tabs-scroll" id="tabsList"></div>
+          <button class="tab-add-btn" id="addTabBtn" title="Добавить кассу">+</button>
+          <button class="toolbar-toggle-btn hidden" id="btnToggleToolbar" title="Свернуть/развернуть панель инструментов">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 15-6-6-6 6"/></svg>
+          </button>
+        </div>
+
+        <div class="action-toolbar" id="actionToolbar">
+        <button class="tile-btn" data-action="restart" title="Рестарт кассового ПО (Ctrl+R)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+          <span>Рестарт</span>
+        </button>
+        <button class="tile-btn tile-danger" data-action="reboot" title="Перезагрузить кассу (Ctrl+Shift+R)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+          <span>Ребут</span>
+        </button>
+
+        <span class="toolbar-sep" aria-hidden="true"></span>
+
+        <button class="tile-btn" data-action="vnc" title="Подключить VNC (Ctrl+V)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>VNC</span>
+        </button>
+        <button class="tile-btn" data-action="ssh" title="SSH терминал (Ctrl+S)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M12 15h5"/></svg>
+          <span>SSH</span>
+        </button>
+        <button class="tile-btn" data-action="files" title="Файловый менеджер (Ctrl+W)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          <span>Файлы</span>
+        </button>
+        <button class="tile-btn" data-action="db" title="База данных PostgreSQL (Ctrl+D / F6)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="7" ry="2.5"/><path d="M5 5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5"/><path d="M5 11v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/></svg>
+          <span>БД</span>
+        </button>
+
+        <span class="toolbar-sep" aria-hidden="true"></span>
+
+        <button class="tile-btn" data-action="logs" title="Сбор логов кассы (Ctrl+L)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+          <span>Логи</span>
+        </button>
+        <button class="tile-btn" data-action="refresh" title="Обновить информацию (F5)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><g><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></g></svg>
+          <span>Обновить</span>
+        </button>
+        <button class="tile-btn" data-action="commands" title="Пользовательские команды (F8)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 4v16"/><path d="m3 8 4-4 4 4"/><path d="M17 20V4"/><path d="m13 16 4 4 4-4"/></svg>
+          <span>Команды</span>
+        </button>
+        </div>
+      </div>
+
+      <div class="hotkey-hint-strip hidden" id="hotkeyHintStrip">
+        <span><b>Ctrl+T</b> Добавить кассу</span>
+        <span><b>Ctrl+S</b> SSH</span>
+        <span><b>Ctrl+W</b> Файлы</span>
+        <span><b>Ctrl+D / F6</b> БД</span>
+        <span><b>Ctrl+V</b> VNC</span>
+        <span><b>Ctrl+L</b> Логи</span>
+        <span><b>Ctrl+R</b> Рестарт</span>
+        <span><b>Ctrl+Shift+R</b> Ребут</span>
+        <span><b>F5</b> Обновить</span>
+        <span><b>F8</b> Команды</span>
+        <span><b>Ctrl+Tab</b> Вкладки</span>
+      </div>
+
+      <div class="neon-strip hidden"></div>
+
+      <div class="session-workspace">
+        <div class="empty-state" id="emptyState">
+          <div class="welcome-card">
+            <div class="welcome-head">
+              <div>
+                <h2>CashControl 4</h2>
+                <p>Удалённое управление кассами (SSH, VNC, SFTP/SCP, PostgreSQL)</p>
+              </div>
+              <button type="button" class="ui-btn primary welcome-add-btn" id="emptyAddCashBtn">+ Подключить кассу</button>
+            </div>
+            <div class="welcome-cols">
+              <div class="welcome-box">
+                <p>Вкладки: ПКМ — меню, СКМ — закрыть, двойной клик — смена IP.</p>
+                <h4>Горячие клавиши</h4>
+                <div class="welcome-keys">
+                  <span><b>Ctrl+T</b> Добавить кассу</span>
+                  <span><b>Ctrl+Tab</b> Вкладки</span>
+                  <span><b>Ctrl+V</b> VNC</span>
+                  <span><b>Ctrl+S</b> SSH терминал</span>
+                  <span><b>Ctrl+W</b> WinSCP / Файлы</span>
+                  <span><b>Ctrl+D / F6</b> БД PostgreSQL</span>
+                  <span><b>Ctrl+L</b> Сбор логов</span>
+                  <span><b>F8</b> Команды</span>
+                  <span><b>F5</b> Обновить данные</span>
+                  <span><b>Ctrl+R</b> Рестарт ПО</span>
+                  <span><b>Ctrl+Shift+R</b> Ребут кассы</span>
+                </div>
+                <div class="settings-hint" style="margin-top:6px;">Клавиши не срабатывают во время ввода текста в поля.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="session-split hidden" id="sessionSplit">
+          <div class="vnc-pane">
+            <div class="vnc-screen" id="vncScreen">
+              <canvas id="vncCanvas" tabindex="0" class="hidden"></canvas>
+              <span class="vnc-overlay-text" id="vncOverlayText">VNC отключён</span>
+            </div>
+            <div class="vnc-depth-bar">
+              <button class="depth-btn active" data-depth="8">8 бит</button>
+              <button class="depth-btn" data-depth="16">16 бит</button>
+              <button class="depth-btn" data-depth="32">32 бит</button>
+            </div>
+            <div class="vnc-actions">
+              <button class="ui-btn" id="btnVncConnect">Подключить</button>
+              <button class="ui-btn" id="btnVncFullscreen">Полный экран</button>
+              <button class="ui-btn" id="btnVncScreenshot" title="Скопировать снимок экрана VNC в буфер обмена">Скриншот</button>
+              <button class="ui-btn" id="btnVncViewOnly" title="Заблокировать отправку кликов и клавиш на кассу">Только просмотр</button>
+            </div>
+          </div>
+
+          <div class="info-pane" id="infoCards"></div>
+        </div>
+      </div>
+
+      <div class="status-drawer" id="statusDrawer">
+        <div class="status-bar-line" id="statusToggle">
+          <span class="status-arrow" id="statusArrow">▲</span>
+          <span class="status-text" id="statusMessage">Готово</span>
+          <div class="status-progress hidden" id="statusProgress">
+            <div class="status-progress-fill" id="statusProgressFill"></div>
+          </div>
+          <span class="status-pct hidden" id="statusPct">0%</span>
+          <span class="status-count-badge hidden" id="statusCountBadge" title="Событий за сессию">0</span>
+        </div>
+        <div class="status-log-wrap hidden" id="statusLogWrap">
+          <div class="status-log-head">
+            <span>Журнал текущей сессии</span>
+            <div class="status-log-actions">
+              <button type="button" class="ui-btn mini-btn" id="btnStatusCopy">Копировать</button>
+              <button type="button" class="ui-btn mini-btn" id="btnStatusClear">Очистить</button>
+            </div>
+          </div>
+          <div class="status-log" id="statusLog"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="addCashModal">
+    <div class="modal-box">
+      <h3>Добавить кассу</h3>
+      <input id="modalIpInput" type="text" placeholder="IP-адрес кассы" />
+      <div class="modal-actions">
+        <button class="ui-btn" id="modalAddCancel">Отмена</button>
+        <button class="ui-btn primary" id="modalAddOk">Добавить</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-box modal-settings">
+      <div class="modal-head settings-head">
+        <h3>Настройки</h3>
+        <button class="ui-btn" id="modalSettingsX">✕</button>
+      </div>
+      <div class="settings-layout">
+        <aside class="settings-sidebar" id="settingsNav">
+          <button type="button" class="settings-nav-btn active" data-stab="conn">Подключение</button>
+          <button type="button" class="settings-nav-btn" data-stab="prog">Программы</button>
+          <button type="button" class="settings-nav-btn" data-stab="gen">Общие</button>
+        </aside>
+        <div class="settings-pages">
+          <section class="settings-page" data-spage="conn">
+            <div class="settings-card">
+              <h4>SSH-подключение</h4>
+              <div class="field-row">
+                <label class="field-label">Логин SSH:
+                  <input id="cfgSshLogin" type="text" placeholder="tc" />
+                </label>
+                <label class="field-label" style="max-width:120px">Порт SSH:
+                  <input id="cfgSshPort" type="number" value="22" />
+                </label>
+              </div>
+              <label class="field-label">
+                <span style="display:flex;justify-content:space-between;align-items:center;">
+                  <span>Пароли SSH (по одному в строке):</span>
+                  <span style="display:flex;gap:6px;">
+                    <button type="button" class="fix-btn toggle-pw-btn" data-target="cfgSshPasswords">Показать</button>
+                    <button type="button" class="fix-btn" id="btnClearSshPw">Очистить</button>
+                  </span>
+                </span>
+                <textarea id="cfgSshPasswords" class="pw-masked" rows="2" placeholder="Введите пароли кассы..."></textarea>
+              </label>
+              <div class="field-row">
+                <label class="field-label">Таймаут команды (сек):
+                  <input id="cfgTimeout" type="number" min="1" max="120" value="15" />
+                </label>
+                <label class="field-label">Таймаут подключения (сек):
+                  <input id="cfgConnectTimeout" type="number" min="1" max="60" value="5" />
+                </label>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h4>PostgreSQL (БД кассы)</h4>
+              <div class="field-row">
+                <label class="field-label">Логин БД:
+                  <input id="cfgDbLogin" type="text" placeholder="postgres" />
+                </label>
+                <label class="field-label" style="max-width:120px">Порт БД:
+                  <input id="cfgDbPort" type="number" value="5432" />
+                </label>
+              </div>
+              <label class="field-label">
+                <span style="display:flex;justify-content:space-between;align-items:center;">
+                  <span>Пароли БД (если пусто — используются SSH-пароли):</span>
+                  <span style="display:flex;gap:6px;">
+                    <button type="button" class="fix-btn toggle-pw-btn" data-target="cfgDbPasswords">Показать</button>
+                    <button type="button" class="fix-btn" id="btnClearDbPw">Очистить</button>
+                  </span>
+                </span>
+                <textarea id="cfgDbPasswords" class="pw-masked" rows="2" placeholder="Оставьте пустым для использования паролей SSH"></textarea>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-page hidden" data-spage="prog">
+            <div class="settings-card">
+              <h4>Внешние программы</h4>
+              <div class="prog-row">
+                <label>SSH-клиент</label>
+                <input id="cfgSshClientPath" type="text" placeholder="Пусто = встроенный cc-termui" />
+                <button type="button" class="ui-btn prog-browse" data-target="cfgSshClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgSshClientPath" title="Сбросить (использовать встроенный)">×</button>
+              </div>
+              <div class="prog-row">
+                <label>VNC-клиент</label>
+                <input id="cfgVncClientPath" type="text" placeholder="Пусто = встроенный VNC" />
+                <button type="button" class="ui-btn prog-browse" data-target="cfgVncClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgVncClientPath" title="Сбросить (использовать встроенный)">×</button>
+              </div>
+              <div class="prog-row">
+                <label>Файлы</label>
+                <input id="cfgWinscpPath" type="text" placeholder="Пусто = встроенный cc-files" />
+                <button type="button" class="ui-btn prog-browse" data-target="cfgWinscpPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgWinscpPath" title="Сбросить (использовать встроенный)">×</button>
+              </div>
+              <div class="prog-row">
+                <label>PostgreSQL</label>
+                <input id="cfgDbClientPath" type="text" placeholder="Пусто = встроенный DB Viewer" />
+                <button type="button" class="ui-btn prog-browse" data-target="cfgDbClientPath">Обзор…</button>
+                <button type="button" class="ui-btn mini-btn prog-clear" data-target="cfgDbClientPath" title="Сбросить (использовать встроенный)">×</button>
+              </div>
+              <div class="prog-row">
+                <label>Аргументы БД</label>
+                <input id="cfgDbArgs" type="text" placeholder="-h {host} -p {db_port} -U {db_login}" />
+              </div>
+              <div class="prog-actions">
+                <button type="button" class="ui-btn primary" id="btnAutoFindSoft">Автопоиск в папке soft/</button>
+                <button type="button" class="ui-btn" id="btnOpenSoftDir">Открыть папку soft/</button>
+              </div>
+              <div class="settings-hint" id="softSearchStatus">
+                Если путь не задан или файл не найден — используется встроенный инструмент.
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>Встроенное ПО</h4>
+              <label class="field-label">Стартовый каталог файлового менеджера на кассе:
+                <input id="cfgFmStartDir" type="text" placeholder="/" />
+              </label>
+              <div class="field-row">
+                <label class="field-label">Режим VNC по умолчанию:
+                  <select id="cfgVncMode">
+                    <option value="window">Окно</option>
+                    <option value="fullscreen">Полный экран</option>
+                  </select>
+                </label>
+                <label class="field-label">Глубина цвета VNC:
+                  <select id="cfgVncDepth">
+                    <option value="8">8 бит</option>
+                    <option value="16">16 бит</option>
+                    <option value="32">32 бита</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page hidden" data-spage="gen">
+            <div class="settings-card">
+              <h4>Внешний вид</h4>
+              <label class="field-label">Тема интерфейса:
+                <select id="themeSelect">
+                  <option value="light">Светлая</option>
+                  <option value="dark">Тёмная</option>
+                  <option value="vice-dark">Vice City Midnight</option>
+                  <option value="vice-light">Vice City Sunset</option>
+                </select>
+              </label>
+              <label class="cmd-ed-check" id="cfgAnimationsRow">
+                <input id="cfgAnimationsToggle" type="checkbox" checked />
+                <span>Живые эффекты и анимации темы (дыхание, перелив полосы)</span>
+              </label>
+              <div class="settings-hint">Каталог данных: <code id="cfgDataDirLabel">—</code></div>
+              <div class="prog-actions">
+                <button type="button" class="ui-btn" id="btnOpenDataDir">Открыть папку data/</button>
+                <button type="button" class="ui-btn" id="btnOpenThemesDir">Открыть папку themes/</button>
+                <button type="button" class="ui-btn" id="btnRunWizard">Запустить мастер настройки</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>Управление логами</h4>
+              <div class="prog-actions">
+                <button type="button" class="ui-btn primary" id="btnViewAppLogs">Просмотр логов программы</button>
+                <button type="button" class="ui-btn" id="btnOpenLogsDir">Открыть папку собранных логов</button>
+                <button type="button" class="ui-btn" id="btnClearLogsDir">Очистить папку логов</button>
+              </div>
+              <div class="settings-hint" id="logsActionStatus">
+                Собранные с касс архивы сохраняются в подпапке <code>data/collected/</code>.
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="modal-actions settings-footer">
+        <button class="ui-btn" id="modalSettingsCancel">Отмена</button>
+        <button class="ui-btn" id="modalSettingsApply">Применить</button>
+        <button class="ui-btn primary" id="modalSettingsClose">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <div class="ctx-menu hidden" id="tabContextMenu">
+    <button class="ctx-item" id="ctxCloseTab">Закрыть вкладку</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" id="ctxRenameTab">Изменить IP</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" id="ctxRefreshTab">Обновить данные</button>
+    <button class="ctx-item" id="ctxCopyIp">Копировать IP</button>
+  </div>
+
+  
+  <div class="ctx-menu hidden" id="commandsMenu"></div>
+
+  <div class="modal-backdrop hidden" id="termModal">
+    <div class="modal-box modal-term">
+      <div class="modal-head">
+        <h3 id="termTitle">SSH Терминал</h3>
+        <button class="ui-btn" id="termCloseBtn">Закрыть</button>
+      </div>
+      <pre class="term-screen" id="termScreen" tabindex="0"></pre>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="cmdResultModal">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <h3 id="cmdResultTitle">Результат команды</h3>
+        <span class="cmd-meta-time" id="cmdResultTime"></span>
+        <div style="display:flex; gap:8px;">
+          <button class="ui-btn" id="cmdResultCopy">Копировать</button>
+          <button class="ui-btn primary" id="cmdResultClose">Закрыть</button>
+        </div>
+      </div>
+      <pre class="cmd-output" id="cmdResultText"></pre>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="cmdEditorModal">
+    <div class="modal-box modal-settings">
+      <div class="modal-head settings-head">
+        <h3>Конструктор команд</h3>
+        <button type="button" class="ui-btn" id="cmdEdCloseBtn">✕</button>
+      </div>
+      <div class="settings-layout">
+        <aside class="settings-sidebar cmd-ed-sidebar">
+          <div class="cmd-ed-list-actions">
+            <button type="button" class="ui-btn primary" id="cmdEdNewBtn">+ Новая</button>
+            <button type="button" class="ui-btn" id="cmdEdDelBtn">Удалить</button>
+          </div>
+          <div class="help-tree" id="cmdEdList"></div>
+          <button type="button" class="ui-btn" id="cmdEdOpenDirBtn" style="margin-top:auto">Папка commands/</button>
+        </aside>
+        <div class="settings-pages">
+          <div class="settings-card">
+            <div class="field-row">
+              <label class="field-label">Файл (.toml):
+                <input id="cmdEdId" type="text" placeholder="my_command.toml" />
+              </label>
+              <label class="field-label">Название:
+                <input id="cmdEdName" type="text" placeholder="Моя команда" />
+              </label>
+            </div>
+            <label class="field-label">Описание:
+              <input id="cmdEdDesc" type="text" placeholder="Краткое описание для меню" />
+            </label>
+            <label class="cmd-ed-check">
+              <input id="cmdEdConfirm" type="checkbox" />
+              <span>Требовать подтверждения перед выполнением</span>
+            </label>
+            <label class="field-label">SSH-команды (по одной на строку):
+              <textarea id="cmdEdSteps" rows="9" placeholder="uptime&#10;df -h"></textarea>
+            </label>
+            <div class="settings-hint" id="cmdEdHint">
+              Встроенные команды <code>_builtin_*</code> доступны только для просмотра.
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions settings-footer">
+        <button type="button" class="ui-btn" id="cmdEdCancelBtn">Закрыть</button>
+        <button type="button" class="ui-btn primary" id="cmdEdSaveBtn">Сохранить команду</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="logsViewerModal">
+    <div class="modal-box modal-help">
+      <div class="modal-head settings-head">
+        <h3>Журнал и логи программы</h3>
+        <button type="button" class="ui-btn primary" id="logsViewCloseBtn">Закрыть</button>
+      </div>
+      <div class="lv-tabs">
+        <button type="button" class="lv-tab active" data-lkind="app">Основной лог</button>
+        <button type="button" class="lv-tab" data-lkind="audit">Журнал действий (audit)</button>
+      </div>
+      <div class="lv-toolbar">
+        <label>Файл: <select id="lvFileSelect"></select></label>
+        <label>Уровень:
+          <select id="lvLevelSelect">
+            <option value="ALL">Все</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+            <option value="DEBUG">DEBUG</option>
+          </select>
+        </label>
+        <input id="lvSearchInput" type="text" placeholder="Поиск по логу..." />
+        <button type="button" class="ui-btn" id="lvCopyBtn">Копировать</button>
+        <button type="button" class="ui-btn" id="lvRefreshBtn">Обновить</button>
+        <button type="button" class="ui-btn" id="lvOpenDirBtn">Открыть папку</button>
+      </div>
+      <div class="lv-body" id="lvContent"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="setupWizardModal">
+    <div class="modal-box modal-wizard">
+      <div class="modal-head settings-head">
+        <h3>Первоначальная настройка CashControl 4</h3>
+        <button type="button" class="ui-btn" id="wizCloseX" title="Закрыть и настроить позже">✕</button>
+      </div>
+      <div class="wiz-body wiz-single">
+        <div class="wiz-cols">
+          <div class="settings-card">
+            <h4>SSH-подключение</h4>
+            <div class="field-row">
+              <label class="field-label">Логин:
+                <input id="wizSshLogin" type="text" placeholder="tc" />
+              </label>
+              <label class="field-label" style="max-width:96px">Порт:
+                <input id="wizSshPort" type="number" value="22" />
+              </label>
+            </div>
+            <label class="field-label">Пароли (по одному в строке):
+              <textarea id="wizSshPasswords" rows="3" placeholder="Введите пароли кассы..."></textarea>
+            </label>
+          </div>
+
+          <div class="settings-card">
+            <h4>База данных (PostgreSQL)</h4>
+            <div class="field-row">
+              <label class="field-label">Логин:
+                <input id="wizDbLogin" type="text" placeholder="postgres" />
+              </label>
+              <label class="field-label" style="max-width:96px">Порт:
+                <input id="wizDbPort" type="number" value="5432" />
+              </label>
+            </div>
+            <label class="field-label">Пароли (пусто = SSH-пароли):
+              <textarea id="wizDbPasswords" rows="3" placeholder="Оставьте пустым для паролей SSH"></textarea>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <h4>Проверка подключения к кассе (опционально)</h4>
+          <div class="prog-row">
+            <label>IP кассы</label>
+            <input id="wizTestIp" type="text" placeholder="IP-адрес кассы" />
+            <button type="button" class="ui-btn primary" id="wizTestBtn">Проверить</button>
+          </div>
+          <div class="settings-hint" id="wizTestResult">Если указать IP, при нажатии «Настроить» касса сразу откроется во вкладке.</div>
+        </div>
+
+        <details class="settings-card wiz-programs-details">
+          <summary>Внешние программы (папка soft/, опционально — по умолчанию используются встроенные)</summary>
+          <div class="wiz-programs-inner">
+            <div class="prog-row">
+              <label>SSH-клиент</label>
+              <input id="wizSshPath" type="text" placeholder="Пусто = встроенный cc-termui" />
+              <button type="button" class="ui-btn wiz-browse" data-target="wizSshPath">Обзор…</button>
+            </div>
+            <div class="prog-row">
+              <label>VNC-клиент</label>
+              <input id="wizVncPath" type="text" placeholder="Пусто = встроенный VNC" />
+              <button type="button" class="ui-btn wiz-browse" data-target="wizVncPath">Обзор…</button>
+            </div>
+            <div class="prog-row">
+              <label>WinSCP</label>
+              <input id="wizWinscpPath" type="text" placeholder="Пусто = встроенный cc-files" />
+              <button type="button" class="ui-btn wiz-browse" data-target="wizWinscpPath">Обзор…</button>
+            </div>
+            <div class="prog-row">
+              <label>PostgreSQL</label>
+              <input id="wizDbPath" type="text" placeholder="Пусто = встроенный DB Viewer" />
+              <button type="button" class="ui-btn wiz-browse" data-target="wizDbPath">Обзор…</button>
+            </div>
+            <div class="prog-actions">
+              <button type="button" class="ui-btn primary" id="wizAutoFindBtn">Автопоиск в папке soft/</button>
+            </div>
+            <div class="settings-hint" id="wizSoftStatus"></div>
+          </div>
+        </details>
+      </div>
+      <div class="modal-actions settings-footer" style="justify-content:space-between;">
+        <button type="button" class="ui-btn" id="wizSkipBtn">Пропустить</button>
+        <button type="button" class="ui-btn primary" id="wizNextBtn">Настроить</button>
+      </div>
+    </div>
+  </div>
+  <div class="ctx-menu hidden" id="themeQuickMenu"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

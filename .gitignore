@@ -1,0 +1,9 @@
+**/target/
+dist/
+tools/
+data/
+logs/
+node_modules/
+gen/
+*.log
+*.zip
