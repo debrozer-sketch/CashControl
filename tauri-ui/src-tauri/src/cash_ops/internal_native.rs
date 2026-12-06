@@ -1,3 +1,6 @@
+use std::path::Path;
+use std::time::Duration;
+
 use super::*;
 
 #[cfg(not(feature = "public"))]
@@ -19,7 +22,7 @@ pub async fn native_find_cashier(
     } else {
         "user"
     };
-    let db = crate::db_ops::open_db(ip, db_name, data_dir).await?;
+    let db = crate::db_ops::open_db(None, ip, db_name, data_dir).await?;
     let params: [Option<String>; 1] = [Some(tab_num.to_string())];
     let res = db
         .query_full(
@@ -147,7 +150,7 @@ pub async fn native_delete_stuck_receipt(
     user_input: Option<&str>,
     data_dir: &Path,
 ) -> Result<String, String> {
-    let db = crate::db_ops::open_db(ip, "cash", data_dir).await?;
+    let db = crate::db_ops::open_db(None, ip, "cash", data_dir).await?;
     if let Some(confirm_id_str) = user_input.and_then(|s| s.strip_prefix("CONFIRM_DELETE:")) {
         let id: i64 = confirm_id_str
             .trim()

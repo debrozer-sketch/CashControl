@@ -4,21 +4,12 @@
   "version": "4.0.0",
   "identifier": "ru.cashcontrol.desktop",
   "build": {
+    "beforeBuildCommand": "npm --prefix ../frontend-ts run build",
     "frontendDist": "../frontend"
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "title": "CashControl 4",
-        "width": 1240,
-        "height": 780,
-        "minWidth": 900,
-        "minHeight": 600,
-        "resizable": true,
-        "decorations": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null,
       "assetProtocol": {

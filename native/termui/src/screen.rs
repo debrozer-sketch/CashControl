@@ -5,108 +5,195 @@ use slint::{Rgb8Pixel, SharedPixelBuffer};
 use crate::font::MonoFont;
 use crate::kernel::{CursorShape, RenderModel};
 
-fn pixel(rgb: Rgb) -> Rgb8Pixel {
-    Rgb8Pixel {
-        r: rgb.r,
-        g: rgb.g,
-        b: rgb.b,
+/// Построчный кеш растеризации: буфер живёт между кадрами,
+/// перерисовываются только строки, чей хеш-стейт изменился.
+pub struct ScreenRenderCache {
+    width: usize,
+    height: usize,
+    rows: usize,
+    buf: SharedPixelBuffer<Rgb8Pixel>,
+    row_hashes: Vec<u64>,
+}
+
+impl ScreenRenderCache {
+    pub fn new() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            rows: 0,
+            buf: SharedPixelBuffer::<Rgb8Pixel>::new(0, 0),
+            row_hashes: Vec::new(),
+        }
+    }
+
+    /// Сброс кеша (смена шрифта/зума/темы): следующая отрисовка — полная.
+    pub fn reset(&mut self) {
+        self.row_hashes = vec![u64::MAX; self.rows];
+    }
+
+    /// Растеризует модель в постоянный буфер, пропуская неизменённые строки.
+    /// Возвращает копию буфера для slint::Image.
+    pub fn render(&mut self, model: &RenderModel, font: &mut MonoFont) -> SharedPixelBuffer<Rgb8Pixel> {
+        let cols = model.size.columns;
+        let rows = model.size.screen_lines;
+        let cell_w = font.cell_w;
+        let cell_h = font.cell_h;
+        let width = cols * cell_w;
+        let height = rows * cell_h;
+
+        if self.width != width || self.height != height || self.rows != rows {
+            self.buf = SharedPixelBuffer::<Rgb8Pixel>::new(width as u32, height as u32);
+            self.width = width;
+            self.height = height;
+            self.rows = rows;
+            self.row_hashes = vec![u64::MAX; rows];
+        }
+
+        let new_hashes: Vec<u64> = (0..rows).map(|r| row_state_hash(model, r)).collect();
+        let old_hashes = std::mem::replace(&mut self.row_hashes, new_hashes.clone());
+        let stride = width;
+        {
+            let pixels = self.buf.make_mut_slice();
+            for row in 0..rows {
+                if old_hashes.get(row) == Some(&new_hashes[row]) {
+                    continue;
+                }
+                rasterize_row(pixels, stride, model, font, row, cell_w, cell_h);
+            }
+        }
+        self.buf.clone()
     }
 }
 
-pub fn render_to_buffer(model: &RenderModel, font: &mut MonoFont) -> SharedPixelBuffer<Rgb8Pixel> {
-    let cols = model.size.columns;
-    let rows = model.size.screen_lines;
-    let cell_w = font.cell_w;
-    let cell_h = font.cell_h;
-    let width = cols * cell_w;
-    let height = rows * cell_h;
-    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(width as u32, height as u32);
-    let stride = width;
+fn fnv1a(feed: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *feed ^= *b as u64;
+        *feed = feed.wrapping_mul(0x100000001b3);
+    }
+}
 
-    let pixels = buf.make_mut_slice();
-    for row in 0..rows {
-        for col in 0..cols {
-            let Some(cell) = model.cell(col, row) else {
-                continue;
-            };
-            let x0 = col * cell_w;
-            let y0 = row * cell_h;
-            let (fg, bg) = (pixel(cell.fg), pixel(cell.bg));
-            fill_rect(pixels, stride, x0, y0, cell_w, cell_h, bg);
-            if cell.c != ' ' {
-                draw_glyph(
-                    pixels,
-                    stride,
-                    font,
-                    GlyphDraw {
-                        c: cell.c,
-                        x0,
-                        y0,
-                        color: fg,
-                        bold: cell.bold,
-                    },
-                );
+/// Хеш визуального стейта строки: все ячейки (символ, цвета, атрибуты)
+/// плюс оверлей курсора, если он на этой строке.
+fn row_state_hash(model: &RenderModel, row: usize) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let cols = model.size.columns;
+    for col in 0..cols {
+        match model.cell(col, row) {
+            Some(cell) => {
+                fnv1a(&mut h, &(cell.c as u32).to_le_bytes());
+                fnv1a(&mut h, &[cell.fg.r, cell.fg.g, cell.fg.b]);
+                fnv1a(&mut h, &[cell.bg.r, cell.bg.g, cell.bg.b]);
+                let flags = (cell.bold as u8) | ((cell.underline as u8) << 1) | ((cell.strikeout as u8) << 2);
+                fnv1a(&mut h, &[flags]);
             }
-            if cell.underline {
+            None => fnv1a(&mut h, &[0xff, 0xff, 0xff, 0xff]),
+        }
+    }
+    if model.cursor.1 == row && model.cursor_shape != CursorShape::Hidden {
+        fnv1a(&mut h, &[0xC0, model.cursor_shape as u8]);
+        fnv1a(&mut h, &(model.cursor.0 as u32).to_le_bytes());
+    }
+    h
+}
+
+fn rasterize_row(
+    pixels: &mut [Rgb8Pixel],
+    stride: usize,
+    model: &RenderModel,
+    font: &mut MonoFont,
+    row: usize,
+    cell_w: usize,
+    cell_h: usize,
+) {
+    let cols = model.size.columns;
+    let y0r = row * cell_h;
+    for col in 0..cols {
+        let Some(cell) = model.cell(col, row) else {
+            continue;
+        };
+        let x0 = col * cell_w;
+        let y0 = y0r;
+        let (fg, bg) = (pixel(cell.fg), pixel(cell.bg));
+        fill_rect(pixels, stride, x0, y0, cell_w, cell_h, bg);
+        if cell.c != ' ' {
+            draw_glyph(
+                pixels,
+                stride,
+                font,
+                GlyphDraw {
+                    c: cell.c,
+                    x0,
+                    y0,
+                    color: fg,
+                    bold: cell.bold,
+                },
+            );
+        }
+        if cell.underline {
+            fill_rect(
+                pixels,
+                stride,
+                x0,
+                y0 + cell_h.saturating_sub(2),
+                cell_w,
+                1,
+                fg,
+            );
+        }
+        if cell.strikeout {
+            fill_rect(pixels, stride, x0, y0 + cell_h / 2, cell_w, 1, fg);
+        }
+    }
+    // Оверлей курсора — часть стейта строки, покрыта row_state_hash.
+    if model.cursor_shape != CursorShape::Hidden && model.cursor.1 == row && model.cursor.0 < cols {
+        let (cx, cy) = model.cursor;
+        let x0 = cx * cell_w;
+        let y0 = cy * cell_h;
+        match model.cursor_shape {
+            CursorShape::Underline => {
                 fill_rect(
                     pixels,
                     stride,
                     x0,
                     y0 + cell_h.saturating_sub(2),
                     cell_w,
-                    1,
-                    fg,
+                    2,
+                    CURSOR,
                 );
             }
-            if cell.strikeout {
-                fill_rect(pixels, stride, x0, y0 + cell_h / 2, cell_w, 1, fg);
+            CursorShape::Beam => {
+                fill_rect(pixels, stride, x0, y0, 2, cell_h, CURSOR);
             }
-        }
-    }
-        if model.cursor_shape != CursorShape::Hidden {
-        let (cx, cy) = model.cursor;
-        if cx < cols && cy < rows {
-            let x0 = cx * cell_w;
-            let y0 = cy * cell_h;
-            match model.cursor_shape {
-                CursorShape::Underline => {
-                    fill_rect(
-                        pixels,
-                        stride,
-                        x0,
-                        y0 + cell_h.saturating_sub(2),
-                        cell_w,
-                        2,
-                        CURSOR,
-                    );
-                }
-                CursorShape::Beam => {
-                    fill_rect(pixels, stride, x0, y0, 2, cell_h, CURSOR);
-                }
-                _ => {
-                    let cell = model.cell(cx, cy);
-                    fill_rect(pixels, stride, x0, y0, cell_w, cell_h, CURSOR);
-                    if let Some(cell) = cell {
-                        if cell.c != ' ' {
-                            draw_glyph(
-                                pixels,
-                                stride,
-                                font,
-                                GlyphDraw {
-                                    c: cell.c,
-                                    x0,
-                                    y0,
-                                    color: pixel(cell.bg),
-                                    bold: cell.bold,
-                                },
-                            );
-                        }
+            _ => {
+                let cell = model.cell(cx, cy);
+                fill_rect(pixels, stride, x0, y0, cell_w, cell_h, CURSOR);
+                if let Some(cell) = cell {
+                    if cell.c != ' ' {
+                        draw_glyph(
+                            pixels,
+                            stride,
+                            font,
+                            GlyphDraw {
+                                c: cell.c,
+                                x0,
+                                y0,
+                                color: pixel(cell.bg),
+                                bold: cell.bold,
+                            },
+                        );
                     }
                 }
             }
         }
     }
-    buf
+}
+
+fn pixel(rgb: Rgb) -> Rgb8Pixel {
+    Rgb8Pixel {
+        r: rgb.r,
+        g: rgb.g,
+        b: rgb.b,
+    }
 }
 
 const CURSOR: Rgb8Pixel = Rgb8Pixel {

@@ -46,6 +46,7 @@ enum PtyCmd {
 pub(crate) struct PtyLink {
     event_tx: mpsc::Sender<PtyEvent>,
     alive: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
 }
 
 impl PtyLink {
@@ -53,6 +54,7 @@ impl PtyLink {
         if self.alive.swap(false, Ordering::SeqCst) {
             let reason = reason.to_string();
             let event_tx = self.event_tx.clone();
+            let notify = self.notify.clone();
             tokio::spawn(async move {
                 let _ = event_tx
                     .send(PtyEvent::Closed {
@@ -60,6 +62,7 @@ impl PtyLink {
                         reason: Some(reason),
                     })
                     .await;
+                notify.notify_one();
             });
         }
     }
@@ -84,6 +87,7 @@ pub struct PtySession {
     cmd_tx: mpsc::UnboundedSender<PtyCmd>,
     events: Mutex<mpsc::Receiver<PtyEvent>>,
     alive: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
 }
 
 impl PtySession {
@@ -110,6 +114,11 @@ impl PtySession {
             .try_lock()
             .ok()
             .and_then(|mut rx| rx.try_recv().ok())
+    }
+
+    /// Пробуждается при каждом новом PtyEvent в очереди (коалесцирует).
+    pub fn notifier(&self) -> Arc<tokio::sync::Notify> {
+        self.notify.clone()
     }
 
     pub fn is_alive(&self) -> bool {
@@ -152,17 +161,32 @@ pub(crate) async fn open_pty(
     let (event_tx, event_rx) = mpsc::channel::<PtyEvent>(256);
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<PtyCmd>();
     let alive = Arc::new(AtomicBool::new(true));
+    let notify = Arc::new(tokio::sync::Notify::new());
 
     *shared.pty_slots.link.lock().unwrap() = Some(PtyLink {
         event_tx: event_tx.clone(),
         alive: alive.clone(),
+        notify: notify.clone(),
     });
 
     let session_alive = alive.clone();
     let token = shared.token.clone();
+    let task_notify = notify.clone();
     tokio::spawn(async move {
+        let notify = task_notify;
         let mut decoder = PtyDecoder::default();
         let mut exit_code: Option<i32> = None;
+        async fn push_event(
+            event_tx: &mpsc::Sender<PtyEvent>,
+            notify: &tokio::sync::Notify,
+            ev: PtyEvent,
+        ) -> bool {
+            let sent = event_tx.send(ev).await.is_ok();
+            if sent {
+                notify.notify_one();
+            }
+            sent
+        }
         loop {
             tokio::select! {
                 _ = token.cancelled() => break,
@@ -181,7 +205,7 @@ pub(crate) async fn open_pty(
                     Some(ChannelMsg::Data { ref data }) => {
                         let text = decoder.push(data);
                         if !text.is_empty()
-                            && event_tx.send(PtyEvent::Data(text)).await.is_err()
+                            && !push_event(&event_tx, &notify, PtyEvent::Data(text)).await
                         {
                             break;
                         }
@@ -189,7 +213,7 @@ pub(crate) async fn open_pty(
                                         Some(ChannelMsg::ExtendedData { ref data, .. }) => {
                         let text = decoder.push(data);
                         if !text.is_empty()
-                            && event_tx.send(PtyEvent::Data(text)).await.is_err()
+                            && !push_event(&event_tx, &notify, PtyEvent::Data(text)).await
                         {
                             break;
                         }
@@ -205,15 +229,18 @@ pub(crate) async fn open_pty(
         }
                 let _ = channel.close().await;
         if let Some(tail) = decoder.flush() {
-            let _ = event_tx.send(PtyEvent::Data(tail)).await;
+            let _ = push_event(&event_tx, &notify, PtyEvent::Data(tail)).await;
         }
         if session_alive.swap(false, Ordering::SeqCst) {
-            let _ = event_tx
-                .send(PtyEvent::Closed {
+            let _ = push_event(
+                &event_tx,
+                &notify,
+                PtyEvent::Closed {
                     exit_code,
                     reason: None,
-                })
-                .await;
+                },
+            )
+            .await;
         }
     });
 
@@ -221,5 +248,6 @@ pub(crate) async fn open_pty(
         cmd_tx,
         events: Mutex::new(event_rx),
         alive,
+        notify: notify.clone(),
     }))
 }

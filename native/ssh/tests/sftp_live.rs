@@ -1,5 +1,5 @@
 
-use cc_ssh::{AutoTrustGate, EventBus, HostKeyGate, SshSession};
+use cc_ssh::{AutoTrustGate, EventBus, HostKeyGate, SshConfig, SshSession};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,19 +18,18 @@ fn env_session() -> Option<SshSession> {
     let gate: Arc<dyn HostKeyGate> = Arc::new(AutoTrustGate);
     let kh = std::env::temp_dir().join("cc4_sftp_live_known_hosts");
     Some(SshSession::new(
-        host,
-        22,
-        "tc",
-        passwords,
-        kh,
+        SshConfig::host(host)
+            .port(22)
+            .login("tc")
+            .passwords(passwords.clone())
+            .known_hosts(kh)
+            .connect_timeout(Duration::from_secs(15))
+            .exec_timeout(Duration::from_secs(30))
+            .channel_limit(4)
+            .keepalive(Some(Duration::from_secs(15)), 3)
+            .auth_pause(Duration::from_millis(300)),
         gate,
         events,
-        Duration::from_secs(15),
-        Duration::from_secs(30),
-        4,
-        Some(Duration::from_secs(15)),
-        3,
-        Duration::from_millis(300),
     ))
 }
 

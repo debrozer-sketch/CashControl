@@ -75,7 +75,7 @@ impl AppParams {
             restore_session: true,
             opener: None,
             bootstrap: None,
-            theme: "vice-dark".into(),
+            theme: "light".into(),
         }
     }
 }

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["core", "crypto", "ssh", "db", "info", "vt100", "app", "dbviewer", "termui", "files"]
+members = ["core", "crypto", "ssh", "db", "termui", "files", "publisher"]
 
 [workspace.package]
-version = "4.0.0-beta"
+version = "4.0.0"
 edition = "2021"
 
 [profile.release]

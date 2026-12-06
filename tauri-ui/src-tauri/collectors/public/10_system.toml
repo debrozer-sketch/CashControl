@@ -8,12 +8,6 @@ order = 10
 cash_types = []
 
 [[fields]]
-key = "hostname"
-label = "Имя хоста"
-command = "hostname"
-fallback = "—"
-
-[[fields]]
 key = "os"
 label = "ОС"
 command = "grep -m1 PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'"
@@ -41,6 +35,7 @@ fallback = "—"
 key = "disk_pct"
 label = "Занято на /"
 fallback = "0"
+hidden = true
 command = "df -h / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}'"
 
 [[rules]]

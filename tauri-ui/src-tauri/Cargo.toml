@@ -7,6 +7,14 @@ edition = "2021"
 name = "cashcontrol_tauri_lib"
 crate-type = ["lib"]
 
+[[bin]]
+name = "cashcontrol-tauri"
+path = "src/main.rs"
+
+[[bin]]
+name = "cc-dbui"
+path = "src/dbui_main.rs"
+
 [features]
 default = []
 public = []
@@ -24,6 +32,7 @@ cc-core = { path = "../../native/core" }
 cc-db = { path = "../../native/db" }
 cc-ssh = { path = "../../native/ssh" }
 cc-crypto = { path = "../../native/crypto" }
+encoding_rs = "0.8"
 
 [profile.release]
 opt-level = "z"

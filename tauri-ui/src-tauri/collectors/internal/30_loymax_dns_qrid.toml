@@ -57,8 +57,8 @@ key = "enable_usb"
 op = "=="
 value = "1"
 target_section = "Проблемы"
-label = "Банк"
-message = "EnableUSB=1"
+label = "USB"
+message = "EnableUSB=1 в pinpad.ini — пинпад на USB-порте; штатно только при ComPort=86"
 severity = "warning"
 
 [[rules]]

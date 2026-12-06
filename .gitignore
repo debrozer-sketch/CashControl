@@ -85,3 +85,9 @@ tauri-ui/src-tauri/*.log
 
 # Rust build artifacts (any crate)
 **/target/
+
+# npm
+node_modules/
+
+# Локальный ярлык
+*.lnk

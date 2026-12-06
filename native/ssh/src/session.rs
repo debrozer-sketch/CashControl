@@ -329,6 +329,19 @@ pub fn fingerprint_of_openssh(openssh: &str) -> String {
     )
 }
 
+pub fn md5_fingerprint_of_openssh(openssh: &str) -> String {
+    let Some((_, blob)) = openssh.split_once(' ') else {
+        return "md5:unknown".to_string();
+    };
+    let Ok(decoded) = base64_decode_std(blob) else {
+        return "md5:unknown".to_string();
+    };
+    use md5::{Digest, Md5};
+    let digest = Md5::digest(&decoded);
+    let hex: Vec<String> = digest.iter().map(|b| format!("{b:02x}")).collect();
+    hex.join(":")
+}
+
 pub fn winscp_fingerprint_of_openssh(openssh: &str) -> String {
     let Some((_algo_part, blob)) = openssh.split_once(' ') else {
         return fingerprint_of_openssh(openssh);
@@ -421,6 +434,97 @@ fn base64_decode_std(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Параметры SSH-сессии. Вместо 13 позиционных аргументов `SshSession::new`.
+#[derive(Clone, Debug)]
+pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub login: String,
+    pub passwords: Vec<String>,
+    pub known_hosts: std::path::PathBuf,
+    pub connect_timeout: Duration,
+    pub exec_timeout: Duration,
+    /// Лимит одновременных exec/SCP/SFTP/PTY-каналов.
+    pub channel_limit: usize,
+    pub keepalive_interval: Option<Duration>,
+    pub keepalive_max: usize,
+    /// Пауза между попытками паролей при переборе.
+    pub auth_pause: Duration,
+}
+
+impl Default for SshConfig {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 22,
+            login: "tc".into(),
+            passwords: Vec::new(),
+            known_hosts: std::path::PathBuf::from("known_hosts"),
+            connect_timeout: Duration::from_secs(10),
+            exec_timeout: Duration::from_secs(15),
+            channel_limit: 4,
+            keepalive_interval: None,
+            keepalive_max: 3,
+            auth_pause: Duration::from_secs(1),
+        }
+    }
+}
+
+impl SshConfig {
+    pub fn host(host: impl Into<String>) -> Self {
+        Self {
+            host: host.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
+
+    pub fn login(mut self, login: impl Into<String>) -> Self {
+        self.login = login.into();
+        self
+    }
+
+    pub fn passwords(mut self, passwords: Vec<String>) -> Self {
+        self.passwords = passwords;
+        self
+    }
+
+    pub fn known_hosts(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.known_hosts = path.into();
+        self
+    }
+
+    pub fn connect_timeout(mut self, d: Duration) -> Self {
+        self.connect_timeout = d;
+        self
+    }
+
+    pub fn exec_timeout(mut self, d: Duration) -> Self {
+        self.exec_timeout = d;
+        self
+    }
+
+    pub fn channel_limit(mut self, n: usize) -> Self {
+        self.channel_limit = n;
+        self
+    }
+
+    pub fn keepalive(mut self, interval: Option<Duration>, max: usize) -> Self {
+        self.keepalive_interval = interval;
+        self.keepalive_max = max;
+        self
+    }
+
+    pub fn auth_pause(mut self, d: Duration) -> Self {
+        self.auth_pause = d;
+        self
+    }
+}
+
 pub struct SshSession {
     host: String,
     port: u16,
@@ -442,22 +546,20 @@ pub struct SshSession {
 }
 
 impl SshSession {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        host: impl Into<String>,
-        port: u16,
-        login: impl Into<String>,
-        passwords: Vec<String>,
-        known_hosts_path: impl Into<std::path::PathBuf>,
-        gate: Arc<dyn HostKeyGate>,
-        events: EventBus,
-        connect_timeout: Duration,
-        exec_timeout: Duration,
-        channel_limit: usize,
-        keepalive_interval: Option<Duration>,
-        keepalive_max: usize,
-        auth_pause: Duration,
-    ) -> Self {
+    pub fn new(config: SshConfig, gate: Arc<dyn HostKeyGate>, events: EventBus) -> Self {
+        let SshConfig {
+            host,
+            port,
+            login,
+            passwords,
+            known_hosts,
+            connect_timeout,
+            exec_timeout,
+            channel_limit,
+            keepalive_interval,
+            keepalive_max,
+            auth_pause,
+        } = config;
         let shared = Arc::new(Shared {
             token: CancellationToken::new(),
             handle: Mutex::new(None),
@@ -468,12 +570,12 @@ impl SshSession {
             sftp_slots: crate::sftp::SftpSlots::default(),
         });
         Self {
-            host: host.into(),
+            host,
             port,
-            login: login.into(),
+            login,
             passwords: Mutex::new(passwords.into_iter().map(Zeroizing::new).collect()),
             successful_password: Mutex::new(None),
-            known_hosts: KnownHosts::new(known_hosts_path),
+            known_hosts: KnownHosts::new(known_hosts),
             gate,
             shared: shared.clone(),
             channel_limit: Arc::new(Semaphore::new(channel_limit.max(1))),
@@ -745,6 +847,37 @@ impl SshSession {
             .ok_or_else(|| SshError::Disconnected("нет соединения".into()))?
             .clone();
         Ok(handle.channel_open_session().await?)
+    }
+
+    /// Прямой TCP-канал (direct-tcpip) для SSH-туннелей.
+    /// Возвращает Channel; данные качаются через `channel.into_stream()`.
+    pub async fn open_direct_tcpip(
+        &self,
+        host_to_connect: &str,
+        port_to_connect: u16,
+        originator_ip: &str,
+        originator_port: u16,
+    ) -> Result<russh::Channel<client::Msg>, SshError> {
+        let _permit = self.acquire_permit().await?;
+        let handle = self
+            .shared
+            .handle
+            .lock()
+            .await
+            .as_ref()
+            .ok_or_else(|| SshError::Disconnected("нет соединения".into()))?
+            .clone();
+        let token = self.shared.token.clone();
+        let opened = tokio::select! {
+            _ = token.cancelled() => Err(SshError::Disconnected("сессия прервана".into())),
+            ch = handle.channel_open_direct_tcpip(
+                host_to_connect.to_string(),
+                port_to_connect as u32,
+                originator_ip.to_string(),
+                originator_port as u32,
+            ) => ch.map_err(SshError::from),
+        }?;
+        Ok(opened)
     }
 
             pub async fn pty_open(

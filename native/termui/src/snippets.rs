@@ -12,13 +12,18 @@ pub struct Snippet {
 
 pub fn snippets_path(known_hosts: &Path) -> PathBuf {
     if let Some(dir) = known_hosts.parent() {
-        if !dir.as_os_str().is_empty() {
+        if !dir.as_os_str().is_empty() && dir.file_name().and_then(|s| s.to_str()) == Some("data") {
             return dir.join("ssh_snippets.json");
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            return dir.join("data").join("ssh_snippets.json");
+            let root = if dir.file_name().and_then(|s| s.to_str()) == Some("bin") {
+                dir.parent().unwrap_or(dir)
+            } else {
+                dir
+            };
+            return root.join("data").join("ssh_snippets.json");
         }
     }
     PathBuf::from("data").join("ssh_snippets.json")

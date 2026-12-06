@@ -80,7 +80,7 @@ Name: "startmenuicon"; Description: "Создать ярлык в меню Пу�
 ; it creates data\ with wizard_completed=true inside the payload.
 ; Общая часть (exe, бинарники, иконки, темы). Служебные папки и
 ; пользовательские данные не входят — они разделяются по профилю ниже.
-Source: "{#SourceDir}\*"; Excludes: "*.pyc,collectors\*,commands\*,cash_types\*,soft\*,data\*,logs\*,collectors,commands,cash_types,soft,data,logs"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; Excludes: "*.pyc,collectors\*,commands\*,cash_types\*,soft\*,data\*,logs\*,docs\*,collectors,commands,cash_types,soft,data,logs,docs"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 #if Variant == "public"
 ; Публичная сборка: только пустые папки с шаблонами/README для наполнения пользователем
@@ -117,6 +117,7 @@ Filename: "{app}\{#AppExeName}"; Description: "Запустить {#AppName}"; F
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\data"
+Type: filesandordirs; Name: "{app}\soft"
 Type: filesandordirs; Name: "{localappdata}\ru.cashcontrol.desktop"
 Type: dirifempty; Name: "{app}"
 

@@ -23,7 +23,7 @@ export component TermWindow inherits Window {
     preferred-height: 580px;
     forward-focus: keys;
 
-    in property <string> theme-name: "vice-dark";
+    in property <string> theme-name: "light";
 
     property <bool> is-vice:  root.theme-name == "vice-light" || root.theme-name == "vice-dark";
     property <bool> is-light: root.theme-name == "vice-light" || root.theme-name == "light";
@@ -107,6 +107,9 @@ export component TermWindow inherits Window {
     in-out property <bool> snippets-open: false;
     in property <[TermSnippet]> snippets;
     in-out property <string> snippet-filter;
+    in-out property <bool> hosts-open: false;
+    in property <[string]> hosts;
+    callback host-picked(string);
     in-out property <bool> snippet-form-open: false;
     in-out property <string> editing-snippet-id: "";
     in-out property <string> form-title: "";
@@ -143,6 +146,207 @@ export component TermWindow inherits Window {
                 background: root.is-light
                     ? @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%)
                     : @linear-gradient(90deg, #FF4D9D 0%, #FF9678 24%, #FFD166 44%, #45E5DC 66%, #9B6BFF 84%, #FF4D9D 100%);
+            }
+            // Единая верхняя панель управления
+            Rectangle {
+                height: 38px;
+                background: root.c-bg-bar;
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    width: 100%;
+                    background: root.c-border;
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    // Левая группа: Подключение (как в cc-files и cc-dbui)
+                    Rectangle {
+                        width: 66px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: root.hosts-open ? root.c-accent : (hbtn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested);
+                        border-width: 1px;
+                        border-color: root.hosts-open ? root.c-accent : root.c-border;
+                        hbtn-ta := TouchArea { clicked => { root.hosts-open = !root.hosts-open; } }
+                        Text {
+                            text: "Хосты";
+                            color: root.hosts-open ? #ffffff : root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 132px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: root.c-bg-panel;
+                        border-width: 1px;
+                        border-color: ip-input.has-focus ? root.c-accent : root.c-border;
+                        ip-input := TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: 100%;
+                            vertical-alignment: center;
+                            font-size: 12px;
+                            color: root.c-text;
+                            text <=> root.ip;
+                            accepted() => { root.connect-to(self.text); keys.focus(); }
+                            if self.text == "" : Text {
+                                text: "IP кассы";
+                                color: root.c-text-muted;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 86px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: ip-input.text != ""
+                            ? (conn-ta.has-hover ? root.c-accent-sec : root.c-accent)
+                            : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: ip-input.text != "" ? root.c-accent : root.c-border;
+                        conn-ta := TouchArea {
+                            enabled: ip-input.text != "";
+                            clicked => { root.connect-to(ip-input.text); keys.focus(); }
+                        }
+                        Text {
+                            text: "Подключить";
+                            color: ip-input.text != "" ? #ffffff : root.c-text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 72px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: reconn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: root.c-border;
+                        reconn-ta := TouchArea { clicked => { root.reconnect(); keys.focus(); } }
+                        Text {
+                            text: "Реконнект";
+                            color: root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 62px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: dup-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: root.c-border;
+                        dup-ta := TouchArea { clicked => { root.duplicate-session(); keys.focus(); } }
+                        Text {
+                            text: "+ Окно";
+                            color: root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Правая группа: Поиск, Лог, Очистить, Сниппеты
+                    Rectangle {
+                        width: 62px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: root.search-open ? root.c-accent : (find-ta.has-hover ? root.c-bg-hover : root.c-bg-nested);
+                        border-width: 1px;
+                        border-color: root.search-open ? root.c-accent : root.c-border;
+                        find-ta := TouchArea {
+                            clicked => {
+                                root.search-open = !root.search-open;
+                                if (!root.search-open) { keys.focus(); }
+                            }
+                        }
+                        Text {
+                            text: "Поиск";
+                            color: root.search-open ? #ffffff : root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 74px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: save-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: root.c-border;
+                        save-ta := TouchArea { clicked => { root.save-log(); keys.focus(); } }
+                        Text {
+                            text: "Сохранить";
+                            color: root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 68px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: clear-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
+                        border-width: 1px;
+                        border-color: root.c-border;
+                        clear-ta := TouchArea { clicked => { root.clear-scrollback(); keys.focus(); } }
+                        Text {
+                            text: "Очистить";
+                            color: root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 72px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: root.snippets-open ? root.c-accent : (sn-btn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested);
+                        border-width: 1px;
+                        border-color: root.snippets-open ? root.c-accent : root.c-border;
+                        sn-btn-ta := TouchArea {
+                            clicked => {
+                                root.snippets-open = !root.snippets-open;
+                                if (!root.snippets-open) { keys.focus(); }
+                            }
+                        }
+                        Text {
+                            text: "Сниппеты";
+                            color: root.snippets-open ? #ffffff : root.c-text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
             }
             Rectangle {
                 vertical-stretch: 1;
@@ -604,6 +808,49 @@ export component TermWindow inherits Window {
                         }
                     }
                 }
+                if root.hosts-open && root.hosts.length > 0 : Rectangle {
+                    x: 10px;
+                    y: 4px;
+                    width: 220px;
+                    height: min(root.hosts.length * 26px + 10px, 240px);
+                    border-radius: 8px;
+                    background: root.c-bg-panel;
+                    border-width: 1px;
+                    border-color: root.c-border;
+                    clip: true;
+
+                    pop-ta := TouchArea {}
+
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 5px;
+                            spacing: 3px;
+                            alignment: start;
+
+                            for h in root.hosts : Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: host-ta.has-hover ? root.c-bg-hover : transparent;
+                                host-ta := TouchArea {
+                                    clicked => {
+                                        root.hosts-open = false;
+                                        root.ip = h;
+                                        root.connect-to(h);
+                                        keys.focus();
+                                    }
+                                }
+                                Text {
+                                    x: 8px;
+                                    text: h;
+                                    color: root.c-text;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Rectangle {
                 visible: root.search-open;
@@ -697,7 +944,7 @@ export component TermWindow inherits Window {
                 }
             }
             Rectangle {
-                height: 36px;
+                height: 26px;
                 background: root.c-bg-bar;
 
                 Rectangle {
@@ -710,15 +957,12 @@ export component TermWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 5px;
-                    padding-bottom: 5px;
                     spacing: 6px;
-                    alignment: start;
 
                     Rectangle {
                         width: 8px;
                         height: 8px;
-                        y: (parent.height - self.height) / 2 - 5px;
+                        y: (parent.height - self.height) / 2;
                         border-radius: 4px;
                         background: root.status.connected ? root.c-success : root.c-error;
                     }
@@ -731,33 +975,9 @@ export component TermWindow inherits Window {
                         horizontal-stretch: 1;
                     }
 
-                    Rectangle {
-                        width: 72px;
-                        height: 24px;
-                        border-radius: 6px;
-                        background: root.snippets-open
-                            ? root.c-accent
-                            : (sn-btn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested);
-                        border-width: 1px;
-                        border-color: root.snippets-open ? root.c-accent : root.c-border;
-                        sn-btn-ta := TouchArea {
-                            clicked => {
-                                root.snippets-open = !root.snippets-open;
-                                if (!root.snippets-open) { keys.focus(); }
-                            }
-                        }
-                        Text {
-                            text: "Сниппеты";
-                            color: root.snippets-open ? #ffffff : root.c-text;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
                     if root.scrolled-up : Rectangle {
                         width: 64px;
-                        height: 24px;
+                        height: 20px;
                         border-radius: 8px;
                         background: root.c-accent-sec;
                         down-ta := TouchArea { clicked => { root.scroll-to-bottom(); keys.focus(); } }
@@ -771,141 +991,13 @@ export component TermWindow inherits Window {
                     }
 
                     Rectangle {
-                        width: 76px;
-                        height: 24px;
-                        border-radius: 8px;
-                        background: save-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: root.c-border;
-                        save-ta := TouchArea { clicked => { root.save-log(); keys.focus(); } }
-                        Text {
-                            text: "Сохранить";
-                            color: root.c-text;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 70px;
-                        height: 24px;
-                        border-radius: 8px;
-                        background: clear-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: root.c-border;
-                        clear-ta := TouchArea { clicked => { root.clear-scrollback(); keys.focus(); } }
-                        Text {
-                            text: "Очистить";
-                            color: root.c-text;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    Rectangle {
                         width: 38px;
-                        height: 24px;
+                        height: 20px;
                         border-radius: 8px;
                         background: root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: root.c-border;
                         Text {
                             text: root.font-size-px + "px";
                             color: root.c-text-muted;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 1px;
-                        height: 18px;
-                        y: 3px;
-                        background: root.c-border;
-                    }
-
-                    Rectangle {
-                        width: 132px;
-                        height: 24px;
-                        border-radius: 8px;
-                        background: root.c-bg-panel;
-                        border-width: 1px;
-                        border-color: ip-input.has-focus ? root.c-accent : root.c-border;
-                        ip-input := TextInput {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: 100%;
-                            vertical-alignment: center;
-                            font-size: 12px;
-                            color: root.c-text;
-                            text: root.ip;
-                            accepted() => { root.connect-to(self.text); keys.focus(); }
-                            if self.text == "" : Text {
-                                text: "IP кассы";
-                                color: root.c-text-muted;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: 86px;
-                        height: 24px;
-                        border-radius: 6px;
-                        background: ip-input.text != "" ? root.c-accent : root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: ip-input.text != "" ? root.c-accent : root.c-border;
-                        conn-ta := TouchArea {
-                            enabled: ip-input.text != "";
-                            clicked => { root.connect-to(ip-input.text); keys.focus(); }
-                        }
-                        Text {
-                            text: "Подключить";
-                            color: ip-input.text != "" ? #ffffff : root.c-text-muted;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 106px;
-                        height: 24px;
-                        border-radius: 8px;
-                        background: reconn-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: root.c-border;
-                        reconn-ta := TouchArea { clicked => { root.reconnect(); keys.focus(); } }
-                        Text {
-                            text: "Переподключить";
-                            color: root.c-text;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    // Кнопка "+ Окно" (дубль сессии)
-                    Rectangle {
-                        width: 62px;
-                        height: 24px;
-                        border-radius: 8px;
-                        background: dup-ta.has-hover ? root.c-bg-hover : root.c-bg-nested;
-                        border-width: 1px;
-                        border-color: root.c-border;
-                        dup-ta := TouchArea {
-                            clicked => {
-                                root.duplicate-session();
-                                keys.focus();
-                            }
-                        }
-                        Text {
-                            text: "+ Окно";
-                            color: root.c-text;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: center;

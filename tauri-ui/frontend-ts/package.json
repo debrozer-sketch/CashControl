@@ -1,0 +1,25 @@
+{
+  "name": "cashcontrol-frontend",
+  "private": true,
+  "version": "4.0.0",
+  "description": "TypeScript source for tauri-ui/frontend/app.js (generated, do not edit by hand)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/entry.ts --bundle --format=iife --target=es2020 --minify --outfile=../frontend/app.js",
+    "build:dev": "tsc --noEmit && esbuild src/entry.ts --bundle --format=iife --target=es2020 --sourcemap --outfile=../frontend/app.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-xml": "^6.1.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2"
+  }
+}

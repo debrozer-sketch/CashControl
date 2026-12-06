@@ -6,6 +6,7 @@ use std::time::Duration;
 use cc_core::vnc::{self, Cmd, Depth, RectPatch, VncEvent};
 use serde::Serialize;
 use tauri::ipc::Response;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 #[derive(Default)]
@@ -14,6 +15,7 @@ struct FrameBuffer {
     height: u16,
     rgba: Vec<u8>,
     pending_patches: Vec<RectPatch>,
+    pending_bytes: usize,
     full_dirty: bool,
     dirty: bool,
     connected: bool,
@@ -24,6 +26,58 @@ struct FrameBuffer {
 struct VncSessionEntry {
     cmds: mpsc::Sender<Cmd>,
     fb: Arc<Mutex<FrameBuffer>>,
+    /// SSH-туннель (если vnc_ssh_tunnel включён): локальный порт + keep-таск.
+    tunnel: Option<VncTunnel>,
+}
+
+struct VncTunnel {
+    local_port: u16,
+    accept_task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for VncTunnel {
+    fn drop(&mut self) {
+        self.accept_task.abort();
+    }
+}
+
+/// Локальный слушатель 127.0.0.1:0, каждое соединение прокидывается в
+/// direct-tcpip канал до 127.0.0.1:{remote_port} на кассе.
+/// SSH-сессия живёт внутри accept-таска: abort гасит и слушатель, и сессию.
+async fn start_ssh_tunnel(ip: &str, data_dir: &Path, remote_port: u16) -> Result<VncTunnel, String> {
+    let ssh = Arc::new(crate::cash_ops::connect_ssh(ip, data_dir).await?);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("Туннель VNC: привязка 127.0.0.1:0: {e}"))?;
+    let local_port = listener
+        .local_addr()
+        .map_err(|e| format!("Туннель VNC: local_addr: {e}"))?
+        .port();
+    let accept_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _peer)) = listener.accept().await else { break };
+            let ssh = ssh.clone();
+            tokio::spawn(async move {
+                match ssh
+                    .open_direct_tcpip("127.0.0.1", remote_port, "127.0.0.1", 0)
+                    .await
+                {
+                    Ok(ch) => {
+                        let mut stream = ch.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut sock, &mut stream).await;
+                        let _ = stream.shutdown().await;
+                    }
+                    Err(_) => {
+                        let _ = sock.shutdown().await;
+                    }
+                }
+            });
+        }
+    });
+    Ok(VncTunnel {
+        local_port,
+        accept_task,
+    })
 }
 
 static VNC_SESSIONS: Mutex<Option<HashMap<String, VncSessionEntry>>> = Mutex::new(None);
@@ -42,7 +96,8 @@ fn map_depth(bits: u8) -> Depth {
     }
 }
 
-fn x11vnc_cmd(port: u16) -> String {
+fn x11vnc_cmd(port: u16, tunnel: bool) -> String {
+    let listen_addr = if tunnel { "127.0.0.1" } else { "0.0.0.0" };
     format!(
         "X11VNC=$(which x11vnc 2>/dev/null \
          || ls /usr/local/bin/x11vnc /usr/bin/x11vnc 2>/dev/null | head -1); \
@@ -50,7 +105,7 @@ fn x11vnc_cmd(port: u16) -> String {
          DISP=$(w -h 2>/dev/null | awk '{{print $3}}' | grep -m1 ^: || echo :0); \
          sudo killall x11vnc 2>/dev/null; sleep 0.3; \
          nohup \"$X11VNC\" -display \"$DISP\" -forever -shared -bg \
-         -listen 0.0.0.0 -rfbport {port} -nopw \
+         -listen {listen_addr} -rfbport {port} -nopw \
          </dev/null >/dev/null 2>&1 &"
     )
 }
@@ -102,9 +157,9 @@ pub struct VncStateDto {
     pub error: Option<String>,
 }
 
-pub async fn ensure_x11vnc(ip: &str, port: u16, data_dir: &Path) -> Result<(), String> {
+pub async fn ensure_x11vnc(ip: &str, port: u16, data_dir: &Path, tunnel: bool) -> Result<(), String> {
     let ssh = crate::cash_ops::connect_ssh(ip, data_dir).await?;
-    let cmd = x11vnc_cmd(port);
+    let cmd = x11vnc_cmd(port, tunnel);
     let exec_res = ssh.exec(&cmd, Some(Duration::from_secs(10))).await;
     ssh.disconnect().await;
     match exec_res {
@@ -114,15 +169,31 @@ pub async fn ensure_x11vnc(ip: &str, port: u16, data_dir: &Path) -> Result<(), S
     }
 }
 
+/// Опция «VNC через SSH-туннель» из settings.json → programs.vnc_ssh_tunnel.
+pub fn ssh_tunnel_enabled(data_dir: &Path) -> bool {
+    crate::cash_ops::load_programs_cfg(data_dir).vnc_ssh_tunnel
+}
+
 pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> Result<(), String> {
     disconnect(&ip).await;
 
-        ensure_x11vnc(&ip, port, data_dir).await?;
+    let tunnel = ssh_tunnel_enabled(data_dir);
+    ensure_x11vnc(&ip, port, data_dir, tunnel).await?;
 
-        let mut handle = None;
+    let mut tunnel_handle = None;
+    let (vnc_host, vnc_port) = if tunnel {
+        let t = start_ssh_tunnel(&ip, data_dir, port).await?;
+        let hp = ("127.0.0.1".to_string(), t.local_port);
+        tunnel_handle = Some(t);
+        hp
+    } else {
+        (ip.clone(), port)
+    };
+
+    let mut handle = None;
     let mut last_err = String::new();
     for _ in 0..10 {
-        match vnc::spawn(&ip, port, map_depth(depth_bits)).await {
+        match vnc::spawn(&vnc_host, vnc_port, map_depth(depth_bits)).await {
             Ok(h) => {
                 handle = Some(h);
                 break;
@@ -140,7 +211,14 @@ pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> 
     let fb_task = fb.clone();
 
     with_sessions(|map| {
-        map.insert(ip.clone(), VncSessionEntry { cmds: cmd_tx, fb });
+        map.insert(
+            ip.clone(),
+            VncSessionEntry {
+                cmds: cmd_tx,
+                fb,
+                tunnel: tunnel_handle,
+            },
+        );
     });
 
     tokio::spawn(async move {
@@ -166,10 +244,19 @@ pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> 
                             let h = g.height;
                             apply_patches(&mut g.rgba, w, h, &patches);
                             if !g.full_dirty {
-                                if g.pending_patches.len() + patches.len() > 64 {
+                                let screen_bytes = w as usize * h as usize * 4;
+                                let byte_limit = (screen_bytes / 2).max(4 * 1024 * 1024);
+                                let patch_bytes: usize =
+                                    patches.iter().map(|p| p.rgba.len()).sum();
+                                let count_overflow = g.pending_patches.len() + patches.len() > 64;
+                                let bytes_overflow =
+                                    g.pending_bytes + patch_bytes > byte_limit;
+                                if count_overflow || bytes_overflow {
                                     g.full_dirty = true;
                                     g.pending_patches.clear();
+                                    g.pending_bytes = 0;
                                 } else {
+                                    g.pending_bytes += patch_bytes;
                                     g.pending_patches.extend(patches);
                                 }
                             }
@@ -258,6 +345,7 @@ pub fn poll_frame(ip: &str) -> Response {
     if g.full_dirty || g.pending_patches.is_empty() || patches_area * 100 > screen_area * 55 {
         g.full_dirty = false;
         g.pending_patches.clear();
+        g.pending_bytes = 0;
         let mut out = Vec::with_capacity(5 + g.rgba.len());
         out.push(0u8);
         out.extend_from_slice(&g.width.to_le_bytes());
@@ -286,6 +374,8 @@ pub fn poll_frame(ip: &str) -> Response {
 pub async fn disconnect(ip: &str) {
     let entry = with_sessions(|map| map.remove(ip));
     if let Some(e) = entry {
+        // Drop VncTunnel гасит accept-таск и SSH-сессию туннеля.
+        drop(e.tunnel);
         let _ = e.cmds.send(Cmd::Close).await;
     }
 }
@@ -317,6 +407,7 @@ pub fn request_full_frame(ip: &str) {
         let mut g = f.lock().expect("fb lock");
         if g.width > 0 && g.height > 0 && !g.rgba.is_empty() {
             g.pending_patches.clear();
+            g.pending_bytes = 0;
             g.full_dirty = true;
             g.dirty = true;
         }

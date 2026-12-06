@@ -1,0 +1,340 @@
+import { LineEdit, TextEdit, CheckBox, ListView, Palette } from "std-widgets.slint";
+
+export struct PubModRow {
+    target: string,
+    status: string,
+    size-text: string,
+    hot-reload: bool,
+}
+
+export struct PubCatRow {
+    kind: string,
+    name: string,
+    version: string,
+    desc: string,
+    selected: bool,
+}
+
+export struct PubHistRow {
+    release-id: string,
+    version: string,
+    modules-count: int,
+    changelog: string,
+}
+
+component TabPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 30px;
+    width: t.preferred-width + 24px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: root.active ? #E84E87 : #EBD5D2;
+    background: root.active ? #FFFBF8 : (ta.has-hover ? #F9D7D5 : #F8EAE8);
+    t := Text {
+        text: root.label;
+        color: root.active ? #E84E87 : #382D43;
+        font-size: 12px;
+        font-weight: root.active ? 700 : 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component SoftBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+    height: 30px;
+    width: max(86px, t.preferred-width + 22px);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.primary ? #E84E87 : #EBD5D2;
+    background: root.primary
+        ? (ta.has-hover ? #D63D76 : #E84E87)
+        : (ta.has-hover ? #F9D7D5 : #FFFBF8);
+    t := Text {
+        text: root.label;
+        color: root.primary ? #FFFFFF : #382D43;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PublisherWindow inherits Window {
+    title: "CashControl — Админ-панель релизов";
+    icon: @image-url("icon.png");
+    preferred-width: 820px;
+    preferred-height: 620px;
+    min-width: 680px;
+    min-height: 520px;
+    background: #FFF5EF;
+
+    init => {
+        Palette.color-scheme = ColorScheme.light;
+    }
+
+    in-out property <int> active-tab: 0; // 0 = Релиз, 1 = Каталог, 2 = История и пути
+
+    // Настройки путей (живут на 3-й вкладке, автоопределяются при старте)
+    in-out property <string> project-dir;
+    in-out property <string> server-root-dir;
+    in-out property <string> base-url;
+
+    // Вкладка 0: Релиз
+    in-out property <string> version-text: "4.0.1";
+    in-out property <bool> also-public: false;
+    in-out property <bool> build-busy: false;
+    in-out property <bool> show-build-log: false;
+    in-out property <string> changelog-text;
+    in-out property <string> build-log-text;
+    in property <[PubModRow]> modules;
+
+    // Вкладка 1: Каталог
+    in property <[PubCatRow]> catalog-items;
+
+    // Вкладка 2: История
+    in property <[PubHistRow]> history-items;
+
+    in property <string> status-text: "Готово к работе";
+
+    callback scan-clicked();
+    callback prepare-dist();
+    callback build-and-publish();
+    callback toggle-cat-item(int);
+    callback scan-catalog();
+    callback publish-catalog();
+    callback refresh-history();
+    callback rollback-release(string);
+    callback browse-project();
+    callback browse-server-root();
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 3px;
+            background: @linear-gradient(90deg, #E84E87 0%, #F28B50 22%, #F6C26B 42%, #269D9B 64%, #7B61FF 84%, #E84E87 100%);
+        }
+
+        Rectangle {
+            height: 50px;
+            background: #FCECE8;
+            Rectangle { y: parent.height - 1px; height: 1px; background: #EBD5D2; }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                Image {
+                    source: @image-url("icon.png");
+                    width: 24px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: "Админ-панель релизов";
+                    color: #382D43;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                TabPill { label: "Выпуск релиза"; active: root.active-tab == 0; y: 10px; clicked => { root.active-tab = 0; } }
+                TabPill { label: "Каталог"; active: root.active-tab == 1; y: 10px; clicked => { root.active-tab = 1; root.scan-catalog(); } }
+                TabPill { label: "История и пути"; active: root.active-tab == 2; y: 10px; clicked => { root.active-tab = 2; root.refresh-history(); } }
+            }
+        }
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            vertical-stretch: 1;
+
+            // --- ВКЛАДКА 0: ВЫПУСК РЕЛИЗА ---
+            if root.active-tab == 0 : VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Версия:"; color: #77677D; vertical-alignment: center; }
+                    LineEdit { text <=> root.version-text; width: 100px; }
+                    CheckBox {
+                        text: "Также собрать public";
+                        checked <=> root.also-public;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    SoftBtn {
+                        label: root.show-build-log ? "Список файлов" : "Лог сборки";
+                        clicked => { root.show-build-log = !root.show-build-log; }
+                    }
+                    SoftBtn { label: "Подготовить dist"; clicked => { root.prepare-dist(); } }
+                    SoftBtn { label: "Проверить diff"; clicked => { root.show-build-log = false; root.scan-clicked(); } }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px;
+                    background: #FFFBF8;
+                    border-width: 1px;
+                    border-color: #EBD5D2;
+                    clip: true;
+
+                    if !root.show-build-log : ListView {
+                        for m in root.modules : Rectangle {
+                            height: 30px;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #F8EAE8; }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                Text { text: m.target; color: #382D43; font-weight: 600; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                Text { text: m.hot-reload ? "hot-reload" : "перезапуск"; color: #77677D; font-size: 11px; width: 76px; vertical-alignment: center; }
+                                Text { text: m.size-text; color: #77677D; font-size: 11px; width: 65px; horizontal-alignment: right; vertical-alignment: center; }
+                                Text {
+                                    text: m.status;
+                                    color: m.status == "ИЗМЕНЁН" ? #E84E87 : m.status == "НОВЫЙ" ? #1E8E68 : #77677D;
+                                    font-weight: 700;
+                                    font-size: 11px;
+                                    width: 96px;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.show-build-log : TextEdit {
+                        read-only: true;
+                        text: root.build-log-text;
+                        font-size: 11.5px;
+                    }
+                }
+
+                Text { text: "Что нового (покажется пользователям 1 раз в уведомлении):"; color: #77677D; font-size: 12px; }
+                TextEdit { text <=> root.changelog-text; height: 92px; }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: root.status-text; color: #269D9B; font-size: 12px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    SoftBtn {
+                        label: root.build-busy ? "Сборка и заливка…" : "Собрать и выпустить";
+                        primary: true;
+                        clicked => {
+                            if (!root.build-busy) {
+                                root.show-build-log = true;
+                                root.build-and-publish();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- ВКЛАДКА 1: КАТАЛОГ ---
+            if root.active-tab == 1 : VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px;
+                    background: #FFFBF8;
+                    border-width: 1px;
+                    border-color: #EBD5D2;
+                    clip: true;
+                    ListView {
+                        for c[idx] in root.catalog-items : Rectangle {
+                            height: 34px;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #F8EAE8; }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                CheckBox { checked: c.selected; toggled => { root.toggle-cat-item(idx); } }
+                                Text { text: c.kind; color: #E84E87; font-size: 11px; font-weight: 700; width: 82px; vertical-alignment: center; }
+                                Text { text: c.name; color: #382D43; font-weight: 600; width: 190px; overflow: elide; vertical-alignment: center; }
+                                Text { text: c.desc; color: #77677D; font-size: 12px; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                Text { text: "v" + c.version; color: #269D9B; font-size: 11px; width: 52px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: root.status-text; color: #269D9B; font-size: 12px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    SoftBtn { label: "Обновить список"; clicked => { root.scan-catalog(); } }
+                    SoftBtn { label: "Опубликовать каталог"; primary: true; clicked => { root.publish-catalog(); } }
+                }
+            }
+
+            // --- ВКЛАДКА 2: ИСТОРИЯ И ПУТИ ---
+            if root.active-tab == 2 : VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px;
+                    background: #FFFBF8;
+                    border-width: 1px;
+                    border-color: #EBD5D2;
+                    clip: true;
+                    ListView {
+                        for h in root.history-items : Rectangle {
+                            height: 52px;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #F8EAE8; }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "v" + h.version + " (" + h.release-id + ") · файлов: " + h.modules-count; color: #382D43; font-weight: 600; font-size: 12.5px; }
+                                    Text { text: h.changelog != "" ? h.changelog : "Без описания"; color: #77677D; font-size: 11.5px; overflow: elide; }
+                                }
+                                SoftBtn { label: "Откатить"; y: 11px; clicked => { root.rollback-release(h.release-id); } }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 10px;
+                    background: #FFFBF8;
+                    border-width: 1px;
+                    border-color: #EBD5D2;
+                    height: 132px;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Корень проекта:"; color: #77677D; width: 125px; vertical-alignment: center; font-size: 12px; }
+                            LineEdit { text <=> root.project-dir; horizontal-stretch: 1; }
+                            SoftBtn { label: "Обзор…"; clicked => { root.browse-project(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Сетевая папка:"; color: #77677D; width: 125px; vertical-alignment: center; font-size: 12px; }
+                            LineEdit { text <=> root.server-root-dir; placeholder-text: "\\\\192.168.0.253\\tmp\\TEMP\\SETRETAIL\\CashControl"; horizontal-stretch: 1; }
+                            SoftBtn { label: "Обзор…"; clicked => { root.browse-server-root(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Base URL (опц.):"; color: #77677D; width: 125px; vertical-alignment: center; font-size: 12px; }
+                            LineEdit { text <=> root.base-url; placeholder-text: "Пусто = относительные пути (для шары и HTTP)"; horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -10,6 +10,29 @@ pub enum CryptoError {
     Protect(u32),
     #[error("CryptUnprotectData failed: {0}")]
     Unprotect(u32),
+    #[error("io error: {0}")]
+    Io(String),
+    #[error("invalid key: {0}")]
+    InvalidKey(String),
+    #[error("base64 error: {0}")]
+    B64(String),
+    #[error("signature verification failed")]
+    BadSignature,
+}
+
+/// Криптостойкое заполнение буфера (RtlGenRandom, advapi32).
+pub(crate) fn getrandom_fill(buf: &mut [u8]) {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn SystemFunction036(random_buffer: *mut u8, random_buffer_length: u32) -> u8;
+    }
+    let mut off = 0;
+    while off < buf.len() {
+        let n = (buf.len() - off).min(u32::MAX as usize);
+        let ok = unsafe { SystemFunction036(buf[off..].as_mut_ptr(), n as u32) };
+        assert_eq!(ok, 1, "RtlGenRandom failed");
+        off += n;
+    }
 }
 
 const DATA_DESCR: &[u16] = &utf16_null("CashControl");
@@ -92,6 +115,8 @@ fn take_blob(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
 }
 
 pub mod fernet;
+pub mod keystore;
+pub mod signing;
 
 #[cfg(test)]
 mod tests;

@@ -15,7 +15,11 @@ async fn main() {
     } else {
         args[2..].join(" ")
     };
-    let data_dir = PathBuf::from("D:\\Project\\CashControl4\\dist\\CashControl\\data");
+    let data_dir = if args.len() > 3 {
+        PathBuf::from(&args[3]).join("data")
+    } else {
+        PathBuf::from("D:\\Project\\CashControl4\\dist\\CashControl\\data")
+    };
     let session = match cashcontrol_tauri_lib::cash_ops::connect_ssh(&ip, &data_dir).await {
         Ok(s) => s,
         Err(e) => {

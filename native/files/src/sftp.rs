@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use cc_ssh::sftp::{KernelSftp, SftpEntry as KEntry, SftpError as KernelError};
-use cc_ssh::{EventBus, GateVerdict, HostKeyDecision, HostKeyGate, SshSession};
+use cc_ssh::{EventBus, GateVerdict, HostKeyDecision, HostKeyGate, SshConfig, SshSession};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::Mutex;
 
@@ -162,22 +162,17 @@ impl SftpFs {
         });
         let (events, mut rx) = EventBus::new(16);
         let session = Arc::new(SshSession::new(
-            c.host.clone(),
-            c.port,
-            c.user.clone(),
-            password
-                .as_ref()
-                .map(|p| vec![p.to_string()])
-                .unwrap_or_default(),
-            self.known_hosts.clone(),
+            SshConfig::host(c.host.clone())
+                .port(c.port)
+                .login(c.user.clone())
+                .passwords(password.as_ref().map(|p| vec![p.to_string()]).unwrap_or_default())
+                .known_hosts(self.known_hosts.clone())
+                .connect_timeout(c.connect_timeout)
+                .exec_timeout(c.op_timeout)
+                .channel_limit(4)
+                .keepalive(Some(Duration::from_secs(20)), 3),
             gate,
             events,
-            c.connect_timeout,
-            c.op_timeout,
-            4,
-            Some(Duration::from_secs(20)),
-            3,
-            Duration::from_secs(1),
         ));
                         let alive = Arc::new(AtomicBool::new(false));
         let alive2 = alive.clone();
@@ -358,6 +353,81 @@ fn parse_ls_line(line: &str) -> Option<Entry> {
     } else {
         Entry::file(&name, size, 0)
     })
+}
+
+/// Кодированный вывод `stat -c '%f\t%s\t%Y\t%n'`: hex-режим, размер, mtime,
+/// имя. Работает одинаково на GNU coreutils и BusyBox (у касс). Имя —
+/// последний, \t-разделённый сегмент: пробелы в именах не ломают разбор.
+fn parse_stat_list_line(line: &str) -> Option<Entry> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if line.is_empty() {
+        return None;
+    }
+    let mut f = line.splitn(4, '\t');
+    let mode = u32::from_str_radix(f.next()?.trim(), 16).ok()?;
+    let size = f.next()?.trim().parse::<u64>().unwrap_or(0);
+    let mtime = f.next()?.trim().parse::<i64>().unwrap_or(0);
+    let raw_name = f.next()?.trim_start();
+    if raw_name.is_empty() {
+        return None;
+    }
+    // %N (GNU) печатает "link -> target", %n — голое имя. Гасим оба.
+    let name = raw_name.split(" -> ").next().unwrap_or(raw_name);
+    let name = name.rsplit('/').next().unwrap_or(name);
+    if name == "." || name == ".." || name.is_empty() {
+        return None;
+    }
+    const S_IFMT: u32 = 0o170000;
+    const S_IFDIR: u32 = 0o040000;
+    const S_IFLNK: u32 = 0o120000;
+    let mut e = match mode & S_IFMT {
+        S_IFDIR => Entry::dir(name, mtime),
+        S_IFLNK => {
+            let mut e = Entry::file(name, size, mtime);
+            e.kind = EntryKind::Symlink;
+            e
+        }
+        _ => Entry::file(name, size, mtime),
+    };
+    e.mode = Some(mode & 0o7777);
+    Some(e)
+}
+
+/// Кодированный вывод `stat -c '%f\t%s\t%Y'` для одиночного узла.
+fn parse_stat_simple_line(out: &str) -> Option<Entry> {
+    let line = out.lines().next()?.trim_end_matches(['\r', '\n']);
+    let mut f = line.splitn(3, '\t');
+    let mode = u32::from_str_radix(f.next()?.trim(), 16).ok()?;
+    let size = f.next()?.trim().parse::<u64>().unwrap_or(0);
+    let mtime = f.next()?.trim().parse::<i64>().unwrap_or(0);
+    const S_IFMT: u32 = 0o170000;
+    const S_IFDIR: u32 = 0o040000;
+    const S_IFLNK: u32 = 0o120000;
+    let mut e = match mode & S_IFMT {
+        S_IFDIR => Entry::dir("", mtime),
+        S_IFLNK => {
+            let mut e = Entry::file("", size, mtime);
+            e.kind = EntryKind::Symlink;
+            e
+        }
+        _ => Entry::file("", size, mtime),
+    };
+    e.mode = Some(mode & 0o7777);
+    Some(e)
+}
+
+/// Shell-команды структурированного листинга: LC_ALL=C выключает локаль,
+/// stat есть и в GNU coreutils, и в BusyBox. `2>/dev/null` + пустой вывод
+/// при несработавшем glob → вызывающий уходит на ls-fallback.
+fn stat_list_cmd(dir_quoted: &str) -> String {
+    format!(
+        "LC_ALL=C stat -c '%f\\t%s\\t%Y\\t%n' {d}/* {d}/.[!.]* 2>/dev/null",
+        d = dir_quoted
+    )
+}
+
+fn stat_one_cmd(path_quoted: &str) -> String {
+    format!("LC_ALL=C stat -c '%f\\t%s\\t%Y' {p}", p = path_quoted)
 }
 
 struct ScpTempReader {
@@ -675,6 +745,15 @@ impl FsSource for SftpFs {
         let (_, kernel) = self.link().await?;
         if kernel.is_none() {
             let (session, _) = self.link().await?;
+            // Структурированный вывод stat: без разбора человекочитаемых
+            // дат, устойчив к пробелам в именах. Пустой вывод/ошибка
+            // (нет stat, пустой каталог) → классический ls -la.
+            if let Ok(out) = sh_exec(&session, &stat_list_cmd(&sh_quote(&np)), self.cfg.op_timeout).await {
+                let entries: Vec<Entry> = out.lines().filter_map(parse_stat_list_line).collect();
+                if !entries.is_empty() {
+                    return Ok(entries);
+                }
+            }
             let out = sh_exec(
                 &session,
                 &format!("ls -la {}", sh_quote(&np)),
@@ -732,6 +811,14 @@ impl FsSource for SftpFs {
         let (_, kernel) = self.link().await?;
         if kernel.is_none() {
             let (session, _) = self.link().await?;
+            // stat (lstat по умолчанию и у GNU, и у BusyBox) не следует
+            // симлинкам — паритет с kernel-путём; сбой → ls -ld fallback.
+            if let Ok(out) = sh_exec(&session, &stat_one_cmd(&sh_quote(&np)), self.cfg.op_timeout).await {
+                if let Some(mut e) = parse_stat_simple_line(&out) {
+                    e.name = name;
+                    return Ok(e);
+                }
+            }
             let out = sh_exec(
                 &session,
                 &format!("ls -ld {}", sh_quote(&np)),
@@ -988,5 +1075,59 @@ mod tests {
         assert_eq!(f.id(), "sftp://tc@10.0.0.5:22");
         assert_eq!(f.kind(), SourceKind::Sftp);
                 assert!(!f.is_alive());
+    }
+
+    #[test]
+    fn stat_list_parse_file_with_spaces() {
+        let e = parse_stat_list_line("81a4\t1234\t1600000000\t/etc/crystal/my file name.json")
+            .expect("parse");
+        assert_eq!(e.name, "my file name.json");
+        assert_eq!(e.kind, EntryKind::File);
+        assert_eq!(e.size, 1234);
+        assert_eq!(e.modified, 1600000000);
+        assert_eq!(e.mode, Some(0o644));
+    }
+
+    #[test]
+    fn stat_list_parse_dir_and_symlink() {
+        let d = parse_stat_list_line("41ed\t4096\t1600000001\t/srv/data").expect("dir");
+        assert_eq!(d.kind, EntryKind::Dir);
+        assert_eq!(d.size, 0);
+        assert_eq!(d.mode, Some(0o755));
+
+        let l = parse_stat_list_line("a1ff\t7\t1600000002\t/bin/lnk -> /real/target")
+            .expect("symlink");
+        assert_eq!(l.kind, EntryKind::Symlink);
+        assert_eq!(l.name, "lnk");
+        assert_eq!(l.size, 7);
+    }
+
+    #[test]
+    fn stat_list_skips_junk_and_dots() {
+        assert!(parse_stat_list_line("").is_none());
+        assert!(parse_stat_list_line("zzzz\t1\t2\tname").is_none());
+        assert!(parse_stat_list_line("81a4\t1\t2\t.").is_none());
+        assert!(parse_stat_list_line("81a4\t1\t2\t..").is_none());
+        assert!(parse_stat_list_line("81a4\t1\t2\t").is_none());
+    }
+
+    #[test]
+    fn stat_simple_parse() {
+        let e = parse_stat_simple_line("81a4\t42\t1700000000\n").expect("parse");
+        assert_eq!(e.kind, EntryKind::File);
+        assert_eq!(e.size, 42);
+        assert_eq!(e.modified, 1700000000);
+        assert!(parse_stat_simple_line("nope\n").is_none());
+        assert!(parse_stat_simple_line("\n").is_none());
+    }
+
+    #[test]
+    fn stat_cmds_are_lc_all_quoted() {
+        let cmd = stat_list_cmd("'/etc/crystal cfg'");
+        assert!(cmd.starts_with("LC_ALL=C stat -c '%f\\t%s\\t%Y\\t%n' '/etc/crystal cfg'/*"));
+        assert!(cmd.contains("'/etc/crystal cfg'/.[!.]*"));
+        assert!(cmd.ends_with("2>/dev/null"));
+        let one = stat_one_cmd("'/tmp/a b.sh'");
+        assert_eq!(one, "LC_ALL=C stat -c '%f\\t%s\\t%Y' '/tmp/a b.sh'");
     }
 }

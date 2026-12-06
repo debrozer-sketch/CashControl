@@ -7,12 +7,12 @@ use slint::{ComponentHandle, SharedString};
 use crate::font::MonoFont;
 use crate::input::{encode, KeyCode, KeyInput};
 use crate::kernel::{Size, TermKernel};
-use crate::screen::render_to_buffer;
+use crate::screen::ScreenRenderCache;
 
 slint::include_modules!();
 
 use cc_ssh::session::AutoTrustGate;
-use cc_ssh::{EventBus, HostKeyGate, PtyEvent, PtySession, SshSession, StrictGate};
+use cc_ssh::{EventBus, HostKeyGate, PtyEvent, PtySession, SshConfig, SshSession, StrictGate};
 
 pub struct TermParams {
     pub host: String,
@@ -33,6 +33,7 @@ struct TerminalShared {
     last_copied: Arc<Mutex<Option<String>>>,
     snippets: Arc<Mutex<Vec<crate::snippets::Snippet>>>,
     snippets_file: PathBuf,
+    hosts_file: PathBuf,
     weak: slint::Weak<TermWindow>,
     connect: Arc<Mutex<ConnectParams>>,
 }
@@ -56,13 +57,14 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     let start_font_px = font.size_px().round() as i32;
     let snippets_file = crate::snippets::snippets_path(&params.known_hosts);
     let snippets = crate::snippets::load_snippets(&snippets_file);
+    let hosts_file = snippets_file.with_file_name("hosts.json");
     let kernel = TermKernel::new(Size {
         columns: COLS,
         screen_lines: ROWS,
     });
 
     let ui = TermWindow::new().map_err(|e| format!("окно терминала: {e}"))?;
-    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 38);
+    let (win_w, win_h) = (COLS * font.cell_w, ROWS * font.cell_h + 66);
     ui.window()
         .set_size(slint::PhysicalSize::new(win_w as u32, win_h as u32));
     ui.set_theme_name(params.theme.as_str().into());
@@ -76,6 +78,7 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
         last_copied: Arc::new(Mutex::new(None)),
         snippets: Arc::new(Mutex::new(snippets)),
         snippets_file,
+        hosts_file,
         weak: ui.as_weak(),
         connect: Arc::new(Mutex::new(ConnectParams {
             host: params.host,
@@ -92,12 +95,38 @@ pub fn open_terminal_window(params: TermParams) -> Result<slint::Weak<TermWindow
     ui.set_ip(shared.connect.lock().unwrap().host.as_str().into());
     ui.set_font_size_px(start_font_px);
 
+    let saved_hosts = load_host_ips(&shared.hosts_file);
+    ui.set_hosts(slint::ModelRc::new(slint::VecModel::from(
+        saved_hosts.iter().map(|h| h.as_str().into()).collect::<Vec<SharedString>>(),
+    )));
+
     wire(&shared);
-    connect(&shared);
+    let start_host = shared.connect.lock().unwrap().host.trim().to_string();
+    if start_host.is_empty() {
+        ui.set_status(TermStatus {
+            text: "Выберите хост из списка или введите IP".into(),
+            connected: false,
+        });
+        if !saved_hosts.is_empty() {
+            ui.set_hosts_open(true);
+        }
+    } else {
+        connect(&shared);
+    }
     ui.show().ok();
 
             std::mem::forget(ui);
     Ok(shared.weak)
+}
+
+use cc_core::data_store;
+
+fn load_host_ips(path: &std::path::Path) -> Vec<String> {
+    data_store::load_host_ips(path)
+}
+
+fn save_host_ip(path: &std::path::Path, ip: &str) {
+    let _ = data_store::upsert_host(path, ip, None);
 }
 
 fn connect(shared: &TerminalShared) {
@@ -116,18 +145,140 @@ fn connect(shared: &TerminalShared) {
         &shared.connect,
         &shared.pty_slot,
         &shared.ssh_slot,
+        &shared.kernels,
+        &shared.fonts,
         &shared.weak,
     );
+}
+
+/// Кеш растеризации экрана: живёт всё время процесса (одно окно).
+/// Постоянный пиксельный буфер + хеши строк: растеризуются только изменившиеся строки.
+static RENDER_CACHE: std::sync::OnceLock<Mutex<ScreenRenderCache>> = std::sync::OnceLock::new();
+
+fn render_cache() -> &'static Mutex<ScreenRenderCache> {
+    RENDER_CACHE.get_or_init(|| Mutex::new(ScreenRenderCache::new()))
 }
 
 fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
     let Some(ui) = weak.upgrade() else { return };
     let (hist, off, _) = kernels.lock().unwrap().scroll_info();
     let model = kernels.lock().unwrap().render();
-    let buf = render_to_buffer(&model, &mut fonts.lock().unwrap());
+    let buf = {
+        let mut font = fonts.lock().unwrap();
+        render_cache().lock().unwrap().render(&model, &mut font)
+    };
     ui.set_screen(slint::Image::from_rgb8(buf));
     ui.set_history_lines(hist);
     ui.set_scroll_offset(off);
+}
+
+/// Обработка накопленных событий PTY + событий ядра + отрисовка.
+/// Вызывается из UI-потока (invoke_from_event_loop) по уведомлению notifier'а.
+fn process_pty_events(
+    weak: &slint::Weak<TermWindow>,
+    pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
+    kernels: &Arc<Mutex<TermKernel>>,
+    fonts: &Arc<Mutex<MonoFont>>,
+) {
+    let mut kernel = kernels.lock().unwrap();
+    let mut dirty = false;
+    if let Some(pty) = pty_slot.lock().unwrap().clone() {
+        while let Some(event) = pty.poll() {
+            match event {
+                PtyEvent::Data(text) => {
+                    kernel.feed(text.as_bytes());
+                    dirty = true;
+                }
+                PtyEvent::Closed { exit_code, reason } => {
+                    let msg = format!(
+                        "сессия закрыта (exit={:?}{})",
+                        exit_code,
+                        reason.map(|r| format!(", {r}")).unwrap_or_default()
+                    );
+                    pty.close();
+                    *pty_slot.lock().unwrap() = None;
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_status(TermStatus {
+                            text: msg.into(),
+                            connected: false,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    for event in kernel.take_events() {
+        use crate::kernel::KernelEvent;
+        match event {
+            KernelEvent::PtyWrite(text) => {
+                if let Some(pty) = pty_slot.lock().unwrap().clone() {
+                    pty.write(text.as_bytes());
+                }
+            }
+            KernelEvent::Title(title) => {
+                if let Some(ui) = weak.upgrade() {
+                    let st = ui.get_status();
+                    let text = if title.is_empty() {
+                        st.text.clone()
+                    } else {
+                        SharedString::from(title)
+                    };
+                    ui.set_status(TermStatus {
+                        text,
+                        connected: st.connected,
+                    });
+                }
+            }
+            KernelEvent::ClipboardStore(_text) => {
+                            }
+            KernelEvent::Wakeup | KernelEvent::Bell => {}
+        }
+    }
+    if dirty {
+        drop(kernel);
+        draw(weak, fonts, kernels);
+    }
+}
+
+/// Фоновая задача: ждёт уведомлений PTY-нотифаера и пинает UI-поток.
+/// Коалесцирование через pending_wake: пока UI не обработал прошлый пинок,
+/// новые уведомления не плодят лишних задач — process_pty_events дочитает всё.
+fn spawn_pty_watcher(
+    pty: Arc<PtySession>,
+    weak: slint::Weak<TermWindow>,
+    pty_slot: Arc<Mutex<Option<Arc<PtySession>>>>,
+    kernels: Arc<Mutex<TermKernel>>,
+    fonts: Arc<Mutex<MonoFont>>,
+) {
+    let pending_wake = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    tokio::spawn(async move {
+        let notifier = pty.notifier();
+        loop {
+            notifier.notified().await;
+            if !pty.is_alive() {
+                break;
+            }
+            if pending_wake.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                continue;
+            }
+            let (weak, pty_slot, kernels, fonts, pending) = (
+                weak.clone(),
+                pty_slot.clone(),
+                kernels.clone(),
+                fonts.clone(),
+                pending_wake.clone(),
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                pending.store(false, std::sync::atomic::Ordering::Release);
+                process_pty_events(&weak, &pty_slot, &kernels, &fonts);
+            });
+        }
+        // Финальный пинок: статус «сессия закрыта» гарантированно отрисовывается.
+        let _ = slint::invoke_from_event_loop(move || {
+            process_pty_events(&weak, &pty_slot, &kernels, &fonts);
+        });
+    });
 }
 
 fn relayout_terminal(
@@ -144,7 +295,7 @@ fn relayout_terminal(
         (font.cell_w.max(1) as u32, font.cell_h.max(1) as u32)
     };
     let cols = (size.width / cell_w).max(10) as usize;
-    let rows = (size.height.saturating_sub(38) / cell_h).max(5) as usize;
+    let rows = (size.height.saturating_sub(66) / cell_h).max(5) as usize;
     let target = Size { columns: cols, screen_lines: rows };
     {
         let mut kernel = kernels.lock().unwrap();
@@ -183,6 +334,7 @@ fn apply_font_zoom(
     };
     if let Ok(new_font) = MonoFont::load_system(next_px) {
         *fonts.lock().unwrap() = new_font;
+        render_cache().lock().unwrap().reset();
         if let Some(ui) = weak.upgrade() {
             ui.set_font_size_px(next_px.round() as i32);
         }
@@ -219,80 +371,6 @@ fn refresh_snippets_ui(
 fn wire(shared: &TerminalShared) {
         let weak = shared.weak.clone();
     draw(&weak, &shared.fonts, &shared.kernels);
-
-        {
-        let weak = shared.weak.clone();
-        let pty_slot = shared.pty_slot.clone();
-        let kernels = shared.kernels.clone();
-        let fonts = shared.fonts.clone();
-        let timer = slint::Timer::default();
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(16),
-            move || {
-                let mut kernel = kernels.lock().unwrap();
-                let mut dirty = false;
-                if let Some(pty) = pty_slot.lock().unwrap().clone() {
-                    while let Some(event) = pty.poll() {
-                        match event {
-                            PtyEvent::Data(text) => {
-                                kernel.feed(text.as_bytes());
-                                dirty = true;
-                            }
-                            PtyEvent::Closed { exit_code, reason } => {
-                                let msg = format!(
-                                    "сессия закрыта (exit={:?}{})",
-                                    exit_code,
-                                    reason.map(|r| format!(", {r}")).unwrap_or_default()
-                                );
-                                pty.close();
-                                *pty_slot.lock().unwrap() = None;
-                                if let Some(ui) = weak.upgrade() {
-                                    ui.set_status(TermStatus {
-                                        text: msg.into(),
-                                        connected: false,
-                                    });
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-                for event in kernel.take_events() {
-                    use crate::kernel::KernelEvent;
-                    match event {
-                        KernelEvent::PtyWrite(text) => {
-                            if let Some(pty) = pty_slot.lock().unwrap().clone() {
-                                pty.write(text.as_bytes());
-                            }
-                        }
-                        KernelEvent::Title(title) => {
-                            if let Some(ui) = weak.upgrade() {
-                                let st = ui.get_status();
-                                let text = if title.is_empty() {
-                                    st.text.clone()
-                                } else {
-                                    SharedString::from(title)
-                                };
-                                ui.set_status(TermStatus {
-                                    text,
-                                    connected: st.connected,
-                                });
-                            }
-                        }
-                        KernelEvent::ClipboardStore(_text) => {
-                                                    }
-                        KernelEvent::Wakeup | KernelEvent::Bell => {}
-                    }
-                }
-                if dirty {
-                    drop(kernel);
-                    draw(&weak, &fonts, &kernels);
-                }
-            },
-        );
-                std::mem::forget(timer);
-    }
 
         {
         let kernels = shared.kernels.clone();
@@ -917,10 +995,13 @@ fn wire(shared: &TerminalShared) {
             shared.weak.clone(),
         );
         let connect_slot: Arc<Mutex<ConnectParams>> = shared.connect.clone();
+        let hosts_file = shared.hosts_file.clone();
                 if let Some(ui) = shared.weak.upgrade() {
             let connect_slot = connect_slot.clone();
             let pty_slot = pty_slot.clone();
             let ssh_slot = ssh_slot.clone();
+            let kernels = shared.kernels.clone();
+            let fonts = shared.fonts.clone();
             let weak = weak.clone();
             ui.on_connect_to(move |host| {
                 let host = host.trim().to_string();
@@ -936,7 +1017,14 @@ fn wire(shared: &TerminalShared) {
                         connected: false,
                     });
                 }
-                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+                save_host_ip(&hosts_file, &host);
+                let hosts = load_host_ips(&hosts_file);
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_hosts(slint::ModelRc::new(slint::VecModel::from(
+                        hosts.iter().map(|h| h.as_str().into()).collect::<Vec<SharedString>>(),
+                    )));
+                }
+                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &kernels, &fonts, &weak);
                 if let Some(ui) = weak.upgrade() {
                     ui.invoke_focus_terminal();
                 }
@@ -946,6 +1034,8 @@ fn wire(shared: &TerminalShared) {
             let connect_slot = connect_slot.clone();
             let pty_slot = pty_slot.clone();
             let ssh_slot = ssh_slot.clone();
+            let kernels = shared.kernels.clone();
+            let fonts = shared.fonts.clone();
             let weak = weak.clone();
             ui.on_reconnect(move || {
                 let host = connect_slot.lock().unwrap().host.clone();
@@ -956,7 +1046,7 @@ fn wire(shared: &TerminalShared) {
                         connected: false,
                     });
                 }
-                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &weak);
+                spawn_connect(&connect_slot, &pty_slot, &ssh_slot, &kernels, &fonts, &weak);
                 if let Some(ui) = weak.upgrade() {
                     ui.invoke_focus_terminal();
                 }
@@ -967,25 +1057,12 @@ fn wire(shared: &TerminalShared) {
             {
         let pty_slot = shared.pty_slot.clone();
         let ssh_slot = shared.ssh_slot.clone();
-        let weak = shared.weak.clone();
-        let was_visible = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let timer = slint::Timer::default();
-        let flag = was_visible.clone();
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(16),
-            move || {
-                let Some(ui) = weak.upgrade() else { return };
-                if ui.window().is_visible() {
-                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                    return;
-                }
-                if flag.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    disconnect(&pty_slot, &ssh_slot);
-                }
-            },
-        );
-        std::mem::forget(timer);
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.window().on_close_requested(move || {
+                disconnect(&pty_slot, &ssh_slot);
+                slint::CloseRequestResponse::HideWindow
+            });
+        }
     }
 }
 
@@ -1011,6 +1088,8 @@ fn spawn_connect(
     connect_slot: &Mutex<ConnectParams>,
     pty_slot: &Arc<Mutex<Option<Arc<PtySession>>>>,
     ssh_slot: &Arc<Mutex<Option<Arc<SshSession>>>>,
+    kernels: &Arc<Mutex<TermKernel>>,
+    fonts: &Arc<Mutex<MonoFont>>,
     weak: &slint::Weak<TermWindow>,
 ) {
     let (host, port, login, passwords, known_hosts, confirm_first_key) = {
@@ -1024,7 +1103,13 @@ fn spawn_connect(
             c.confirm_first_key,
         )
     };
-    let (pty_slot, ssh_slot, weak) = (pty_slot.clone(), ssh_slot.clone(), weak.clone());
+    let (pty_slot, ssh_slot, weak, kernels, fonts) = (
+        pty_slot.clone(),
+        ssh_slot.clone(),
+        weak.clone(),
+        kernels.clone(),
+        fonts.clone(),
+    );
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -1039,19 +1124,18 @@ fn spawn_connect(
                 Arc::new(AutoTrustGate)
             };
             let ssh = Arc::new(SshSession::new(
-                host.clone(),
-                port,
-                login,
-                passwords,
-                known_hosts,
+                SshConfig::host(host.clone())
+                    .port(port)
+                    .login(login)
+                    .passwords(passwords)
+                    .known_hosts(known_hosts)
+                    .connect_timeout(std::time::Duration::from_secs(10))
+                    .exec_timeout(std::time::Duration::from_secs(10))
+                    .channel_limit(2)
+                    .keepalive(Some(std::time::Duration::from_secs(15)), 3)
+                    .auth_pause(std::time::Duration::from_millis(300)),
                 gate,
                 events,
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_secs(10),
-                2,
-                Some(std::time::Duration::from_secs(15)),
-                3,
-                std::time::Duration::from_millis(300),
             ));
             let connect_result = ssh.connect().await;
             let mut pty = None;
@@ -1070,6 +1154,15 @@ fn spawn_connect(
             };
             *ssh_slot.lock().unwrap() = Some(ssh);
             let connected = pty.is_some();
+            if let Some(session) = &pty {
+                spawn_pty_watcher(
+                    session.clone(),
+                    weak.clone(),
+                    pty_slot.clone(),
+                    kernels.clone(),
+                    fonts.clone(),
+                );
+            }
             *pty_slot.lock().unwrap() = pty;
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {

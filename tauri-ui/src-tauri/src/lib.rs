@@ -1,7 +1,10 @@
 pub mod cash_ops;
 pub mod db_ops;
+pub mod editor_ops;
 pub mod term_ops;
+pub mod updater;
 pub mod vnc_ops;
+pub mod webview_check;
 
 #[cfg(windows)]
 fn spawn_no_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
@@ -19,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tauri::ipc::Response;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn find_ancestor(start: &Path, marker: &str) -> Option<PathBuf> {
     start.ancestors().find(|p| p.join(marker).exists()).map(Into::into)
@@ -171,12 +174,12 @@ fn load_theme_tokens() -> Result<serde_json::Value, String> {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct CustomThemeDto {
-    id: String,
-    name: String,
-    base: String,
-    is_light: bool,
-    tokens: std::collections::HashMap<String, String>,
+pub struct CustomThemeDto {
+    pub id: String,
+    pub name: String,
+    pub base: String,
+    pub is_light: bool,
+    pub tokens: std::collections::HashMap<String, String>,
 }
 
 fn ensure_default_themes(dir: &Path) {
@@ -356,9 +359,8 @@ fn win_start_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
-#[tauri::command]
-fn list_custom_themes() -> Vec<CustomThemeDto> {
-    let dir = data_dir().join("themes");
+pub fn load_custom_themes_from(data_dir: &Path) -> Vec<CustomThemeDto> {
+    let dir = data_dir.join("themes");
     let _ = std::fs::create_dir_all(&dir);
     ensure_default_themes(&dir);
     let mut out = Vec::new();
@@ -380,6 +382,11 @@ fn list_custom_themes() -> Vec<CustomThemeDto> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+#[tauri::command]
+fn list_custom_themes() -> Vec<CustomThemeDto> {
+    load_custom_themes_from(&data_dir())
 }
 
 #[tauri::command]
@@ -649,7 +656,7 @@ async fn launch_vnc(app: AppHandle, ip: String, theme: Option<String>) -> Result
     let is_fs = prog.vnc_start_mode == "fullscreen";
 
     if !ext.is_empty() && Path::new(&ext).is_file() {
-        vnc_ops::ensure_x11vnc(&ip, 5900, &data_dir()).await?;
+        vnc_ops::ensure_x11vnc(&ip, 5900, &data_dir(), false).await?;
         let mut cmd = std::process::Command::new(&ext);
         let low = ext.to_ascii_lowercase();
         if low.contains("tvnviewer") || low.contains("tightvnc") {
@@ -726,6 +733,30 @@ async fn open_db_window(app: AppHandle, ip: String, theme: Option<String>) -> Re
         return Ok(());
     }
 
+    let exe_name = if cfg!(windows) { "cc-dbui.exe" } else { "cc-dbui" };
+    let mut candidates = Vec::new();
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            candidates.push(dir.join(exe_name));
+            candidates.push(dir.join("bin").join(exe_name));
+        }
+    }
+    candidates.push(app_root().join("bin").join(exe_name));
+    candidates.push(app_root().join(exe_name));
+    candidates.push(app_root().join("tauri-ui").join("src-tauri").join("target").join("release").join(exe_name));
+    candidates.push(app_root().join("tauri-ui").join("src-tauri").join("target").join("debug").join(exe_name));
+
+    if let Some(bin) = candidates.into_iter().find(|p| p.is_file()) {
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.current_dir(app_root())
+            .env("DBUI_IP", &ip)
+            .env("DBUI_THEME", theme.unwrap_or_else(|| "light".into()))
+            .env("DBUI_DATA_DIR", data_dir());
+        spawn_no_window(&mut cmd)
+            .map_err(|e| format!("Не удалось запустить cc-dbui: {e}"))?;
+        return Ok(());
+    }
+
     let label = format!("db_{}", ip.replace('.', "_"));
     if let Some(win) = app.get_webview_window(&label) {
         let t = theme.unwrap_or_else(|| "light".into());
@@ -754,17 +785,17 @@ async fn open_db_window(app: AppHandle, ip: String, theme: Option<String>) -> Re
 
 #[tauri::command]
 async fn db_list_databases(ip: String) -> Result<Vec<String>, String> {
-    db_ops::list_databases(&ip, &data_dir()).await
+    db_ops::list_databases(None, &ip, &data_dir()).await
 }
 
 #[tauri::command]
 async fn db_list_tables(ip: String, database: String) -> Result<Vec<db_ops::DbTableDto>, String> {
-    db_ops::list_tables(&ip, &database, &data_dir()).await
+    db_ops::list_tables(None, &ip, &database, &data_dir()).await
 }
 
 #[tauri::command]
 async fn db_query(ip: String, database: String, sql: String) -> Result<db_ops::DbQueryResponse, String> {
-    db_ops::run_query(&ip, &database, &sql, &data_dir()).await
+    db_ops::run_query(None, &ip, &database, &sql, &data_dir()).await
 }
 
 
@@ -780,6 +811,7 @@ async fn db_update_cell(
     pk_value: String,
 ) -> Result<u64, String> {
     db_ops::update_cell(
+        None,
         &ip,
         &database,
         &schema,
@@ -801,7 +833,7 @@ async fn db_table_meta(
     schema: String,
     table: String,
 ) -> Result<db_ops::DbTableMetaDto, String> {
-    db_ops::table_meta(&ip, &database, &schema, &table, &data_dir()).await
+    db_ops::table_meta(None, &ip, &database, &schema, &table, &data_dir()).await
 }
 
 #[tauri::command]
@@ -811,7 +843,7 @@ async fn db_foreign_keys(
     schema: String,
     table: String,
 ) -> Result<Vec<db_ops::DbForeignKeyDto>, String> {
-    db_ops::foreign_keys(&ip, &database, &schema, &table, &data_dir()).await
+    db_ops::foreign_keys(None, &ip, &database, &schema, &table, &data_dir()).await
 }
 
 #[tauri::command]
@@ -824,6 +856,7 @@ async fn db_insert_row(
     values: Vec<Option<String>>,
 ) -> Result<u64, String> {
     db_ops::insert_row(
+        None,
         &ip,
         &database,
         &schema,
@@ -845,6 +878,7 @@ async fn db_delete_rows(
     pk_values: Vec<String>,
 ) -> Result<u64, String> {
     db_ops::delete_rows(
+        None,
         &ip,
         &database,
         &schema,
@@ -857,8 +891,114 @@ async fn db_delete_rows(
 }
 
 #[tauri::command]
+fn db_set_connection(ip: String, port: u16, login: String, password: String) -> Result<(), String> {
+    let clean_ip = ip.trim().to_string();
+    if clean_ip.is_empty() {
+        return Err("Укажите IP / хост".into());
+    }
+    db_ops::set_custom_connection("", &clean_ip, port, login.trim(), &password);
+    let path = data_dir().join("db_hosts.json");
+    let mut list: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    list.retain(|x| x.get("ip").and_then(|v| v.as_str()) != Some(clean_ip.as_str()));
+    list.insert(0, serde_json::json!({ "ip": clean_ip, "port": port, "login": login.trim() }));
+    list.truncate(20);
+    if let Ok(txt) = serde_json::to_string_pretty(&list) {
+        let _ = std::fs::write(&path, txt);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn is_public_build() -> bool {
     cfg!(feature = "public")
+}
+
+fn open_update_notice(app: &AppHandle, outcome: &updater::AutoUpdateOutcome) {
+    let _ = app.emit("cc-update-notice", serde_json::json!({
+        "version": outcome.version,
+        "changelog": outcome.changelog,
+        "count": outcome.applied.len(),
+    }));
+}
+
+#[derive(serde::Serialize)]
+struct UpdateRootProbe {
+    ok: bool,
+    resolved: String,
+    message: String,
+}
+
+#[tauri::command]
+fn probe_update_root(root: String) -> UpdateRootProbe {
+    let r = root.trim();
+    if r.is_empty() {
+        return UpdateRootProbe { ok: false, resolved: String::new(), message: "Укажите адрес обновлений".into() };
+    }
+    let is_http = r.starts_with("http://") || r.starts_with("https://");
+    let candidates: Vec<(String, String)> = if is_http {
+        let base = r.trim_end_matches('/');
+        vec![
+            (format!("{base}/upd/manifest.json"), base.to_string()),
+            (format!("{base}/manifest.json"), base.to_string()),
+        ]
+    } else {
+        let base = r.trim_end_matches(['\\', '/']);
+        vec![
+            (format!("{base}\\upd\\manifest.json"), base.to_string()),
+            (format!("{base}\\manifest.json"), base.to_string()),
+        ]
+    };
+    for (url, resolved) in candidates {
+        let raw = if is_http {
+            updater::fetch_bytes(&url).ok()
+        } else {
+            std::fs::read(&url).ok()
+        };
+        if let Some(raw) = raw {
+            if let Ok(m) = serde_json::from_slice::<updater::UpdateManifest>(&raw) {
+                return UpdateRootProbe {
+                    ok: true,
+                    resolved,
+                    message: format!("Путь корректный: найден manifest.json, модулей: {}", m.modules.len()),
+                };
+            }
+        }
+    }
+    UpdateRootProbe {
+        ok: false,
+        resolved: r.to_string(),
+        message: "Не найден корректный upd\\manifest.json — проверьте адрес".into(),
+    }
+}
+
+#[tauri::command]
+fn check_and_apply_updates(app: AppHandle, source_url: String) -> Result<updater::AutoUpdateOutcome, String> {
+    let outcome = updater::apply_hot_updates(&source_url, &app_root(), &data_dir())?;
+    if outcome.show_notice {
+        open_update_notice(&app, &outcome);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn catalog_list(catalog_url: String) -> Result<Vec<updater::CatalogItemView>, String> {
+    updater::list_catalog(&catalog_url, &app_root())
+}
+
+#[tauri::command]
+fn catalog_preview(catalog_base: String, url: String) -> Result<String, String> {
+    updater::preview_catalog_item(&catalog_base, &url)
+}
+
+#[tauri::command]
+fn catalog_install(item: updater::CatalogItem, catalog_base: String) -> Result<String, String> {
+    updater::install_catalog_item(&item, &catalog_base, &app_root())
+}
+
+#[tauri::command]
+fn catalog_remove(install_path: String) -> Result<String, String> {
+    updater::remove_catalog_item(&install_path, &app_root())
 }
 
 #[tauri::command]
@@ -872,8 +1012,13 @@ fn get_app_info() -> serde_json::Value {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run(editor_launch: Option<editor_ops::EditorLaunch>) {
+    if let Some(ed) = editor_launch {
+        run_editor_mode(ed);
+        return;
+    }
     cash_ops::append_app_log(&data_dir(), "app", "INFO", &format!("Запуск CashControl {}", env!("CARGO_PKG_VERSION")));
+    updater::apply_pending_modules(&app_root(), &data_dir());
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             load_sessions,
@@ -950,15 +1095,96 @@ pub fn run() {
             db_table_meta,
             db_foreign_keys,
             db_delete_rows,
+            db_set_connection,
             is_public_build,
-            get_app_info
+            get_app_info,
+            check_and_apply_updates,
+            probe_update_root,
+            catalog_list,
+            catalog_preview,
+            catalog_install,
+            catalog_remove
         ])
         .setup(|app| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("CashControl {}", env!("CARGO_PKG_VERSION")));
-            }
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title(format!("CashControl {}", env!("CARGO_PKG_VERSION")))
+                .inner_size(1240.0, 780.0)
+                .min_inner_size(900.0, 600.0)
+                .resizable(true)
+                .decorations(false)
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running CashControl Tauri application");
+}
+
+// ── Режим редактора (--editor) ───────────────────────────────────────
+
+fn run_editor_mode(ed: editor_ops::EditorLaunch) {
+    let theme = ed.theme.clone();
+    let file_path = ed.file.display().to_string();
+    let title = ed.title.clone();
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            editor_read_file,
+            editor_write_file,
+            editor_force_close,
+            win_minimize,
+            win_toggle_maximize,
+            win_close,
+            win_start_drag
+        ])
+        .setup(move |app| {
+            let init_json = serde_json::json!({
+                "view": "editor",
+                "filePath": file_path,
+                "title": title,
+                "theme": theme
+            })
+            .to_string();
+            let init_script = format!("window.__CC_INIT__ = {init_json};");
+            let handle = app.handle().clone();
+            let win = WebviewWindowBuilder::new(app, "editor", WebviewUrl::App("index.html".into()))
+                .title(format!("{} — Редактор", ed.title))
+                .inner_size(1100.0, 800.0)
+                .min_inner_size(640.0, 420.0)
+                .decorations(false)
+                .initialization_script(&init_script)
+                .build()?;
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    // Любое закрытие (Alt+F4, кнопка тайтлбара) сначала
+                    // гасим: фронтенд проверяет несохранённые правки и
+                    // завершает окно через editor_force_close (destroy
+                    // минует CloseRequested — без повторного цикла).
+                    api.prevent_close();
+                    let _ = handle.emit("cc-editor-close-request", ());
+                }
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running CashControl editor window");
+}
+
+#[tauri::command]
+fn editor_read_file(path: String, encoding_override: Option<String>) -> Result<editor_ops::EditorReadDto, String> {
+    editor_ops::read_file(&path, encoding_override)
+}
+
+#[tauri::command]
+fn editor_force_close(window: tauri::Window) {
+    let _ = window.destroy();
+}
+
+#[tauri::command]
+fn editor_write_file(
+    path: String,
+    text: String,
+    encoding: String,
+    bom: bool,
+    line_ending: String,
+) -> Result<(), String> {
+    editor_ops::write_file(&path, &text, &encoding, bom, &line_ending)
 }

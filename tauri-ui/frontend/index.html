@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CashControl 4</title>
+  <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -188,6 +189,7 @@
             <div class="status-progress-fill" id="statusProgressFill"></div>
           </div>
           <span class="status-pct hidden" id="statusPct">0%</span>
+          <button type="button" class="update-pill hidden" id="updateNoticeBtn" title="Нажмите, чтобы посмотреть детали">Обновление</button>
           <span class="status-count-badge hidden" id="statusCountBadge" title="Событий за сессию">0</span>
         </div>
         <div class="status-log-wrap hidden" id="statusLogWrap">
@@ -341,6 +343,10 @@
                   </select>
                 </label>
               </div>
+              <label class="cmd-ed-check" title="x11vnc слушает 127.0.0.1, трафик идёт через SSH-туннель. Выключено — привычный открытый режим 0.0.0.0">
+                <input type="checkbox" id="cfgVncSshTunnel" />
+                VNC через SSH-туннель (без открытого порта на кассе)
+              </label>
             </div>
           </section>
 
@@ -364,6 +370,29 @@
                 <button type="button" class="ui-btn" id="btnOpenDataDir">Открыть папку data/</button>
                 <button type="button" class="ui-btn" id="btnOpenThemesDir">Открыть папку themes/</button>
                 <button type="button" class="ui-btn" id="btnRunWizard">Запустить мастер настройки</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>Обновления и каталог</h4>
+              <div class="field-row">
+                <label class="field-label">Адрес обновлений и каталога (сетевая папка или URL):
+                  <input id="cfgUpdateRoot" type="text" placeholder="\\server\share\CashControl или https://..." />
+                </label>
+                <label class="field-label" style="max-width:170px">Частота проверки:
+                  <select id="cfgUpdateInterval">
+                    <option value="60">Раз в час</option>
+                    <option value="30">Раз в 30 минут</option>
+                    <option value="15">Раз в 15 минут</option>
+                    <option value="0">Только при запуске</option>
+                    <option value="-1">Вручную</option>
+                  </select>
+                </label>
+              </div>
+              <div class="settings-hint">Можно указать папку, в которой лежит <code>upd\</code>, или сразу саму <code>upd\</code>. Путь и манифест проверяются при сохранении.</div>
+              <div class="prog-actions">
+                <button type="button" class="ui-btn" id="btnCheckUpdatesNow">Проверить обновления</button>
+                <button type="button" class="ui-btn primary" id="btnOpenCatalog">Каталог дополнений</button>
               </div>
             </div>
 
@@ -408,7 +437,7 @@
         <h3 id="termTitle">SSH Терминал</h3>
         <button class="ui-btn" id="termCloseBtn">Закрыть</button>
       </div>
-      <pre class="term-screen" id="termScreen" tabindex="0"></pre>
+      <div class="term-screen xterm-host" id="termScreen" tabindex="0"></div>
     </div>
   </div>
 
@@ -617,6 +646,57 @@
   </div>
   <div class="ctx-menu hidden" id="themeQuickMenu"></div>
   </div>
+  <!-- Детали установленного обновления -->
+  <div class="modal-backdrop hidden" id="updateDetailsModal">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <h3 id="updModalTitle">Что нового</h3>
+        <button type="button" class="ui-btn primary" id="updModalClose">Закрыть</button>
+      </div>
+      <div id="updModulesList" class="upd-modules-list"></div>
+      <pre class="cmd-output" id="updChangelogText"></pre>
+    </div>
+  </div>
+
+  <!-- Каталог дополнений (коллекторы, команды, темы) -->
+  <div class="modal-backdrop hidden" id="catalogModal">
+    <div class="modal-box modal-help">
+      <div class="modal-head settings-head">
+        <h3>Каталог дополнений</h3>
+        <button type="button" class="ui-btn primary" id="catCloseBtn">Закрыть</button>
+      </div>
+      <div class="lv-tabs" id="catTabs">
+        <button type="button" class="lv-tab active" data-ckind="all">Все</button>
+        <button type="button" class="lv-tab" data-ckind="collectors">Коллекторы</button>
+        <button type="button" class="lv-tab" data-ckind="commands">Команды</button>
+        <button type="button" class="lv-tab" data-ckind="themes">Темы</button>
+        <button type="button" class="lv-tab" data-ckind="cash_types">Типы касс</button>
+      </div>
+      <div class="lv-toolbar">
+        <input id="catSearchInput" type="text" placeholder="Поиск по названию, описанию, тегам..." style="flex:1;" />
+        <button type="button" class="ui-btn" id="catRefreshBtn">Обновить</button>
+      </div>
+      <div class="cat-list" id="catList"></div>
+      <pre class="cmd-output hidden" id="catPreviewBox" style="max-height:180px; margin-top:8px;"></pre>
+    </div>
+  </div>
+
+  <!-- Уведомление об установленном обновлении -->
+  <div class="update-toast-modal hidden" id="updateToastModal">
+    <div class="update-toast-card">
+      <div class="update-toast-strip"></div>
+      <div class="update-toast-inner">
+        <h3 id="updToastTitle">Обновление установлено</h3>
+        <div class="update-toast-sub" id="updToastSub"></div>
+        <pre class="update-toast-log" id="updToastLog"></pre>
+        <div class="update-toast-actions">
+          <button type="button" class="ui-btn primary" id="updToastClose">Понятно</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

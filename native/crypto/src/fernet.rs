@@ -66,7 +66,7 @@ impl Fernet {
 
         pub fn encrypt_at_time(&self, plaintext: &[u8], ts: u64) -> String {
         let mut iv = [0u8; 16];
-        getrandom_fill(&mut iv);
+        crate::getrandom_fill(&mut iv);
 
         let ciphertext = <Aes128CbcEnc as KeyIvInit>::new_from_slices(&self.encryption_key, &iv)
             .expect("AES-128 ключ и IV ровно 16 байт")
@@ -113,23 +113,10 @@ impl Fernet {
 
 pub fn generate_key() -> String {
     let mut raw = [0u8; 32];
-    getrandom_fill(&mut raw);
+    crate::getrandom_fill(&mut raw);
     let mut out = URL_SAFE_NO_PAD.encode(raw);
     while out.len() % 4 != 0 {
         out.push('=');
     }
     out
-}
-
-fn getrandom_fill(buf: &mut [u8]) {
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn SystemFunction036(random_buffer: *mut u8, random_buffer_length: u32) -> u8;
-    }
-    if buf.is_empty() {
-        return;
-    }
-        let ok =
-        unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32) };
-    assert_eq!(ok, 1, "RtlGenRandom failed");
 }

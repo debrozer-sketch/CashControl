@@ -17,6 +17,49 @@ pub fn enc_names() -> [&'static str; 5] {
     ["UTF-8", "UTF-8 BOM", "Windows-1251", "CP866", "KOI8-R"]
 }
 
+/// CashControl.exe с GUI-редактором: рядом с cc-files.exe (bin\) или на
+/// уровень выше (корень установки).
+fn find_cashcontrol_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let names: [&std::ffi::OsStr; 1] = if cfg!(windows) {
+        ["CashControl.exe".as_ref()]
+    } else {
+        ["CashControl".as_ref()]
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for name in names {
+        candidates.push(dir.join(name));
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.join(name));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Наличие WebView2 Runtime (Evergreen): перебор стандартных путей
+/// установки msedgewebview2.exe. Без рантайма окно редактора не откроется.
+fn webview2_present() -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let bases = [
+        r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application",
+        r"C:\Program Files\Microsoft\EdgeWebView\Application",
+    ];
+    for base in bases {
+        let Ok(rd) = std::fs::read_dir(base) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if e.path().join("msedgewebview2.exe").is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn detect_encoding(bytes: &[u8]) -> usize {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         1
@@ -1723,6 +1766,14 @@ impl App {
                         app.edit_file(src, p, name);
                         return;
                     }
+                    // CodeMirror-редактор CashControl, если он рядом: полный
+                    // редактор вместо встроенного ViewerDialog; watcher
+                    // подхватит каждое Ctrl+S. Фолбэк — прежний ViewerDialog.
+                    if app.cashcontrol_editor_available() {
+                        app.set_status("");
+                        app.edit_file(src, p, name);
+                        return;
+                    }
                     let ui = app.ui();
                     ui.set_view_search("".into());
                     ui.set_view_editable(true);
@@ -1735,7 +1786,7 @@ impl App {
         );
     }
 
-            pub fn edit_file(self: &Rc<Self>, src: Source, remote: String, name: String) {
+    pub fn edit_file(self: &Rc<Self>, src: Source, remote: String, name: String) {
         if src.kind() == SourceKind::Local {
             let o = self.opener.clone();
             let local = PathBuf::from(if cfg!(windows) {
@@ -1776,13 +1827,47 @@ impl App {
                 Err(e) => app.notify(&e.msg, ERROR),
                 Ok(()) => {
                     app.set_status("");
-                    let o = app.opener.clone();
-                    let lp = local.clone();
-                    app.rt.spawn_blocking(move || o(&lp));
+                    let theme = app.ui().global::<crate::Pal>().get_theme_name().to_string();
+                    if !app.launch_cashcontrol_editor(&local, &remote, &theme) {
+                        let o = app.opener.clone();
+                        let lp = local.clone();
+                        app.rt.spawn_blocking(move || o(&lp));
+                    }
                     app.watch_edit(src, remote, name, local);
                 }
             },
         );
+    }
+
+    /// CashControl.exe с GUI-редактором доступен? (рядом с cc-files.exe
+    /// или на уровень выше — layout dist\CashControl{,bin}).
+    fn cashcontrol_editor_available(self: &Rc<Self>) -> bool {
+        find_cashcontrol_exe().is_some() && webview2_present()
+    }
+
+    /// Запуск CashControl.exe --editor <локальный темп> --title <путь на
+    /// кассе>. Возвращает false, если редактор недоступен (фолбэк).
+    fn launch_cashcontrol_editor(
+        self: &Rc<Self>,
+        local: &PathBuf,
+        remote: &str,
+        theme: &str,
+    ) -> bool {
+        if !self.cashcontrol_editor_available() {
+            return false;
+        }
+        let Some(exe) = find_cashcontrol_exe() else {
+            return false;
+        };
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--editor").arg(local);
+        cmd.arg("--title").arg(remote);
+        cmd.arg("--theme").arg(theme);
+        self.rt.spawn_blocking(move || {
+            let _ = cmd.spawn();
+        });
+        self.notify("Открыт редактор CashControl (Ctrl+S — сохранить на кассу)", SUCCESS);
+        true
     }
 
     fn watch_edit(self: &Rc<Self>, src: Source, remote: String, name: String, local: PathBuf) {

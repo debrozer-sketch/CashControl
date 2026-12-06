@@ -1,8 +1,35 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use cc_db::{CellValue, DbSession};
 use serde::Serialize;
+
+static CUSTOM_CONN: Mutex<Option<HashMap<String, (u16, String, Vec<String>)>>> = Mutex::new(None);
+
+/// Привязка «session_id вкладки → подключение». У каждой вкладки cc-dbui свой
+/// session_id, поэтому две вкладки на один IP не перетирают настройки друг друга.
+pub fn set_custom_connection(session_id: &str, ip: &str, port: u16, login: &str, password: &str) {
+    if session_id.trim().is_empty() {
+        return;
+    }
+    let mut g = CUSTOM_CONN.lock().unwrap();
+    let map = g.get_or_insert_with(HashMap::new);
+    let pws = if password.is_empty() { vec![] } else { vec![password.to_string()] };
+    map.insert(
+        format!("{session_id}\u{1}{ip}"),
+        (port, login.to_string(), pws),
+    );
+}
+
+pub fn close_session(session_id: &str) {
+    let mut g = CUSTOM_CONN.lock().unwrap();
+    if let Some(map) = g.as_mut() {
+        let prefix = format!("{session_id}\u{1}");
+        map.retain(|k, _| !k.starts_with(&prefix));
+    }
+}
 
 #[derive(Serialize)]
 pub struct DbTableDto {
@@ -34,8 +61,33 @@ pub(crate) fn format_cell(c: &CellValue) -> Option<String> {
     }
 }
 
-pub(crate) async fn open_db(ip: &str, database: &str, data_dir: &Path) -> Result<DbSession, String> {
-    let (login, port, passwords) = crate::cash_ops::load_db_cfg(data_dir);
+pub(crate) async fn open_db(
+    session_id: Option<&str>,
+    ip: &str,
+    database: &str,
+    data_dir: &Path,
+) -> Result<DbSession, String> {
+    let custom = {
+        let g = CUSTOM_CONN.lock().unwrap();
+        let by_session = session_id
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|s| g.as_ref().and_then(|m| m.get(&format!("{s}\u{1}{ip}")).cloned()));
+        match by_session {
+            Some(v) => Some(v),
+            // Fallback: ключ без session_id (совместимость со старыми записями основного приложения).
+            None => g.as_ref().and_then(|m| m.get(ip).cloned()),
+        }
+    };
+    let (login, port, passwords) = match custom {
+        Some((p, l, mut pws)) => {
+            if pws.is_empty() {
+                let (_, _, fallback_pws) = crate::cash_ops::load_db_cfg(data_dir);
+                pws = fallback_pws;
+            }
+            (l, p, pws)
+        }
+        None => crate::cash_ops::load_db_cfg(data_dir),
+    };
     let session = DbSession::new(
         ip,
         port,
@@ -51,10 +103,10 @@ pub(crate) async fn open_db(ip: &str, database: &str, data_dir: &Path) -> Result
     Ok(session)
 }
 
-pub async fn list_databases(ip: &str, data_dir: &Path) -> Result<Vec<String>, String> {
-    let session = match open_db(ip, "catalog", data_dir).await {
+pub async fn list_databases(session_id: Option<&str>, ip: &str, data_dir: &Path) -> Result<Vec<String>, String> {
+    let session = match open_db(session_id, ip, "catalog", data_dir).await {
         Ok(s) => s,
-        Err(_) => open_db(ip, "postgres", data_dir).await?,
+        Err(_) => open_db(session_id, ip, "postgres", data_dir).await?,
     };
     let res = session
         .query_full(
@@ -72,8 +124,8 @@ pub async fn list_databases(ip: &str, data_dir: &Path) -> Result<Vec<String>, St
     Ok(out)
 }
 
-pub async fn list_tables(ip: &str, database: &str, data_dir: &Path) -> Result<Vec<DbTableDto>, String> {
-    let session = open_db(ip, database, data_dir).await?;
+pub async fn list_tables(session_id: Option<&str>, ip: &str, database: &str, data_dir: &Path) -> Result<Vec<DbTableDto>, String> {
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let res = session
         .query_full(
             "SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY schemaname, tablename",
@@ -93,13 +145,14 @@ pub async fn list_tables(ip: &str, database: &str, data_dir: &Path) -> Result<Ve
 }
 
 pub async fn run_query(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     sql: &str,
     data_dir: &Path,
 ) -> Result<DbQueryResponse, String> {
     let started = Instant::now();
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let res = session
         .query_full(sql, &[])
         .await
@@ -123,6 +176,7 @@ fn is_safe_ident(s: &str) -> bool {
 }
 
 pub async fn update_cell(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     schema: &str,
@@ -136,7 +190,7 @@ pub async fn update_cell(
     if !is_safe_ident(schema) || !is_safe_ident(table) || !is_safe_ident(column) || !is_safe_ident(pk_column) {
         return Err("Недопустимое имя таблицы или колонки".into());
     }
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let sql = format!(
         "UPDATE \"{schema}\".\"{table}\" SET \"{column}\" = $1::text WHERE \"{pk_column}\"::text = $2::text"
     );
@@ -150,6 +204,7 @@ pub async fn update_cell(
 
 
 pub async fn delete_rows(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     schema: &str,
@@ -164,7 +219,7 @@ pub async fn delete_rows(
     if pk_values.is_empty() {
         return Ok(0);
     }
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let sql = format!(
         "DELETE FROM \"{schema}\".\"{table}\" WHERE \"{pk_column}\"::text = $1::text"
     );
@@ -181,6 +236,7 @@ pub async fn delete_rows(
 }
 
 pub async fn insert_row(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     schema: &str,
@@ -201,7 +257,7 @@ pub async fn insert_row(
         }
     }
 
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     if columns.is_empty() {
         let sql = format!("INSERT INTO \"{schema}\".\"{table}\" DEFAULT VALUES");
         let res = session
@@ -263,6 +319,7 @@ pub struct DbTableMetaDto {
 }
 
 pub async fn table_meta(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     schema: &str,
@@ -272,7 +329,7 @@ pub async fn table_meta(
     if !is_safe_ident(schema) || !is_safe_ident(table) {
         return Err("Недопустимое имя таблицы".into());
     }
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let params = [Some(schema.to_string()), Some(table.to_string())];
     let res = session
         .query_full(
@@ -312,6 +369,7 @@ pub struct DbForeignKeyDto {
 }
 
 pub async fn foreign_keys(
+    session_id: Option<&str>,
     ip: &str,
     database: &str,
     schema: &str,
@@ -321,7 +379,7 @@ pub async fn foreign_keys(
     if !is_safe_ident(schema) || !is_safe_ident(table) {
         return Err("Недопустимое имя таблицы".into());
     }
-    let session = open_db(ip, database, data_dir).await?;
+    let session = open_db(session_id, ip, database, data_dir).await?;
     let params = [Some(schema.to_string()), Some(table.to_string())];
     let res = session
         .query_full(

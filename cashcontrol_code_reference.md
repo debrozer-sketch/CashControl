@@ -55,4 +55,4 @@
 
 ### 2.7. Инсталлятор (`CashControl.iss`)
 - Поддерживает два профиля сборки через `/DVariant=department` (по умолчанию) и `/DVariant=public`.
-- Деинсталлятор в `[UninstallDelete]` полностью очищает `{app}\logs`, `{app}\data` и `{localappdata}\ru.cashcontrol.desktop`.
+- Деинсталлятор в `[UninstallDelete]` полностью очищает `{app}\logs`, `{app}\data`, `{app}\soft` и `{localappdata}\ru.cashcontrol.desktop`.

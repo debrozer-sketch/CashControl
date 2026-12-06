@@ -25,6 +25,8 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 encoding_rs = "0.8"
 fontdue = "0.9"
 cc-ssh = { path = "../ssh" }
+cc-core = { path = "../core" }
+cc-crypto = { path = "../crypto" }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 
 [build-dependencies]
