@@ -324,7 +324,7 @@ export component PublisherWindow inherits Window {
                         HorizontalLayout {
                             spacing: 8px;
                             Text { text: "Сетевая папка:"; color: #77677D; width: 125px; vertical-alignment: center; font-size: 12px; }
-                            LineEdit { text <=> root.server-root-dir; placeholder-text: "\\\\192.168.0.253\\tmp\\TEMP\\SETRETAIL\\CashControl"; horizontal-stretch: 1; }
+                            LineEdit { text <=> root.server-root-dir; placeholder-text: "\\\\сервер\\папка\\CashControl"; horizontal-stretch: 1; }
                             SoftBtn { label: "Обзор…"; clicked => { root.browse-server-root(); } }
                         }
                         HorizontalLayout {
