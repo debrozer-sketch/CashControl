@@ -48,7 +48,7 @@ fn valid_name(name: &str) -> Result<(), ScpError> {
         if c == '\n' || c == '\r' {
             return Err(ScpError::Newline);
         }
-        if c.is_control() || !c.is_ascii() {
+        if c.is_control() {
             return Err(ScpError::IllegalChar(c));
         }
     }
@@ -68,10 +68,7 @@ impl ScpHeader {
         let mode_s = parts.next().ok_or(ScpError::InvalidHeader)?;
         let size_s = parts.next().ok_or(ScpError::InvalidHeader)?;
         let name = parts.next().ok_or(ScpError::InvalidHeader)?.to_string();
-        if mode_s.is_empty()
-            || mode_s.len() > 4
-            || !mode_s.bytes().all(|b| (b'0'..=b'7').contains(&b))
-        {
+        if mode_s.is_empty() || !mode_s.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
             return Err(ScpError::BadMode);
         }
         let mode = u32::from_str_radix(mode_s, 8).map_err(|_| ScpError::BadMode)?;

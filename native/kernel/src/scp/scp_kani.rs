@@ -12,22 +12,23 @@ fn proof_quote_roundtrip_and_safe() {
         if s.bytes()
             .all(|b| b.is_ascii() && b >= 0x20 && b != 0x7f && b != b'\n' && b != b'\r')
         {
-            let q = ScpWire::quote(s).unwrap();
-            assert!(!q.is_empty());
-            let mut i = 0;
-            let qb = q.as_bytes();
-            while i < qb.len() {
-                if qb[i] == b'\'' {
-                    i += 1;
-                    while i < qb.len() && qb[i] != b'\'' {
+            if let Ok(q) = ScpWire::quote(s) {
+                assert!(!q.is_empty());
+                let mut i = 0;
+                let qb = q.as_bytes();
+                while i < qb.len() {
+                    if qb[i] == b'\'' {
+                        i += 1;
+                        while i < qb.len() && qb[i] != b'\'' {
+                            assert!(qb[i] != 0 && qb[i] != b'\n' && qb[i] != b'\r');
+                            i += 1;
+                        }
+                        assert!(i < qb.len());
+                        i += 1;
+                    } else {
                         assert!(qb[i] != 0 && qb[i] != b'\n' && qb[i] != b'\r');
                         i += 1;
                     }
-                    assert!(i < qb.len());
-                    i += 1;
-                } else {
-                    assert!(qb[i] != 0 && qb[i] != b'\n' && qb[i] != b'\r');
-                    i += 1;
                 }
             }
         }

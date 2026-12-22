@@ -4,18 +4,21 @@ use cc_ssh::scp::{ScpHeader, ScpWire};
 #[test]
 fn sink_command_quotes_path_shlex_style() {
         assert_eq!(
-        ScpWire::sink_command("/tmp/файл.txt", false),
+        ScpWire::sink_command("/tmp/файл.txt", false).unwrap(),
         "scp -t '/tmp/файл.txt'"
     );
     assert_eq!(
-        ScpWire::sink_command("/opt/file'x", true),
+        ScpWire::sink_command("/opt/file'x", true).unwrap(),
         "scp -p -t '/opt/file'\\''x'"
     );
 }
 
 #[test]
 fn source_command_quotes_path() {
-    assert_eq!(ScpWire::source_command("/a b/c", false), "scp -f '/a b/c'");
+    assert_eq!(
+        ScpWire::source_command("/a b/c", false).unwrap(),
+        "scp -f '/a b/c'"
+    );
 }
 
 #[test]
@@ -44,10 +47,29 @@ fn header_parses_name_with_spaces() {
 #[test]
 fn header_rejects_directory_and_garbage() {
     assert!(
-        ScpHeader::parse("D0755 0 dir").is_none(),
+        ScpHeader::parse("D0755 0 dir").is_err(),
         "D-строка — каталог, не файл"
     );
-    assert!(ScpHeader::parse("garbage").is_none());
+    assert!(ScpHeader::parse("garbage").is_err());
+}
+
+#[test]
+fn header_accepts_cyrillic_name() {
+    let h = ScpHeader::parse("C0644 100 имя.txt").expect("заголовок");
+    assert_eq!(h.mode, 0o644);
+    assert_eq!(h.size, 100);
+    assert_eq!(h.name, "имя.txt");
+    assert_eq!(
+        ScpWire::put_command(h.mode, h.size, &h.name).unwrap(),
+        "C0644 100 имя.txt"
+    );
+}
+
+#[test]
+fn header_accepts_padded_octal_mode() {
+    let h = ScpHeader::parse("C00644 1 file").expect("заголовок");
+    assert_eq!(h.mode, 0o644);
+    assert_eq!(h.name, "file");
 }
 
 #[test]
@@ -60,6 +82,6 @@ fn ack_codes_follow_scp_semantics() {
 
 #[test]
 fn scp_module_exported() {
-    let _ = ScpWire::sink_command("x", false);
-    let _ = ScpHeader::parse("C0644 1 a");
+    let _ = ScpWire::sink_command("x", false).unwrap();
+    let _ = ScpHeader::parse("C0644 1 a").unwrap();
 }

@@ -86,7 +86,7 @@ fn regress_header_rejects_traversal_and_controls() {
         "C0644 1 sub\\evil",
         "C0644 1 file\nC0644 99 evil",
         "C0644 1 file\0x",
-        "C0644 1 имя",
+        "C0644 1 file\x07",
         "C0644 1 ",
         "C0644 1 .",
         "C0644 1 ..",
@@ -96,6 +96,30 @@ fn regress_header_rejects_traversal_and_controls() {
     ] {
         assert!(ScpHeader::parse(bad).is_err(), "должен быть отклонён: {bad:?}");
     }
+}
+
+#[test]
+fn regress_cyrillic_name_is_accepted() {
+    let line = "C0644 100 имя.txt";
+    let h = ScpHeader::parse(line).unwrap();
+    assert_eq!(h.mode, 0o644);
+    assert_eq!(h.size, 100);
+    assert_eq!(h.name, "имя.txt");
+    assert_eq!(
+        ScpWire::put_command(h.mode, h.size, &h.name).unwrap(),
+        line
+    );
+}
+
+#[test]
+fn regress_padded_octal_mode_accepted() {
+    let h = ScpHeader::parse("C00644 1 file").unwrap();
+    assert_eq!(h.mode, 0o644);
+    assert_eq!(h.name, "file");
+    assert_eq!(
+        ScpWire::put_command(0o644, 1, "file").unwrap(),
+        "C0644 1 file"
+    );
 }
 
 #[test]

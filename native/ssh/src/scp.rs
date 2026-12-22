@@ -181,9 +181,18 @@ impl<'a> ScpTransfer<'a> {
                     dbg(&format!("download: строка «{line}»"));
                     if line.starts_with('T') {
                         channel.data(std::io::Cursor::new([0u8])).await?;
-                    } else if let Ok(h) = ScpHeader::parse(line) {
-                        header = Some(h);
-                        channel.data(std::io::Cursor::new([0u8])).await?;
+                    } else if let Some(parsed) = header_candidate(line) {
+                        match parsed {
+                            Ok(h) => {
+                                header = Some(h);
+                                channel.data(std::io::Cursor::new([0u8])).await?;
+                            }
+                            Err(e) => {
+                                return Err(SshError::Transport(format!(
+                                    "scp: некорректный заголовок «{line}»: {e}"
+                                )));
+                            }
+                        }
                     } else if line.starts_with("scp:") || line.starts_with('\\') {
                         return Err(SshError::Transport(format!("scp: {line}")));
                     }
@@ -279,9 +288,17 @@ async fn file_times(path: &Path) -> (i64, i64) {
     }
 }
 
+fn header_candidate(line: &str) -> Option<Result<ScpHeader, ScpError>> {
+    if line.starts_with('C') {
+        Some(ScpHeader::parse(line))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ScpHeader;
+    use super::{header_candidate, ScpHeader};
 
     #[test]
     fn rejects_traversal_names() {
@@ -290,5 +307,19 @@ mod tests {
         assert!(ScpHeader::parse("C0644 1 sub\\evil").is_err());
         let ok = ScpHeader::parse("C0644 1 file.txt").unwrap();
         assert_eq!(ok.name, "file.txt");
+    }
+
+    #[test]
+    fn regress_bad_c_header_is_classified_as_error() {
+        assert!(matches!(
+            header_candidate("C0644 1 ../evil"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            header_candidate("C0644 1 file.txt"),
+            Some(Ok(_))
+        ));
+        assert!(header_candidate("T1700000000 0 1700000100 0").is_none());
+        assert!(header_candidate("scp: no such file").is_none());
     }
 }
