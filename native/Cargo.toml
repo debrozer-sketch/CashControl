@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "crypto", "ssh", "db", "termui", "files", "publisher"]
+members = ["core", "crypto", "ssh", "db", "kernel", "termui", "files", "publisher"]
 
 [workspace.package]
 version = "4.0.0"

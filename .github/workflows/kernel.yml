@@ -1,0 +1,41 @@
+name: kernel
+
+on:
+  push:
+    paths:
+      - "native/kernel/**"
+      - "native/Cargo.toml"
+      - "native/Cargo.lock"
+      - ".github/workflows/kernel.yml"
+  pull_request:
+    paths:
+      - "native/kernel/**"
+      - "native/Cargo.toml"
+      - "native/Cargo.lock"
+      - ".github/workflows/kernel.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo test -p cc-kernel --manifest-path native/Cargo.toml
+      - run: cargo clippy -p cc-kernel --manifest-path native/Cargo.toml -- -D warnings
+
+  kani:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          command: cargo-kani
+          args: -p cc-kernel
+          working-directory: ./native
