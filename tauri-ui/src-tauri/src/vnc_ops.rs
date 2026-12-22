@@ -110,44 +110,6 @@ fn x11vnc_cmd(port: u16, tunnel: bool) -> String {
     )
 }
 
-fn apply_patches(buf: &mut [u8], w: u16, h: u16, patches: &[RectPatch]) {
-    let w_usize = w as usize;
-    let dst_stride = w_usize * 4;
-
-    for p in patches {
-        let pw = p.width.min(w.saturating_sub(p.x));
-        let ph = p.height.min(h.saturating_sub(p.y));
-        if pw == 0 || ph == 0 {
-            continue;
-        }
-        let row_bytes = pw as usize * 4;
-        let src_stride = p.width as usize * 4;
-        let dst_start = (p.y as usize * w_usize + p.x as usize) * 4;
-        let Some(min_buf) = dst_start.checked_add(row_bytes) else { continue };
-        if p.rgba.len() < row_bytes || buf.len() < min_buf {
-            continue;
-        }
-        let max_src_rows = (p.rgba.len() - row_bytes) / src_stride + 1;
-        let max_dst_rows = (buf.len() - min_buf) / dst_stride + 1;
-        let rows = (ph as usize).min(max_src_rows).min(max_dst_rows);
-
-        if rows == 1 || (src_stride == row_bytes && dst_stride == row_bytes) {
-            let total = rows * row_bytes;
-            buf[dst_start..dst_start + total].copy_from_slice(&p.rgba[..total]);
-            continue;
-        }
-        let bulk_rows = rows - 1;
-        let src_bulk = &p.rgba[..bulk_rows * src_stride];
-        let dst_bulk = &mut buf[dst_start..dst_start + bulk_rows * dst_stride];
-        for (dst_row, src_row) in dst_bulk.chunks_exact_mut(dst_stride).zip(src_bulk.chunks_exact(src_stride)) {
-            dst_row[..row_bytes].copy_from_slice(&src_row[..row_bytes]);
-        }
-        let last_src = bulk_rows * src_stride;
-        let last_dst = dst_start + bulk_rows * dst_stride;
-        buf[last_dst..last_dst + row_bytes].copy_from_slice(&p.rgba[last_src..last_src + row_bytes]);
-    }
-}
-
 #[derive(Serialize)]
 pub struct VncStateDto {
     pub connected: bool,
@@ -242,7 +204,13 @@ pub async fn connect(ip: String, port: u16, depth_bits: u8, data_dir: &Path) -> 
                             let mut g = fb_task.lock().expect("fb lock");
                             let w = g.width;
                             let h = g.height;
-                            apply_patches(&mut g.rgba, w, h, &patches);
+                            let patches_ok =
+                                cc_kernel::vnc::apply_patches(&mut g.rgba, w, h, &patches).is_ok();
+                            if !patches_ok {
+                                g.full_dirty = true;
+                                g.pending_patches.clear();
+                                g.pending_bytes = 0;
+                            }
                             if !g.full_dirty {
                                 let screen_bytes = w as usize * h as usize * 4;
                                 let byte_limit = (screen_bytes / 2).max(4 * 1024 * 1024);

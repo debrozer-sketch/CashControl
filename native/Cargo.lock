@@ -835,6 +835,7 @@ dependencies = [
 name = "cc-core"
 version = "4.0.0"
 dependencies = [
+ "cc-kernel",
  "fs2",
  "serde_json",
  "thiserror 2.0.21",

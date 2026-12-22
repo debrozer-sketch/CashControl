@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+cc-kernel = { path = "../kernel" }
 thiserror = "2"
 tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
 serde_json = "1"

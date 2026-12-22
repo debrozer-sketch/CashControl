@@ -13,6 +13,7 @@ mod session_tests;
 #[cfg(test)]
 mod tests;
 
+pub use cc_kernel::vnc::RectPatch;
 pub use session::{spawn, Cmd, SessionHandle};
 
 pub const MAX_FRAMEBUFFER_PIXELS: u64 = 64_000_000;
@@ -94,15 +95,6 @@ impl Depth {
         }
         fmt
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RectPatch {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-    pub rgba: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

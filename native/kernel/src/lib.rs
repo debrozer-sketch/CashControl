@@ -20,3 +20,4 @@
 pub mod pg;
 pub mod scp;
 pub mod update;
+pub mod vnc;
