@@ -110,10 +110,6 @@ impl<'a> NumericView<'a> {
         }
     }
 
-    fn is_zero(&self) -> bool {
-        self.digits.iter().all(|&b| b == 0)
-    }
-
     pub fn format(&self) -> Result<String, NumericError> {
         use std::fmt::Write as _;
         match self.sign {
@@ -129,33 +125,29 @@ impl<'a> NumericView<'a> {
             int_groups.saturating_mul(4)
         };
         let frac_len = self.dscale as usize;
-        let sign_len = usize::from(self.sign == Sign::Neg && !self.is_zero());
         let dot_len = usize::from(frac_len > 0);
-        let estimated = sign_len
+        let estimated = 1usize
             .saturating_add(int_len)
             .saturating_add(dot_len)
             .saturating_add(frac_len);
         if estimated > MAX_OUTPUT_BYTES {
             return Err(NumericError::OutputTooLarge { estimated });
         }
-        let mut s = String::with_capacity(estimated);
-        if sign_len == 1 {
-            s.push('-');
-        }
-        if self.weight < 0 || self.digits.is_empty() || self.is_zero() {
-            s.push('0');
+        let mut body = String::with_capacity(estimated);
+        if self.weight < 0 || self.digits.is_empty() {
+            body.push('0');
         } else {
             for i in 0..=self.weight as i32 {
                 let d = self.digit(i);
                 if i == 0 {
-                    let _ = write!(s, "{d}");
+                    let _ = write!(body, "{d}");
                 } else {
-                    let _ = write!(s, "{d:04}");
+                    let _ = write!(body, "{d:04}");
                 }
             }
         }
         if frac_len > 0 {
-            s.push('.');
+            body.push('.');
             let mut i = self.weight as i32 + 1;
             let mut left = frac_len;
             while left > 0 {
@@ -163,12 +155,19 @@ impl<'a> NumericView<'a> {
                 let group = format!("{d:04}");
                 let take = left.min(4);
                 if let Some(part) = group.get(..take) {
-                    s.push_str(part);
+                    body.push_str(part);
                 }
                 left -= take;
                 i += 1;
             }
         }
+        let negative = self.sign == Sign::Neg
+            && body.chars().any(|c| c != '0' && c != '.');
+        let mut s = String::with_capacity(body.len() + usize::from(negative));
+        if negative {
+            s.push('-');
+        }
+        s.push_str(&body);
         Ok(s)
     }
 }

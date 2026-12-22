@@ -82,15 +82,15 @@ fn interval_text(b: &[u8]) -> Result<String, cc_kernel::pg::WireError> {
     let mut parts = vec![];
     let (y, m) = (months / 12, months % 12);
     if y != 0 {
-        parts.push(format!("{y} year{}", if y.abs() == 1 { "" } else { "s" }));
+        parts.push(format!("{y} year{}", if y.unsigned_abs() == 1 { "" } else { "s" }));
     }
     if m != 0 {
-        parts.push(format!("{m} mon{}", if m.abs() == 1 { "" } else { "s" }));
+        parts.push(format!("{m} mon{}", if m.unsigned_abs() == 1 { "" } else { "s" }));
     }
     if days != 0 {
         parts.push(format!(
             "{days} day{}",
-            if days.abs() == 1 { "" } else { "s" }
+            if days.unsigned_abs() == 1 { "" } else { "s" }
         ));
     }
     if micros != 0 || parts.is_empty() {
@@ -141,7 +141,7 @@ fn decode_array(raw: &[u8]) -> Result<CellValue, cc_kernel::pg::WireError> {
     ) -> Result<serde_json::Value, cc_kernel::pg::WireError> {
         use cc_kernel::pg::wire;
         use cc_kernel::pg::WireError;
-        let mut out = Vec::with_capacity(dims[0]);
+        let mut out = Vec::with_capacity(dims[0].min(raw.len() / 4));
         for _ in 0..dims[0] {
             if dims.len() > 1 {
                 out.push(build(raw, pos, &dims[1..], ty)?);
@@ -420,6 +420,7 @@ mod tests {
             Type::FLOAT4,
             Type::FLOAT8,
             Type::MONEY,
+            Type::NUMERIC,
             Type::DATE,
             Type::TIME,
             Type::TIMETZ,
@@ -428,9 +429,49 @@ mod tests {
             Type::UUID,
             Type::INET,
             Type::CHAR,
+            Type::JSONB,
+            Type::INT4_ARRAY,
         ] {
             let _ = decode(&ty, &[]);
             let _ = decode(&ty, &[1, 2]);
         }
+    }
+
+    #[test]
+    fn regress_interval_extreme_values_do_not_panic() {
+        let interval = |micros: i64, days: i32, months: i32| {
+            let mut b = Vec::new();
+            b.extend(micros.to_be_bytes());
+            b.extend(days.to_be_bytes());
+            b.extend(months.to_be_bytes());
+            b
+        };
+        assert_eq!(
+            decode(&Type::INTERVAL, &interval(0, i32::MIN, 0)),
+            CellValue::Text("-2147483648 days".into())
+        );
+        assert!(matches!(
+            decode(&Type::INTERVAL, &interval(0, 0, i32::MIN)),
+            CellValue::Text(_)
+        ));
+        assert!(matches!(
+            decode(&Type::INTERVAL, &interval(i64::MIN, 0, 0)),
+            CellValue::Text(_)
+        ));
+        assert!(matches!(
+            decode(&Type::INTERVAL, &interval(i64::MIN, i32::MIN, i32::MIN)),
+            CellValue::Text(_)
+        ));
+    }
+
+    #[test]
+    fn regress_array_extreme_dimension_does_not_panic() {
+        let mut b = Vec::new();
+        b.extend(1i32.to_be_bytes());
+        b.extend(0i32.to_be_bytes());
+        b.extend(23u32.to_be_bytes());
+        b.extend(i32::MAX.to_be_bytes());
+        b.extend(1i32.to_be_bytes());
+        assert!(matches!(decode(&Type::INT4_ARRAY, &b), CellValue::Bytes(_)));
     }
 }

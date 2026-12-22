@@ -63,16 +63,18 @@ impl ModelNumeric {
             g += 1;
         }
         frac.truncate(self.dscale as usize);
-        let zero = self.digits.iter().all(|&d| d == 0) || self.digits.is_empty();
+        let mut body = int_part;
+        if self.dscale > 0 {
+            body.push('.');
+            body.push_str(&frac);
+        }
+        let negative = self.sign == Sign::Neg
+            && body.chars().any(|c| c != '0' && c != '.');
         let mut out = String::new();
-        if self.sign == Sign::Neg && !zero {
+        if negative {
             out.push('-');
         }
-        out.push_str(&int_part);
-        if self.dscale > 0 {
-            out.push('.');
-            out.push_str(&frac);
-        }
+        out.push_str(&body);
         if out.len() > MAX_OUTPUT_BYTES {
             return Err("too large");
         }
@@ -83,6 +85,9 @@ impl ModelNumeric {
 pub fn valid_canonical(m: &ModelNumeric) -> bool {
     if m.digits.len() > i16::MAX as usize || m.dscale > i16::MAX as u16 {
         return false;
+    }
+    if m.digits.is_empty() {
+        return m.sign == Sign::Pos && m.weight == 0;
     }
     if let Some(&first) = m.digits.first() {
         if first == 0 || first > 9999 {

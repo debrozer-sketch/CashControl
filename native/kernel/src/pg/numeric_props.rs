@@ -25,12 +25,11 @@ fn legacy_decode_numeric(b: &[u8]) -> String {
             0
         }
     };
-    let zero = nd == 0 || (0..nd).all(|i| digit(i) == 0);
     let mut s = String::new();
-    if sign == 0x4000 && !zero {
+    if sign == 0x4000 {
         s.push('-');
     }
-    if weight < 0 || zero {
+    if weight < 0 {
         s.push('0');
     } else {
         for i in 0..=weight {
@@ -77,13 +76,13 @@ proptest! {
             }
         }
         let m = ModelNumeric { sign, weight, dscale, digits };
-        prop_assume!(valid_canonical(&m));
-        prop_assume!(dscale <= 10);
         let bytes = m.encode();
-        let got = decode_numeric(&bytes).expect("canonical numeric must decode");
+        let got = decode_numeric(&bytes).expect("model numeric must decode");
         let expected = m.format_model().expect("model must format");
         prop_assert_eq!(&got, &expected);
-        prop_assert_eq!(&got, &legacy_decode_numeric(&bytes));
+        if valid_canonical(&m) {
+            prop_assert_eq!(&got, &legacy_decode_numeric(&bytes));
+        }
         prop_assert!(!got.starts_with("-0") || got.starts_with("-0."));
         if dscale == 0 {
             prop_assert!(!got.contains('.'));
@@ -144,4 +143,29 @@ fn regress_trailing_bytes_rejected() {
     let mut b = m.encode();
     b.push(0);
     assert_eq!(decode_numeric(&b), Err(NumericError::InvalidLength));
+}
+
+#[test]
+fn regress_hidden_digits_do_not_leak_sign() {
+    let neg_scale0 = ModelNumeric { sign: Sign::Neg, weight: -1, dscale: 0, digits: vec![1] };
+    let pos_scale0 = ModelNumeric { sign: Sign::Pos, weight: -1, dscale: 0, digits: vec![1] };
+    assert_eq!(decode_numeric(&neg_scale0.encode()).unwrap(), "0");
+    assert_eq!(decode_numeric(&pos_scale0.encode()).unwrap(), "0");
+
+    let neg_scale2 = ModelNumeric { sign: Sign::Neg, weight: -1, dscale: 2, digits: vec![1] };
+    let pos_scale2 = ModelNumeric { sign: Sign::Pos, weight: -1, dscale: 2, digits: vec![1] };
+    assert_eq!(decode_numeric(&neg_scale2.encode()).unwrap(), "0.00");
+    assert_eq!(decode_numeric(&pos_scale2.encode()).unwrap(), "0.00");
+}
+
+#[test]
+fn regress_special_sign_codes_format() {
+    for (raw, expected) in [(0xC000u16, "NaN"), (0xD000, "Infinity"), (0xF000, "-Infinity")] {
+        let mut b = Vec::new();
+        b.extend(0i16.to_be_bytes());
+        b.extend(0i16.to_be_bytes());
+        b.extend(raw.to_be_bytes());
+        b.extend(0i16.to_be_bytes());
+        assert_eq!(decode_numeric(&b).unwrap(), expected);
+    }
 }
