@@ -85,7 +85,18 @@ fn regress_garbage_is_error() {
     assert!(matches!(Version::parse(""), Err(VersionError::Empty)));
     assert!(matches!(Version::parse("v4.1.0"), Err(VersionError::BadNumber(_))));
     assert!(matches!(Version::parse("1.2.3.4"), Err(VersionError::TooManyComponents)));
-    assert!(matches!(Version::parse("4.0.0-rc01"), Err(VersionError::BadPrerelease(_))));
+    assert!(matches!(Version::parse("4.0.0-01"), Err(VersionError::BadPrerelease(_))));
+}
+
+#[test]
+fn regress_alphanumeric_prerelease_with_leading_zero_is_valid() {
+    let rc01 = Version::parse("4.0.0-rc01").unwrap();
+    assert_eq!(rc01.to_string(), "4.0.0-rc01");
+    assert_eq!(Version::parse(&rc01.to_string()).unwrap(), rc01);
+    let rc1 = Version::parse("4.0.0-rc1").unwrap();
+    let rel = Version::parse("4.0.0").unwrap();
+    assert!(rc01 < rel);
+    assert!(rc1 < rel);
 }
 
 #[test]

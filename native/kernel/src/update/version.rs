@@ -41,21 +41,6 @@ fn is_pre_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-fn has_leading_zero_digits(s: &str) -> bool {
-    let mut bytes = s.bytes().peekable();
-    let mut prev_digit = false;
-    while let Some(c) = bytes.next() {
-        if c == b'0'
-            && !prev_digit
-            && matches!(bytes.peek(), Some(b) if b.is_ascii_digit())
-        {
-            return true;
-        }
-        prev_digit = c.is_ascii_digit();
-    }
-    false
-}
-
 fn parse_ids(raw: &str, what: &str) -> Result<Vec<String>, VersionError> {
     if raw.is_empty() {
         return Err(if what == "pre" {
@@ -73,7 +58,7 @@ fn parse_ids(raw: &str, what: &str) -> Result<Vec<String>, VersionError> {
                 VersionError::BadBuild(id.clone())
             });
         }
-        if what == "pre" && has_leading_zero_digits(id) {
+        if what == "pre" && is_numeric_id(id) && id.len() > 1 && id.starts_with('0') {
             return Err(VersionError::BadPrerelease(id.clone()));
         }
     }
