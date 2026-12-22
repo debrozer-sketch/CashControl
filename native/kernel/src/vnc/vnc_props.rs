@@ -33,7 +33,7 @@ mod tests {
             seed in any::<u64>(),
             count in 0usize..=4,
         ) {
-            let mut buf: Vec<u8> = (0..(w as usize * h as usize * 4)).map(|i| (i as u8).wrapping_mul(7)).collect();
+            let buf: Vec<u8> = (0..(w as usize * h as usize * 4)).map(|i| (i as u8).wrapping_mul(7)).collect();
             let mut rng = seed;
             let mut patches = Vec::new();
             for _ in 0..count {
