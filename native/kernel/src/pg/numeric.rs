@@ -1,7 +1,21 @@
 use super::wire;
 
+/// Верхний предел оценки размера отформатированного numeric в байтах.
+///
+/// # Contracts
+/// - Requires: константа, предусловий нет.
+/// - Ensures: при оценке длины больше этого значения форматирование
+///   возвращает [`NumericError::OutputTooLarge`].
+/// - Errors: не применимо.
 pub const MAX_OUTPUT_BYTES: usize = 65_536;
 
+/// Знак и специальное значение PostgreSQL `numeric`.
+///
+/// # Contracts
+/// - Requires: значения конструируются парсером [`NumericView::parse`].
+/// - Ensures: `Pos`/`Neg` — обычные числа, `NaN`, `Infinity`, `NegInfinity` —
+///   специальные коды wire-формата.
+/// - Errors: не применимо.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sign {
     Pos,
@@ -11,6 +25,13 @@ pub enum Sign {
     NegInfinity,
 }
 
+/// Ошибка разбора или форматирования PostgreSQL `numeric`.
+///
+/// # Contracts
+/// - Requires: нет, формируется валидатором.
+/// - Ensures: вариант кодирует конкретное нарушение wire-формата или лимита
+///   вывода.
+/// - Errors: не применимо (это тип ошибки).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumericError {
     TooShort,
@@ -40,6 +61,13 @@ impl std::fmt::Display for NumericError {
 
 impl std::error::Error for NumericError {}
 
+/// Валидированное представление PostgreSQL `numeric` без аллокаций.
+///
+/// # Contracts
+/// - Requires: создаётся только через [`NumericView::parse`]; поля приватные.
+/// - Ensures: `digits` содержит `nd` big-endian `u16`-разрядов, каждый
+///   в `0..=9999`; `dscale` неотрицателен (для специальных значений 0).
+/// - Errors: не применимо.
 #[derive(Debug, Clone, Copy)]
 pub struct NumericView<'a> {
     sign: Sign,
@@ -49,6 +77,24 @@ pub struct NumericView<'a> {
 }
 
 impl<'a> NumericView<'a> {
+    /// Разбирает и валидирует PostgreSQL `numeric` wire-формат.
+    ///
+    /// Wire-формат: `ndigits: i16`, `weight: i16`, `sign: u16`,
+    /// `dscale: i16`, затем `ndigits` big-endian `u16`-разрядов по основанию
+    /// 10000. Реализация требует `b.len() >= 8`; для кодов знаков
+    /// `0xC000`/`0xD000`/`0xF000` немедленно возвращает `NaN`/`Infinity`/
+    /// `-Infinity` без проверки `ndigits`, длины и `dscale`. Для обычных
+    /// знаков (`0x0000` Pos, `0x4000` Neg): `ndigits >= 0`,
+    /// `b.len() == 8 + 2 * ndigits`, `dscale >= 0`, каждый разряд `<= 9999`.
+    ///
+    /// # Contracts
+    /// - Requires: произвольный срез `b`.
+    /// - Ensures: при `Ok` возвращён `NumericView` с валидированными полями;
+    ///   для специальных значений `weight == 0`, `dscale == 0`, `digits` пуст.
+    /// - Errors: `TooShort` при `b.len() < 8`; `InvalidSign` при неизвестном
+    ///   коде знака; `InvalidLength` при `ndigits < 0` или несовпадении длины;
+    ///   `NegativeDscale` при `dscale < 0`; `InvalidDigit` при разряде
+    ///   `> 9999`.
     pub fn parse(b: &'a [u8]) -> Result<Self, NumericError> {
         if b.len() < 8 {
             return Err(NumericError::TooShort);
@@ -110,6 +156,21 @@ impl<'a> NumericView<'a> {
         }
     }
 
+    /// Форматирует валидированное значение в десятичную строку.
+    ///
+    /// Специальные значения дают `"NaN"`, `"Infinity"`, `"-Infinity"`.
+    /// Обычные: целая часть по группам веса (при `weight < 0` или пустых
+    /// разрядах — `"0"`), затем при `dscale > 0` точка и ровно `dscale`
+    /// дробных цифр. Знак `-` подавляется, если отображаемая часть состоит
+    /// только из нулей и точки (отрицательный ноль печатается как `0`/`0.00`).
+    ///
+    /// # Contracts
+    /// - Requires: `self` получен из [`NumericView::parse`].
+    /// - Ensures: при `Ok` строка имеет ровно `dscale` цифр после точки (если
+    ///   `dscale > 0`), не содержит `-` для отображаемого нуля и всегда
+    ///   непуста; длина не превышает `MAX_OUTPUT_BYTES`.
+    /// - Errors: `OutputTooLarge { estimated }`, если оценка длины вывода
+    ///   (`1 + целая часть + точка + dscale`) больше `MAX_OUTPUT_BYTES`.
     pub fn format(&self) -> Result<String, NumericError> {
         use std::fmt::Write as _;
         match self.sign {
@@ -172,6 +233,14 @@ impl<'a> NumericView<'a> {
     }
 }
 
+/// Разбирает и форматирует PostgreSQL `numeric` за один вызов.
+///
+/// # Contracts
+/// - Requires: произвольный срез `b`.
+/// - Ensures: при `Ok` результат эквивалентен
+///   `NumericView::parse(b)?.format()?`.
+/// - Errors: все варианты [`NumericError`] из [`NumericView::parse`] и
+///   [`NumericView::format`].
 pub fn decode_numeric(b: &[u8]) -> Result<String, NumericError> {
     NumericView::parse(b)?.format()
 }

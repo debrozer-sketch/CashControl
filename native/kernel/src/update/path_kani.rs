@@ -3,6 +3,7 @@
 use super::path::SafeRelPath;
 
 #[kani::proof]
+#[kani::unwind(24)]
 fn proof_safe_rel_path_invariants() {
     const MAX: usize = 16;
     let buf: [u8; MAX] = kani::any();

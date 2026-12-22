@@ -2,6 +2,16 @@ use proptest::prelude::*;
 
 use super::path::{PathError, SafeRelPath};
 
+fn is_reserved_windows_base(seg: &str) -> bool {
+    let base = seg.split('.').next().unwrap_or(seg).to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    )
+}
+
 proptest! {
     #[test]
     fn prop_parse_never_panics(s in any::<String>()) {
@@ -20,6 +30,9 @@ proptest! {
                 prop_assert!(s != "." && s != "..");
                 prop_assert!(!s.ends_with('.') && !s.ends_with(' '));
                 prop_assert!(!s.contains('/') && !s.contains('\\'));
+                prop_assert!(!s.chars().any(|c| c.is_control()));
+                prop_assert!(!s.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')));
+                prop_assert!(!is_reserved_windows_base(s));
             }
         }
     }
@@ -50,6 +63,34 @@ fn regress_rejects_windows_traps() {
     ] {
         assert!(SafeRelPath::parse(bad).is_err(), "должен быть отклонён: {bad:?}");
     }
+}
+
+#[test]
+fn regress_reserved_windows_names_rejected() {
+    for bad in [
+        "CON", "nul.txt", "COM1.log", "aux", "PRN.bin", "lpt9.dat", "dir/CON/file.txt",
+    ] {
+        assert!(
+            matches!(SafeRelPath::parse(bad), Err(PathError::ReservedName(_))),
+            "должно быть зарезервированное имя: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn regress_illegal_chars_and_controls_rejected() {
+    for bad in ["a<b", "a>b", "a:b", "a\"b", "a|b", "a?b", "a*b", "a\u{0000}b", "a\u{0001}b", "a\tb", "a\u{007f}b"] {
+        assert!(
+            matches!(SafeRelPath::parse(bad), Err(PathError::IllegalChar(_))),
+            "должен быть недопустимый символ: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn regress_accepts_cyrillic_printable() {
+    let p = SafeRelPath::parse("папка/файл.txt").unwrap();
+    assert_eq!(p.segments(), &["папка".to_string(), "файл.txt".to_string()]);
 }
 
 #[test]

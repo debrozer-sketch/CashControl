@@ -12,6 +12,13 @@ pub use numeric::{decode_numeric, NumericError, NumericView};
 
 use std::fmt;
 
+/// Ошибка bounds-checked чтения wire-примитивов.
+///
+/// # Contracts
+/// - Requires: нет, значение формируется только функциями [`wire`].
+/// - Ensures: `TooShort` хранит требуемый и фактический размер в байтах;
+///   `Invalid` хранит статическое описание нарушения.
+/// - Errors: не применимо (это тип ошибки).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
     TooShort { expected: usize, got: usize },

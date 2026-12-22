@@ -3,6 +3,9 @@
 use super::ScpWire;
 
 #[kani::proof]
+// 12-байтовый вход из апострофов экранируется до 50 байт: запас на цикл
+// обхода кавычек с раскрытием 4x.
+#[kani::unwind(64)]
 fn proof_quote_roundtrip_and_safe() {
     const MAX: usize = 12;
     let buf: [u8; MAX] = kani::any();

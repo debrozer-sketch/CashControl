@@ -53,10 +53,100 @@ fn legacy_decode_numeric(b: &[u8]) -> String {
     s
 }
 
+fn append_four_zeros(unsigned: &str) -> String {
+    let mut s = String::with_capacity(unsigned.len() + 4);
+    s.push_str(unsigned);
+    s.push_str("0000");
+    let trimmed = s.trim_start_matches('0');
+    if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 proptest! {
     #[test]
     fn prop_never_panics_on_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..80)) {
         let _ = decode_numeric(&bytes);
+    }
+
+    #[test]
+    fn prop_metamorphic_sign_flip(
+        weight in 0i16..=2,
+        dscale in 0u16..=4,
+        first in 1u16..=9999,
+        rest in proptest::collection::vec(0u16..=9999, 0..=2),
+    ) {
+        let max_groups = weight as usize + 1;
+        let mut digits = vec![first];
+        let extra = rest.len().min(max_groups.saturating_sub(1));
+        for &d in rest.iter().take(extra) {
+            digits.push(d);
+        }
+        let pos = ModelNumeric { sign: Sign::Pos, weight, dscale, digits: digits.clone() };
+        let neg = ModelNumeric { sign: Sign::Neg, weight, dscale, digits };
+        prop_assert!(valid_canonical(&pos));
+        prop_assert!(valid_canonical(&neg));
+        let pos_s = decode_numeric(&pos.encode()).expect("pos must decode");
+        let neg_s = decode_numeric(&neg.encode()).expect("neg must decode");
+        prop_assert!(!pos_s.starts_with('-'));
+        prop_assert!(!pos_s.chars().all(|c| c == '0' || c == '.'));
+        prop_assert_eq!(&neg_s, &format!("-{pos_s}"));
+        prop_assert_eq!(neg_s.trim_start_matches('-'), pos_s.as_str());
+    }
+
+    #[test]
+    fn prop_metamorphic_weight_shift(
+        weight in -2i16..=2,
+        sign in prop_oneof![Just(Sign::Pos), Just(Sign::Neg)],
+        first in 1u16..=9999,
+        rest in proptest::collection::vec(0u16..=9999, 0..=2),
+    ) {
+        let max_extra = weight.max(0) as usize;
+        let mut digits = vec![first];
+        for &d in rest.iter().take(max_extra.min(2)) {
+            digits.push(d);
+        }
+        let m = ModelNumeric { sign, weight, dscale: 0, digits };
+        prop_assume!(valid_canonical(&m));
+        let shifted = ModelNumeric {
+            sign: m.sign,
+            weight: m.weight + 1,
+            dscale: 0,
+            digits: m.digits.clone(),
+        };
+        prop_assert!(valid_canonical(&shifted));
+        let base = decode_numeric(&m.encode()).expect("base must decode");
+        let got = decode_numeric(&shifted.encode()).expect("shifted must decode");
+        let negative = base.starts_with('-');
+        let unsigned = base.trim_start_matches('-');
+        let multiplied = append_four_zeros(unsigned);
+        let expected = if negative {
+            format!("-{multiplied}")
+        } else {
+            multiplied
+        };
+        prop_assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn prop_metamorphic_dscale_zeros(
+        d in 1u16..=9999,
+        k in 1u16..=4,
+        sign in prop_oneof![Just(Sign::Pos), Just(Sign::Neg)],
+    ) {
+        let m = ModelNumeric { sign, weight: 0, dscale: k, digits: vec![d] };
+        prop_assert!(valid_canonical(&m));
+        let got = decode_numeric(&m.encode()).expect("must decode");
+        let base = d.to_string();
+        let suffix = "0".repeat(k as usize);
+        let expected = if sign == Sign::Neg {
+            format!("-{base}.{suffix}")
+        } else {
+            format!("{base}.{suffix}")
+        };
+        prop_assert_eq!(got, expected);
     }
 
     #[test]

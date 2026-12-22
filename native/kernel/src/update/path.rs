@@ -1,8 +1,30 @@
+/// Проверенный относительный путь по лексической политике Windows.
+///
+/// Проверка не зависит от `std::path` и ОС и не обращается к файловой
+/// системе. Отклоняются: пустой путь, абсолютные пути (ведущий `/` или `\`),
+/// пустые сегменты, `.` и `..`, сегменты с точкой или пробелом в конце,
+/// зарезервированные имена устройств Windows до первой точки без учёта
+/// регистра (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`),
+/// управляющие символы и `<>:"|?*`. Прочие печатные не-ASCII символы
+/// допустимы. Разделители сегментов — `/` и `\`.
+///
+/// # Contracts
+/// - Requires: создаётся через [`SafeRelPath::parse`].
+/// - Ensures: `segments()` непуст; каждый сегмент непуст, не `.`/`..`, не
+///   содержит `/`, `\`, управляющих символов и `<>:"|?*`, не оканчивается
+///   точкой или пробелом, не является зарезервированным именем Windows.
+/// - Errors: не применимо.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SafeRelPath {
     segments: Vec<String>,
 }
 
+/// Ошибка лексической проверки относительного пути.
+///
+/// # Contracts
+/// - Requires: нет, формируется [`SafeRelPath::parse`].
+/// - Ensures: вариант кодирует конкретное нарушение политики пути.
+/// - Errors: не применимо (это тип ошибки).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathError {
     Empty,
@@ -41,6 +63,21 @@ fn reserved_name(seg: &str) -> bool {
 }
 
 impl SafeRelPath {
+    /// Разбирает относительный путь по лексической политике Windows.
+    ///
+    /// Путь делится по `/` и `\`. Проверки идут в порядке: `Empty`,
+    /// `Absolute` (ведущий `/` или `\`), затем для каждого сегмента
+    /// `EmptySegment`, `Traversal` (`.`, `..`), `TrailingDotOrSpace`,
+    /// `ReservedName` (база до первой точки без учёта регистра), `IllegalChar`
+    /// (управляющие символы и `<>:"|?*`). Файловая система не проверяется;
+    /// путь не нормализуется.
+    ///
+    /// # Contracts
+    /// - Requires: произвольная строка `rel`.
+    /// - Ensures: при `Ok` все постусловия [`SafeRelPath`] выполнены;
+    ///   `segments().join("/")` соответствует входу (с заменой `\` на `/`).
+    /// - Errors: `Empty`, `EmptySegment`, `Absolute`, `Traversal`,
+    ///   `TrailingDotOrSpace`, `ReservedName(String)`, `IllegalChar(char)`.
     pub fn parse(rel: &str) -> Result<Self, PathError> {
         if rel.is_empty() {
             return Err(PathError::Empty);
@@ -75,6 +112,12 @@ impl SafeRelPath {
         Ok(Self { segments })
     }
 
+    /// Возвращает проверенные сегменты пути в исходном порядке.
+    ///
+    /// # Contracts
+    /// - Requires: `self` получен из [`SafeRelPath::parse`].
+    /// - Ensures: срез непуст и каждый элемент удовлетворяет политике пути.
+    /// - Errors: не возвращает ошибок.
     pub fn segments(&self) -> &[String] {
         &self.segments
     }

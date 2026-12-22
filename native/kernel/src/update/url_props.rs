@@ -1,4 +1,79 @@
+use proptest::prelude::*;
+
 use super::url::{join_source, resolve_item_url, UrlError};
+
+fn bounded_string() -> impl Strategy<Value = String> {
+    proptest::collection::vec(any::<char>(), 0..=64).prop_map(|v| v.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn prop_join_source_never_panics(base in bounded_string(), rel in bounded_string()) {
+        let _ = join_source(&base, &rel);
+    }
+
+    #[test]
+    fn prop_resolve_item_url_never_panics(base in bounded_string(), url in bounded_string()) {
+        let _ = resolve_item_url(&base, &url);
+    }
+
+    #[test]
+    fn prop_join_source_rejects_absolute(
+        base in bounded_string(),
+        prefix in prop_oneof![Just("/"), Just("\\"), Just("C:"), Just("z:")],
+        tail in bounded_string(),
+    ) {
+        let rel = format!("{prefix}{tail}");
+        prop_assert_eq!(join_source(&base, &rel), Err(UrlError::AbsoluteRel));
+    }
+
+    #[test]
+    fn prop_resolve_item_url_rejects_unc(
+        base in bounded_string(),
+        prefix in prop_oneof![Just("\\\\"), Just("//")],
+        tail in bounded_string(),
+    ) {
+        let url = format!("{prefix}{tail}");
+        prop_assert_eq!(resolve_item_url(&base, &url), Err(UrlError::Unc));
+    }
+
+    #[test]
+    fn prop_resolve_item_url_rejects_unsupported_scheme(
+        base in bounded_string(),
+        prefix in prop_oneof![
+            Just("file://"),
+            Just("ftp://"),
+            Just("data:"),
+            Just("javascript:")
+        ],
+        tail in bounded_string(),
+    ) {
+        let url = format!("{prefix}{tail}");
+        prop_assert_eq!(resolve_item_url(&base, &url), Err(UrlError::UnsupportedScheme));
+    }
+
+    #[test]
+    fn prop_resolve_item_url_rejects_https_downgrade(
+        tail in bounded_string(),
+    ) {
+        let url = format!("http://{tail}");
+        prop_assert_eq!(
+            resolve_item_url("https://ex.com/upd/manifest.json", &url),
+            Err(UrlError::HttpDowngrade)
+        );
+    }
+
+    #[test]
+    fn prop_resolve_item_url_accepts_http_and_https(
+        base in bounded_string(),
+        prefix in prop_oneof![Just("http://"), Just("https://")],
+        tail in bounded_string(),
+    ) {
+        prop_assume!(!base.trim().starts_with("https://") || !prefix.starts_with("http://"));
+        let url = format!("{prefix}{tail}");
+        prop_assert_eq!(resolve_item_url(&base, &url), Ok(url.trim().to_string()));
+    }
+}
 
 #[test]
 fn regress_url_policy() {

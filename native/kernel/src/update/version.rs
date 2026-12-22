@@ -1,6 +1,26 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+/// Версия в подмножестве SemVer 2.0.0.
+///
+/// Поддерживается 1..=3 числовых компонентов ядра (недостающие равны 0),
+/// опциональный prerelease из разделённых точками непустых
+/// буквенно-цифровых/дефисных идентификаторов (числовые без ведущих нулей,
+/// буквенно-цифровые вроде `rc01` допустимы) и build-метаданные.
+///
+/// `Ord`/`PartialOrd`: сравнение по ядру (major, minor, patch), затем
+/// prerelease: релиз больше prerelease; числовые идентификаторы сравниваются
+/// по длине и затем лексикографически, буквенно-цифровые — лексикографически,
+/// числовой меньше буквенно-цифрового, при равном префиксе короче меньше.
+/// Build-метаданные сохраняются в [`Display`](fmt::Display), но игнорируются
+/// в `Ord`/`Eq`. `Display` печатает ровно `major.minor.patch` с `-pre` и
+/// `+build` при наличии.
+///
+/// # Contracts
+/// - Requires: конструируется через [`Version::parse`].
+/// - Ensures: поля `major`/`minor`/`patch` валидны, `pre`/`build` состоят из
+///   допустимых идентификаторов.
+/// - Errors: не применимо.
 #[derive(Debug, Clone)]
 pub struct Version {
     pub major: u64,
@@ -10,6 +30,13 @@ pub struct Version {
     build: Vec<String>,
 }
 
+/// Ошибка разбора версии.
+///
+/// # Contracts
+/// - Requires: нет, формируется [`Version::parse`].
+/// - Ensures: вариант кодирует пустой ввод, лишние компоненты ядра,
+///   некорректный номер, prerelease или build.
+/// - Errors: не применимо (это тип ошибки).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionError {
     Empty,
@@ -66,6 +93,26 @@ fn parse_ids(raw: &str, what: &str) -> Result<Vec<String>, VersionError> {
 }
 
 impl Version {
+    /// Разбирает версию в подмножестве SemVer 2.0.0.
+    ///
+    /// Вход обрезается по краям (`trim`). Пустой вход -> `Empty`. Сначала
+    /// отделяется build после первого `+` (пустой или с пустыми
+    /// идентификаторами -> `BadBuild`), затем prerelease после первого `-` в
+    /// оставшейся части (пустой или с пустыми идентификаторами ->
+    /// `BadPrerelease`). Идентификатор prerelease/build: непустой, только
+    /// ASCII alnum и `-`; для prerelease чисто числовой идентификатор длиннее
+    /// одного символа не может начинаться с `0` (`01` запрещён, `rc01`
+    /// допустим). Ядро: 1..=3 компонента через `.`; пустой или нечисловой
+    /// компонент -> `BadNumber`; переполнение `u64` -> `BadNumber`; больше 3
+    /// компонентов -> `TooManyComponents`; недостающие компоненты = 0.
+    ///
+    /// # Contracts
+    /// - Requires: произвольная строка `v`.
+    /// - Ensures: при `Ok` получена валидированная `Version`; для валидного
+    ///   входа `parse(v.to_string()) == Ok(v)` (с точностью до нормализации
+    ///   недостающих компонентов и пробелов).
+    /// - Errors: `Empty`, `TooManyComponents`, `BadNumber(String)`,
+    ///   `BadPrerelease(String)`, `BadBuild(String)`.
     pub fn parse(v: &str) -> Result<Self, VersionError> {
         let s = v.trim();
         if s.is_empty() {
@@ -107,6 +154,7 @@ impl Version {
     }
 }
 
+/// Лексикографический порядок по ядру и prerelease; build игнорируется.
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
         (self.major, self.minor, self.patch)
@@ -115,12 +163,14 @@ impl Ord for Version {
     }
 }
 
+/// Согласован с `Ord`: всегда возвращает `Some`.
 impl PartialOrd for Version {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
+/// Равенство по `Ord::cmp`: build-метаданные не учитываются.
 impl PartialEq for Version {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
@@ -153,6 +203,7 @@ fn compare_pre(a: &[String], b: &[String]) -> Ordering {
     }
 }
 
+/// Выводит `major.minor.patch`, затем `-pre` и `+build` при наличии.
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
@@ -166,6 +217,14 @@ impl fmt::Display for Version {
     }
 }
 
+/// Проверяет, является ли `next` понижением относительно `cur`.
+///
+/// # Contracts
+/// - Requires: любые валидированные версии `cur` и `next`.
+/// - Ensures: результат равен `next < cur` согласно `Ord` (build-метаданные
+///   игнорируются, релиз не понижение относительно prerelease той же версии
+///   ядра).
+/// - Errors: не возвращает ошибок.
 pub fn is_downgrade(cur: &Version, next: &Version) -> bool {
     next < cur
 }
