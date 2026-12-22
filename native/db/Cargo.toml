@@ -11,3 +11,4 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 chrono = "0.4"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 uuid = "1"
+cc-kernel = { path = "../kernel" }

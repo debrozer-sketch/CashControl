@@ -36,68 +36,12 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn be_i16(b: &[u8]) -> i16 {
-    i16::from_be_bytes([b[0], b[1]])
-}
-fn be_i32(b: &[u8]) -> i32 {
-    i32::from_be_bytes([b[0], b[1], b[2], b[3]])
-}
-fn be_i64(b: &[u8]) -> i64 {
-    i64::from_be_bytes(b[..8].try_into().unwrap())
-}
-
 fn pg_epoch() -> NaiveDate {
     NaiveDate::from_ymd_opt(2000, 1, 1).unwrap()
 }
 
 pub fn decode_numeric(b: &[u8]) -> String {
-    if b.len() < 8 {
-        return String::new();
-    }
-    let nd = be_i16(&b[0..2]) as i32;
-    let weight = be_i16(&b[2..4]) as i32;
-    let sign = u16::from_be_bytes([b[4], b[5]]);
-    let dscale = be_i16(&b[6..8]).max(0) as usize;
-    match sign {
-        0xC000 => return "NaN".into(),
-        0xD000 => return "Infinity".into(),
-        0xF000 => return "-Infinity".into(),
-        _ => {}
-    }
-    let digit = |i: i32| -> u16 {
-        if i >= 0 && i < nd {
-            let o = 8 + (i as usize) * 2;
-            u16::from_be_bytes([b[o], b[o + 1]])
-        } else {
-            0
-        }
-    };
-    let mut s = String::new();
-    if sign == 0x4000 {
-        s.push('-');
-    }
-    if weight < 0 {
-        s.push('0');
-    } else {
-        for i in 0..=weight {
-            if i == 0 {
-                s.push_str(&digit(i).to_string());
-            } else {
-                s.push_str(&format!("{:04}", digit(i)));
-            }
-        }
-    }
-    if dscale > 0 {
-        s.push('.');
-        let mut frac = String::new();
-        let mut i = weight + 1;
-        while frac.len() < dscale {
-            frac.push_str(&format!("{:04}", digit(i)));
-            i += 1;
-        }
-        s.push_str(&frac[..dscale]);
-    }
-    s
+    cc_kernel::pg::decode_numeric(b).unwrap_or_default()
 }
 
 fn text_or_bytes(raw: &[u8]) -> CellValue {
@@ -130,10 +74,11 @@ fn fmt_str(v: &CellValue) -> String {
     }
 }
 
-fn interval_text(b: &[u8]) -> String {
-    let micros = be_i64(&b[0..8]);
-    let days = be_i32(&b[8..12]);
-    let months = be_i32(&b[12..16]);
+fn interval_text(b: &[u8]) -> Result<String, cc_kernel::pg::WireError> {
+    use cc_kernel::pg::wire;
+    let micros = wire::i64(wire::slice(b, 0, 8)?)?;
+    let days = wire::i32(wire::slice(b, 8, 4)?)?;
+    let months = wire::i32(wire::slice(b, 12, 4)?)?;
     let mut parts = vec![];
     let (y, m) = (months / 12, months % 12);
     if y != 0 {
@@ -150,7 +95,7 @@ fn interval_text(b: &[u8]) -> String {
     }
     if micros != 0 || parts.is_empty() {
         let neg = micros < 0;
-        let a = micros.abs();
+        let a = micros.unsigned_abs();
         let (h, rem) = (a / 3_600_000_000, a % 3_600_000_000);
         let (mi, rem) = (rem / 60_000_000, rem % 60_000_000);
         let (s, us) = (rem / 1_000_000, rem % 1_000_000);
@@ -160,36 +105,55 @@ fn interval_text(b: &[u8]) -> String {
         }
         parts.push(t);
     }
-    parts.join(" ")
+    Ok(parts.join(" "))
 }
 
-fn decode_array(raw: &[u8]) -> CellValue {
+fn decode_array(raw: &[u8]) -> Result<CellValue, cc_kernel::pg::WireError> {
+    use cc_kernel::pg::wire;
+    use cc_kernel::pg::WireError;
     if raw.len() < 12 {
-        return CellValue::Json(serde_json::Value::Array(vec![]));
+        return Ok(CellValue::Json(serde_json::Value::Array(vec![])));
     }
-    let ndim = be_i32(&raw[0..4]) as usize;
-    let elem_oid = u32::from_be_bytes(raw[8..12].try_into().unwrap());
+    let ndim = wire::i32(wire::slice(raw, 0, 4)?)?;
+    if ndim < 0 {
+        return Err(WireError::Invalid("array ndim"));
+    }
+    let elem_oid = wire::u32(wire::slice(raw, 8, 4)?)?;
     let elem_ty = Type::from_oid(elem_oid);
-    let mut pos = 12;
-    let mut dims = vec![];
-    for _ in 0..ndim {
-        dims.push(be_i32(&raw[pos..pos + 4]).max(0) as usize);
-        pos += 8;
+    let mut pos = 12usize;
+    let mut dims = Vec::new();
+    for _ in 0..ndim as usize {
+        let d = wire::i32(wire::slice(raw, pos, 4)?)?;
+        pos = pos.checked_add(8).ok_or(WireError::Invalid("array pos"))?;
+        if pos > raw.len() {
+            return Err(WireError::Invalid("array dims"));
+        }
+        dims.push(d.max(0) as usize);
     }
-    fn build(raw: &[u8], pos: &mut usize, dims: &[usize], ty: &Option<Type>) -> serde_json::Value {
+    if dims.is_empty() {
+        return Ok(CellValue::Json(serde_json::Value::Array(vec![])));
+    }
+    fn build(
+        raw: &[u8],
+        pos: &mut usize,
+        dims: &[usize],
+        ty: &Option<Type>,
+    ) -> Result<serde_json::Value, cc_kernel::pg::WireError> {
+        use cc_kernel::pg::wire;
+        use cc_kernel::pg::WireError;
         let mut out = Vec::with_capacity(dims[0]);
         for _ in 0..dims[0] {
             if dims.len() > 1 {
-                out.push(build(raw, pos, &dims[1..], ty));
+                out.push(build(raw, pos, &dims[1..], ty)?);
             } else {
-                let len = be_i32(&raw[*pos..*pos + 4]);
-                *pos += 4;
+                let len = wire::i32(wire::slice(raw, *pos, 4)?)?;
+                *pos = (*pos).checked_add(4).ok_or(WireError::Invalid("array len"))?;
                 if len < 0 {
                     out.push(serde_json::Value::Null);
                 } else {
                     let l = len as usize;
-                    let el = &raw[*pos..*pos + l];
-                    *pos += l;
+                    let el = wire::slice(raw, *pos, l)?;
+                    *pos = (*pos).checked_add(l).ok_or(WireError::Invalid("array body"))?;
                     out.push(match ty {
                         Some(t) => to_json(decode(t, el)),
                         None => to_json(text_or_bytes(el)),
@@ -197,48 +161,51 @@ fn decode_array(raw: &[u8]) -> CellValue {
                 }
             }
         }
-        serde_json::Value::Array(out)
+        Ok(serde_json::Value::Array(out))
     }
-    if ndim == 0 {
-        return CellValue::Json(serde_json::Value::Array(vec![]));
-    }
-    CellValue::Json(build(raw, &mut pos, &dims, &elem_ty))
+    let value = build(raw, &mut pos, &dims, &elem_ty)?;
+    Ok(CellValue::Json(value))
 }
 
 pub fn decode(ty: &Type, raw: &[u8]) -> CellValue {
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_inner(ty, raw)));
-    r.unwrap_or_else(|_| text_or_bytes(raw))
+    decode_inner(ty, raw).unwrap_or_else(|_| text_or_bytes(raw))
 }
 
-fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
+fn decode_inner(ty: &Type, raw: &[u8]) -> Result<CellValue, cc_kernel::pg::WireError> {
+    use cc_kernel::pg::wire;
+    use cc_kernel::pg::WireError;
     if let PgKind::Array(_) = ty.kind() {
         return decode_array(raw);
     }
     if let PgKind::Domain(inner) = ty.kind() {
-        return decode(inner, raw);
+        return Ok(decode(inner, raw));
     }
     if let PgKind::Enum(_) = ty.kind() {
-        return text_or_bytes(raw);
+        return Ok(text_or_bytes(raw));
     }
-    match *ty {
-        Type::BOOL => CellValue::Bool(raw[0] != 0),
-        Type::INT2 => CellValue::Int(be_i16(raw) as i64),
-        Type::INT4 => CellValue::Int(be_i32(raw) as i64),
-        Type::INT8 => CellValue::Int(be_i64(raw)),
-        Type::OID => CellValue::Int(u32::from_be_bytes(raw[..4].try_into().unwrap()) as i64),
+    let cell = match *ty {
+        Type::BOOL => CellValue::Bool(wire::u8(raw)? != 0),
+        Type::INT2 => CellValue::Int(wire::i16(raw)? as i64),
+        Type::INT4 => CellValue::Int(wire::i32(raw)? as i64),
+        Type::INT8 => CellValue::Int(wire::i64(raw)?),
+        Type::OID => CellValue::Int(wire::u32(raw)? as i64),
         Type::FLOAT4 => {
-            let f = f32::from_be_bytes(raw[..4].try_into().unwrap());
-                        CellValue::Float(f.to_string().parse::<f64>().unwrap_or(f as f64))
+            let f = wire::f32(raw)?;
+            CellValue::Float(f.to_string().parse::<f64>().unwrap_or(f as f64))
         }
-        Type::FLOAT8 => CellValue::Float(f64::from_be_bytes(raw[..8].try_into().unwrap())),
-        Type::NUMERIC => CellValue::Decimal(decode_numeric(raw)),
+        Type::FLOAT8 => CellValue::Float(wire::f64(raw)?),
+        Type::NUMERIC => match cc_kernel::pg::decode_numeric(raw) {
+            Ok(s) => CellValue::Decimal(s),
+            Err(_) => return Err(WireError::Invalid("numeric")),
+        },
         Type::MONEY => {
-            let c = be_i64(raw);
+            let c = wire::i64(raw)?;
+            let a = c.unsigned_abs();
             CellValue::Text(format!(
                 "{}{}.{:02}",
                 if c < 0 { "-" } else { "" },
-                c.abs() / 100,
-                c.abs() % 100
+                a / 100,
+                a % 100
             ))
         }
         Type::BYTEA => CellValue::Bytes(raw.to_vec()),
@@ -253,17 +220,18 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
             }
         }
         Type::DATE => {
-            let d = be_i32(raw);
-            match i32::MAX == d || i32::MIN == d {
-                true => CellValue::Text(if d > 0 { "infinity" } else { "-infinity" }.into()),
-                false => pg_epoch()
+            let d = wire::i32(raw)?;
+            if d == i32::MAX || d == i32::MIN {
+                CellValue::Text(if d > 0 { "infinity" } else { "-infinity" }.into())
+            } else {
+                pg_epoch()
                     .checked_add_signed(ChronoDuration::days(d as i64))
                     .map(CellValue::Date)
-                    .unwrap_or_else(|| CellValue::Text(format!("date({d})"))),
+                    .unwrap_or_else(|| CellValue::Text(format!("date({d})")))
             }
         }
         Type::TIME => {
-            let us = be_i64(raw);
+            let us = wire::i64(raw)?;
             NaiveTime::from_num_seconds_from_midnight_opt(
                 (us / 1_000_000) as u32,
                 ((us % 1_000_000) * 1000) as u32,
@@ -272,55 +240,59 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
             .unwrap_or(CellValue::Text(us.to_string()))
         }
         Type::TIMETZ => {
-            let us = be_i64(&raw[0..8]);
-            let zone = be_i32(&raw[8..12]);
+            let us = wire::i64(wire::slice(raw, 0, 8)?)?;
+            let zone = wire::i32(wire::slice(raw, 8, 4)?)?;
             let t = NaiveTime::from_num_seconds_from_midnight_opt((us / 1_000_000) as u32, 0)
                 .map(|t| t.format("%H:%M:%S").to_string())
                 .unwrap_or_default();
-            let off = -zone;
+            let off = -(zone as i64);
             CellValue::Text(format!(
                 "{t}{}{:02}:{:02}",
                 if off < 0 { '-' } else { '+' },
-                off.abs() / 3600,
-                (off.abs() % 3600) / 60
+                off.unsigned_abs() / 3600,
+                (off.unsigned_abs() % 3600) / 60
             ))
         }
         Type::TIMESTAMP | Type::TIMESTAMPTZ => {
-            let us = be_i64(raw);
+            let us = wire::i64(raw)?;
             if us == i64::MAX {
-                return CellValue::Text("infinity".into());
+                CellValue::Text("infinity".into())
+            } else if us == i64::MIN {
+                CellValue::Text("-infinity".into())
+            } else {
+                pg_epoch()
+                    .and_hms_opt(0, 0, 0)
+                    .ok_or(WireError::Invalid("pg_epoch"))?
+                    .checked_add_signed(ChronoDuration::microseconds(us))
+                    .map(CellValue::Timestamp)
+                    .unwrap_or_else(|| CellValue::Text(format!("timestamp({us})")))
             }
-            if us == i64::MIN {
-                return CellValue::Text("-infinity".into());
-            }
-            pg_epoch()
-                .and_hms_opt(0, 0, 0)
-                .unwrap()
-                .checked_add_signed(ChronoDuration::microseconds(us))
-                .map(CellValue::Timestamp)
-                .unwrap_or_else(|| CellValue::Text(format!("timestamp({us})")))
         }
-        Type::INTERVAL => CellValue::Text(interval_text(raw)),
+        Type::INTERVAL => CellValue::Text(interval_text(raw)?),
         Type::UUID => {
+            if raw.len() != 16 {
+                return Err(WireError::Invalid("uuid length"));
+            }
             let h = hex(raw);
             CellValue::Text(format!(
                 "{}-{}-{}-{}-{}",
-                &h[0..8],
-                &h[8..12],
-                &h[12..16],
-                &h[16..20],
-                &h[20..32]
+                &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]
             ))
         }
         Type::INET | Type::CIDR => {
+            if raw.len() < 4 {
+                return Err(WireError::Invalid("inet header"));
+            }
             let (fam, bits, is_cidr, n) = (raw[0], raw[1], raw[2], raw[3] as usize);
-            let a = &raw[4..4 + n];
-            let addr = if fam == 2 {
-                std::net::Ipv4Addr::new(a[0], a[1], a[2], a[3]).to_string()
-            } else {
-                let mut o = [0u8; 16];
-                o.copy_from_slice(&a[..16]);
-                std::net::Ipv6Addr::from(o).to_string()
+            let a = wire::slice(raw, 4, n)?;
+            let addr = match fam {
+                2 if a.len() == 4 => std::net::Ipv4Addr::new(a[0], a[1], a[2], a[3]).to_string(),
+                3 if a.len() == 16 => {
+                    let mut o = [0u8; 16];
+                    o.copy_from_slice(a);
+                    std::net::Ipv6Addr::from(o).to_string()
+                }
+                _ => return Err(WireError::Invalid("inet address")),
             };
             let max = if fam == 2 { 32 } else { 128 };
             if is_cidr == 0 && bits == max {
@@ -330,14 +302,12 @@ fn decode_inner(ty: &Type, raw: &[u8]) -> CellValue {
             }
         }
         Type::MACADDR => CellValue::Text(
-            raw.iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<Vec<_>>()
-                .join(":"),
+            raw.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
         ),
-        Type::CHAR => CellValue::Text((raw[0] as char).to_string()),
+        Type::CHAR => CellValue::Text((wire::u8(raw)? as char).to_string()),
         _ => text_or_bytes(raw),
-    }
+    };
+    Ok(cell)
 }
 
 fn json_cell(v: serde_json::Value) -> CellValue {
@@ -418,7 +388,7 @@ mod tests {
 
     #[test]
     fn array_decoding() {
-                let mut b = vec![];
+        let mut b = vec![];
         b.extend(1i32.to_be_bytes());
         b.extend(1i32.to_be_bytes());
         b.extend(23u32.to_be_bytes());
@@ -437,5 +407,30 @@ mod tests {
             decode(&Type::INT4_ARRAY, &b),
             CellValue::Json(serde_json::json!([1, null, 3]))
         );
+    }
+
+    #[test]
+    fn regress_short_buffers_do_not_panic() {
+        for ty in [
+            Type::BOOL,
+            Type::INT2,
+            Type::INT4,
+            Type::INT8,
+            Type::OID,
+            Type::FLOAT4,
+            Type::FLOAT8,
+            Type::MONEY,
+            Type::DATE,
+            Type::TIME,
+            Type::TIMETZ,
+            Type::TIMESTAMP,
+            Type::INTERVAL,
+            Type::UUID,
+            Type::INET,
+            Type::CHAR,
+        ] {
+            let _ = decode(&ty, &[]);
+            let _ = decode(&ty, &[1, 2]);
+        }
     }
 }
