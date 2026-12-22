@@ -392,6 +392,7 @@ dependencies = [
  "cc-core",
  "cc-crypto",
  "cc-db",
+ "cc-kernel",
  "cc-ssh",
  "encoding_rs",
  "serde",
@@ -452,6 +453,7 @@ dependencies = [
 name = "cc-db"
 version = "0.1.0"
 dependencies = [
+ "cc-kernel",
  "chrono",
  "serde_json",
  "thiserror 2.0.21",
@@ -460,6 +462,10 @@ dependencies = [
  "uuid",
  "zeroize",
 ]
+
+[[package]]
+name = "cc-kernel"
+version = "4.0.0"
 
 [[package]]
 name = "cc-ssh"

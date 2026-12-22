@@ -57,31 +57,20 @@ fn expected_channel() -> &'static str {
     }
 }
 
-fn parse_version(v: &str) -> (Vec<u64>, bool) {
-    let s = v.trim();
-    let (core, pre) = match s.split_once('-') {
-        Some((c, _)) => (c, true),
-        None => (s, false),
-    };
-    let nums = core
-        .split('.')
-        .map(|p| p.parse::<u64>().unwrap_or(0))
-        .collect();
-    (nums, pre)
-}
+use cc_kernel::update::{
+    is_downgrade, join_source as kernel_join_source,
+    resolve_item_url as kernel_resolve_item_url, SafeRelPath, Version,
+};
 
 fn version_is_downgrade(manifest_version: &str) -> bool {
-    let (cur, cur_pre) = parse_version(env!("CARGO_PKG_VERSION"));
-    let (next, next_pre) = parse_version(manifest_version);
-    for i in 0..cur.len().max(next.len()) {
-        let a = cur.get(i).copied().unwrap_or(0);
-        let b = next.get(i).copied().unwrap_or(0);
-        if b != a {
-            return b < a;
-        }
+    let cur = match Version::parse(env!("CARGO_PKG_VERSION")) {
+        Ok(v) => v,
+        Err(_) => return true,
+    };
+    match Version::parse(manifest_version) {
+        Ok(next) => is_downgrade(&cur, &next),
+        Err(_) => true,
     }
-    // Равные числовые ядра: prerelease ниже релиза (4.0.0-rc1 < 4.0.0).
-    next_pre && !cur_pre
 }
 
 /// Проверяет подпись сырых байтов JSON-документа по парному файлу `<url>.sig`.
@@ -180,50 +169,46 @@ pub fn fetch_bytes(source: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn join_source(base: &str, rel: &str) -> String {
-    let b = base.trim();
-    if b.ends_with(".json") {
-        if let Some(pos) = b.rfind(['/', '\\']) {
-            return format!("{}/{}", &b[..pos], rel.trim_start_matches(['/', '\\']));
-        }
-    }
-    if b.starts_with("http://") || b.starts_with("https://") {
-        format!("{}/{}", b.trim_end_matches('/'), rel.trim_start_matches('/'))
-    } else {
-        Path::new(b).join(rel).to_string_lossy().to_string()
-    }
+    kernel_join_source(base, rel).unwrap_or_default()
 }
 
 fn resolve_item_url(base: &str, url: &str) -> String {
-    let u = url.trim();
-    if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("\\\\") || u.contains(':') {
-        u.to_string()
-    } else {
-        join_source(base, u)
+    kernel_resolve_item_url(base, url).unwrap_or_default()
+}
+
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        (meta.file_attributes() & 0x0400) != 0 || meta.file_type().is_symlink()
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
     }
 }
 
 fn safe_join_under(root: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
-    use std::path::Component;
-    let clean = rel.trim().replace('\\', "/");
-    let p = Path::new(&clean);
-    let mut out = root.to_path_buf();
-    for c in p.components() {
-        match c {
-            Component::Normal(seg) => out.push(seg),
-            _ => return Err(format!("Недопустимый путь в манифесте: {rel}")),
+    let parsed = SafeRelPath::parse(rel).map_err(|e| format!("{e}: {rel}"))?;
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if is_reparse_point(&meta) => {
+            return Err(format!("корневой путь является reparse point: {}", root.display()));
         }
-        // Симлинки и reparse points в любой компоненте пути — отказ.
-        if let Ok(meta) = std::fs::symlink_metadata(&out) {
-            use std::os::windows::fs::MetadataExt;
-            if (meta.file_attributes() & 0x0400) != 0 {
-                return Err(format!(
-                    "Целевой путь содержит симлинк/reparse point: {rel}"
-                ));
-            }
-        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("не удалось проверить корень {}: {e}", root.display())),
     }
-    if out == root {
-        return Err("Пустой целевой путь".into());
+    let mut out = root.to_path_buf();
+    for seg in parsed.segments() {
+        out.push(seg);
+        match std::fs::symlink_metadata(&out) {
+            Ok(meta) if is_reparse_point(&meta) => {
+                return Err(format!("путь содержит символическую ссылку/reparse point: {rel}"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("не удалось проверить {}: {e}", out.display())),
+        }
     }
     Ok(out)
 }
@@ -493,6 +478,22 @@ mod tests {
         assert!(!version_is_downgrade(env!("CARGO_PKG_VERSION")));
         assert!(!version_is_downgrade("5.0.0"));
         assert!(version_is_downgrade("4.0.0-rc1"));
+    }
+
+    #[test]
+    fn regress_safe_join_rejects_ads_and_reserved() {
+        let root = Path::new("C:/app");
+        assert!(safe_join_under(root, "bin/cc.exe:hidden").is_err());
+        assert!(safe_join_under(root, "CON").is_err());
+        assert!(safe_join_under(root, "bin/app.exe.").is_err());
+    }
+
+    #[test]
+    fn regress_version_metadata_and_prerelease() {
+        let cur = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let core = format!("{}.{}.{}", cur.major, cur.minor, cur.patch);
+        assert!(!version_is_downgrade(&format!("{core}+build1")));
+        assert!(version_is_downgrade(&format!("{core}-rc2")));
     }
 
     fn write_signed_manifest(

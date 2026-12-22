@@ -32,6 +32,7 @@ cc-core = { path = "../../native/core" }
 cc-db = { path = "../../native/db" }
 cc-ssh = { path = "../../native/ssh" }
 cc-crypto = { path = "../../native/crypto" }
+cc-kernel = { path = "../../native/kernel" }
 encoding_rs = "0.8"
 
 [profile.release]
