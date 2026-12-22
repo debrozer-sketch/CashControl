@@ -920,6 +920,7 @@ name = "cc-ssh"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cc-kernel",
  "data-encoding",
  "encoding_rs",
  "fs2",

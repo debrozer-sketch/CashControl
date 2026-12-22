@@ -8,81 +8,7 @@ use russh::ChannelMsg;
 
 use crate::session::{Shared, SshError};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScpHeader {
-    pub mode: u32,
-    pub size: u64,
-    pub name: String,
-}
-
-impl ScpHeader {
-                pub fn parse(line: &str) -> Option<ScpHeader> {
-        let rest = line.strip_prefix('C')?;
-        let mut parts = rest.splitn(3, ' ');
-        let mode = u32::from_str_radix(parts.next()?, 8).ok()?;
-        let size = parts.next()?.parse::<u64>().ok()?;
-        let name = parts.next()?.to_string();
-        if name.is_empty()
-            || name == "."
-            || name == ".."
-            || name.contains('/')
-            || name.contains('\\')
-            || mode == 0
-            || mode > 0o7777
-        {
-            return None;
-        }
-        Some(ScpHeader { mode, size, name })
-    }
-}
-
-pub struct ScpWire;
-
-impl ScpWire {
-    fn quote(path: &str) -> String {
-                                let safe = path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-        if safe {
-            return path.to_string();
-        }
-        format!("'{}'", path.replace('\'', r"'\''"))
-    }
-
-    pub fn sink_command(remote: &str, preserve: bool) -> String {
-        let p = Self::quote(remote);
-        if preserve {
-            format!("scp -p -t {p}")
-        } else {
-            format!("scp -t {p}")
-        }
-    }
-
-    pub fn source_command(remote: &str, preserve: bool) -> String {
-        let p = Self::quote(remote);
-        if preserve {
-            format!("scp -p -f {p}")
-        } else {
-            format!("scp -f {p}")
-        }
-    }
-
-        pub fn times_command(mtime: i64, atime: i64) -> String {
-        format!("T{mtime} 0 {atime} 0")
-    }
-
-                pub fn put_command(mode: u32, size: u64, name: &str) -> String {
-        format!("C{mode:04o} {size} {name}")
-    }
-
-            pub fn ack_meaning(byte: u8) -> Option<String> {
-        match byte {
-            0x00 => None,
-            0x01 => Some("warning".into()),
-            _ => Some("fatal".into()),
-        }
-    }
-}
+pub use cc_kernel::scp::{ScpError, ScpHeader, ScpWire};
 
 const CHUNK: usize = 8192;
 
@@ -182,9 +108,9 @@ impl<'a> ScpTransfer<'a> {
             .unwrap_or_else(|| "file".into());
 
         dbg("upload: открываем канал");
-        let mut channel = self
-            .open_channel(&ScpWire::sink_command(remote, preserve))
-            .await?;
+        let sink_cmd = ScpWire::sink_command(remote, preserve)
+            .map_err(|e| SshError::Transport(format!("scp: {e}")))?;
+        let mut channel = self.open_channel(&sink_cmd).await?;
         dbg("upload: ждём приветствие");
         self.read_ack(&mut channel).await?;
         dbg("upload: приветствие ok");
@@ -198,7 +124,11 @@ impl<'a> ScpTransfer<'a> {
             dbg("upload: T ok");
         }
 
-        let cmd = format!("{}\n", ScpWire::put_command(mode, size, &name));
+        let cmd = format!(
+            "{}\n",
+            ScpWire::put_command(mode, size, &name)
+                .map_err(|e| SshError::Transport(format!("scp: {e}")))?
+        );
         dbg(&format!("upload: {}", cmd.trim_end()));
         channel.data(cmd.as_bytes()).await?;
         self.read_ack(&mut channel).await?;
@@ -234,9 +164,9 @@ impl<'a> ScpTransfer<'a> {
         preserve: bool,
     ) -> Result<PathBuf, SshError> {
         dbg("download: открываем канал");
-        let mut channel = self
-            .open_channel(&ScpWire::source_command(remote, preserve))
-            .await?;
+        let source_cmd = ScpWire::source_command(remote, preserve)
+            .map_err(|e| SshError::Transport(format!("scp: {e}")))?;
+        let mut channel = self.open_channel(&source_cmd).await?;
                         channel.data(std::io::Cursor::new([0u8])).await?;
 
                                 let mut header: Option<ScpHeader> = None;
@@ -251,7 +181,7 @@ impl<'a> ScpTransfer<'a> {
                     dbg(&format!("download: строка «{line}»"));
                     if line.starts_with('T') {
                         channel.data(std::io::Cursor::new([0u8])).await?;
-                    } else if let Some(h) = ScpHeader::parse(line) {
+                    } else if let Ok(h) = ScpHeader::parse(line) {
                         header = Some(h);
                         channel.data(std::io::Cursor::new([0u8])).await?;
                     } else if line.starts_with("scp:") || line.starts_with('\\') {
@@ -355,9 +285,9 @@ mod tests {
 
     #[test]
     fn rejects_traversal_names() {
-        assert!(ScpHeader::parse("C0644 1 ../evil").is_none());
-        assert!(ScpHeader::parse("C0644 1 /etc/passwd").is_none());
-        assert!(ScpHeader::parse("C0644 1 sub\\evil").is_none());
+        assert!(ScpHeader::parse("C0644 1 ../evil").is_err());
+        assert!(ScpHeader::parse("C0644 1 /etc/passwd").is_err());
+        assert!(ScpHeader::parse("C0644 1 sub\\evil").is_err());
         let ok = ScpHeader::parse("C0644 1 file.txt").unwrap();
         assert_eq!(ok.name, "file.txt");
     }
