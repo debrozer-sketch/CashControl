@@ -11,11 +11,10 @@ fn proof_safe_rel_path_invariants() {
     kani::assume(len <= MAX);
     let input = &buf[..len];
     let mut count = 0usize;
-    let checked = visit_segment_ranges(input, |start, end| {
-        let b = &input[start..end];
-        assert!(!b.is_empty());
-        assert!(!matches!(b, [b'.'] | [b'.', b'.']));
-        assert!(!matches!(b.last(), Some(b'.') | Some(b' ')));
+    let checked = visit_segment_ranges(input, |seg| {
+        assert!(!seg.is_empty());
+        assert!(!matches!(seg, [b'.'] | [b'.', b'.']));
+        assert!(!matches!(seg.last(), Some(b'.') | Some(b' ')));
         count = count.saturating_add(1);
     });
     if checked.is_ok() {

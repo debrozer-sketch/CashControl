@@ -102,33 +102,31 @@ const C1_CONTROLS: [char; 32] = [
     '\u{98}', '\u{99}', '\u{9a}', '\u{9b}', '\u{9c}', '\u{9d}', '\u{9e}', '\u{9f}',
 ];
 
-fn first_illegal_char(bytes: &[u8]) -> Option<char> {
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = match bytes.get(i) {
-            Some(&b) => b,
-            None => break,
-        };
-        if b < 0x20
-            || b == 0x7f
-            || matches!(b, b'<' | b'>' | b':' | b'"' | b'|' | b'?' | b'*')
-        {
-            return Some(b as char);
-        }
-        if b == 0xc2 {
-            if let Some(&next) = bytes.get(i.saturating_add(1)) {
-                if (0x80..=0x9f).contains(&next) {
-                    let idx = usize::from(next.wrapping_sub(0x80));
-                    return Some(C1_CONTROLS.get(idx).copied().unwrap_or('\u{80}'));
+fn illegal_at(bytes: &[u8], i: usize) -> Option<char> {
+    let b = match bytes.get(i) {
+        Some(&b) => b,
+        None => return None,
+    };
+    if b < 0x20
+        || b == 0x7f
+        || matches!(b, b'<' | b'>' | b':' | b'"' | b'|' | b'?' | b'*')
+    {
+        return Some(b as char);
+    }
+    if b == 0xc2 {
+        if let Some(&next) = bytes.get(i.saturating_add(1)) {
+            if (0x80..=0x9f).contains(&next) {
+                let idx = usize::from(next.wrapping_sub(0x80));
+                if let Some(&ch) = C1_CONTROLS.get(idx) {
+                    return Some(ch);
                 }
             }
         }
-        i = i.saturating_add(1);
     }
     None
 }
 
-fn check_segment(bytes: &[u8]) -> Result<(), Violation> {
+fn check_segment_shape(bytes: &[u8]) -> Result<(), Violation> {
     if bytes.is_empty() {
         return Err(Violation::EmptySegment);
     }
@@ -141,9 +139,6 @@ fn check_segment(bytes: &[u8]) -> Result<(), Violation> {
     if reserved_name(bytes) {
         return Err(Violation::ReservedName);
     }
-    if let Some(c) = first_illegal_char(bytes) {
-        return Err(Violation::IllegalChar(c));
-    }
     Ok(())
 }
 
@@ -152,7 +147,7 @@ pub(super) fn visit_segment_ranges<'a, F>(
     mut visit: F,
 ) -> Result<(), VisitError<'a>>
 where
-    F: FnMut(usize, usize),
+    F: FnMut(&'a [u8]),
 {
     if bytes.is_empty() {
         return Err(VisitError::Empty);
@@ -163,6 +158,7 @@ where
     let mut count = 0usize;
     let mut start = 0usize;
     let mut i = 0usize;
+    let mut first_illegal: Option<char> = None;
     while i <= bytes.len() {
         let is_sep = matches!(bytes.get(i), Some(b'/') | Some(b'\\'));
         if i == bytes.len() || is_sep {
@@ -170,10 +166,20 @@ where
                 Some(seg) => seg,
                 None => return Err(VisitError::Segment(&[], Violation::EmptySegment)),
             };
-            check_segment(seg).map_err(|v| VisitError::Segment(seg, v))?;
-            visit(start, i);
+            if let Err(v) = check_segment_shape(seg) {
+                return Err(VisitError::Segment(seg, v));
+            }
+            if let Some(c) = first_illegal {
+                return Err(VisitError::Segment(seg, Violation::IllegalChar(c)));
+            }
+            visit(seg);
             count = count.saturating_add(1);
+            first_illegal = None;
             start = i.saturating_add(1);
+        } else if first_illegal.is_none() {
+            if let Some(c) = illegal_at(bytes, i) {
+                first_illegal = Some(c);
+            }
         }
         i = i.saturating_add(1);
     }
@@ -201,8 +207,8 @@ impl SafeRelPath {
     ///   `TrailingDotOrSpace`, `ReservedName(String)`, `IllegalChar(char)`.
     pub fn parse(rel: &str) -> Result<Self, PathError> {
         let mut segments = Vec::new();
-        let parsed = visit_segment_ranges(rel.as_bytes(), |start, end| {
-            if let Some(seg) = rel.get(start..end) {
+        let parsed = visit_segment_ranges(rel.as_bytes(), |seg| {
+            if let Ok(seg) = core::str::from_utf8(seg) {
                 segments.push(seg.to_string());
             }
         });
