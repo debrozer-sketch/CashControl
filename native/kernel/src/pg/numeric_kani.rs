@@ -1,6 +1,20 @@
 #![allow(clippy::indexing_slicing)]
 
-use super::numeric::{decode_numeric, NumericView};
+use super::numeric::{CharSink, NumericView};
+
+struct FixedSink {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl CharSink for FixedSink {
+    fn push_char(&mut self, c: char) {
+        if let Some(slot) = self.buf.get_mut(self.len) {
+            *slot = c as u8;
+            self.len += 1;
+        }
+    }
+}
 
 #[kani::proof]
 #[kani::unwind(40)]
@@ -46,6 +60,11 @@ fn proof_format_numeric_bounded() {
 
     let end = 8 + 2 * nd_usize;
     if let Some(input) = buf.get(..end) {
-        let _ = decode_numeric(input);
+        if let Ok(view) = NumericView::parse(input) {
+            let mut sink = FixedSink { buf: [0u8; 64], len: 0 };
+            let _ = view.write_body(&mut sink);
+            assert!(sink.len <= sink.buf.len());
+            assert!(sink.buf.iter().all(|&b| b == 0 || b.is_ascii_digit() || b == b'.'));
+        }
     }
 }

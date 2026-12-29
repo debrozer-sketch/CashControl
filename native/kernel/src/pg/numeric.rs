@@ -178,6 +178,22 @@ impl<'a> NumericView<'a> {
             Sign::NegInfinity => return Ok("-Infinity".into()),
             _ => {}
         }
+        let estimated = self.estimated_len();
+        if estimated > MAX_OUTPUT_BYTES {
+            return Err(NumericError::OutputTooLarge { estimated });
+        }
+        let mut body = String::with_capacity(estimated);
+        let has_nonzero = self.write_body(&mut body)?;
+        let negative = self.sign == Sign::Neg && has_nonzero;
+        let mut s = String::with_capacity(body.len() + usize::from(negative));
+        if negative {
+            s.push('-');
+        }
+        s.push_str(&body);
+        Ok(s)
+    }
+
+    fn estimated_len(&self) -> usize {
         let int_groups = if self.weight < 0 { 1usize } else { self.weight as usize + 1 };
         let int_len = if self.weight < 0 {
             1
@@ -186,46 +202,58 @@ impl<'a> NumericView<'a> {
         };
         let frac_len = self.dscale as usize;
         let dot_len = usize::from(frac_len > 0);
-        let estimated = 1usize
+        1usize
             .saturating_add(int_len)
             .saturating_add(dot_len)
-            .saturating_add(frac_len);
+            .saturating_add(frac_len)
+    }
+
+    /// Записывает тело числа без знака в произвольный приёмник и возвращает
+    /// признак наличия ненулевой цифры. Аллокаций нет: это позволяет Kani
+    /// проверять форматирование на малых границах без `String`.
+    pub(super) fn write_body<S: CharSink>(&self, out: &mut S) -> Result<bool, NumericError> {
+        let estimated = self.estimated_len();
         if estimated > MAX_OUTPUT_BYTES {
             return Err(NumericError::OutputTooLarge { estimated });
         }
-        let mut body = String::with_capacity(estimated);
         let mut has_nonzero = false;
         if self.weight < 0 || self.digits.is_empty() {
-            body.push('0');
+            out.push_char('0');
         } else {
             for i in 0..=self.weight as i32 {
                 let d = self.digit(i);
                 if i == 0 {
-                    has_nonzero |= push_unpadded(&mut body, d);
+                    has_nonzero |= push_unpadded(out, d);
                 } else {
-                    has_nonzero |= push_four_digits(&mut body, d);
+                    has_nonzero |= push_four_digits(out, d);
                 }
             }
         }
+        let frac_len = self.dscale as usize;
         if frac_len > 0 {
-            body.push('.');
+            out.push_char('.');
             let mut i = self.weight as i32 + 1;
             let mut left = frac_len;
             while left > 0 {
                 let d = self.digit(i);
                 let take = left.min(4);
-                has_nonzero |= push_digit_prefix(&mut body, d, take);
+                has_nonzero |= push_digit_prefix(out, d, take);
                 left -= take;
                 i += 1;
             }
         }
-        let negative = self.sign == Sign::Neg && has_nonzero;
-        let mut s = String::with_capacity(body.len() + usize::from(negative));
-        if negative {
-            s.push('-');
-        }
-        s.push_str(&body);
-        Ok(s)
+        Ok(has_nonzero)
+    }
+}
+
+/// Приёмник символов для [`NumericView::write_body`].
+pub(super) trait CharSink {
+    fn push_char(&mut self, c: char);
+}
+
+impl CharSink for String {
+    fn push_char(&mut self, c: char) {
+        self.push(c);
     }
 }
 
@@ -241,18 +269,18 @@ fn four_digits(value: u16) -> [u8; 4] {
     [b'0' + d0, b'0' + d1, b'0' + d2, b'0' + d3]
 }
 
-fn push_four_digits(out: &mut String, value: u16) -> bool {
+fn push_four_digits<S: CharSink>(out: &mut S, value: u16) -> bool {
     let mut nonzero = false;
     for &byte in four_digits(value).iter() {
         if byte != b'0' {
             nonzero = true;
         }
-        out.push(byte as char);
+        out.push_char(byte as char);
     }
     nonzero
 }
 
-fn push_unpadded(out: &mut String, value: u16) -> bool {
+fn push_unpadded<S: CharSink>(out: &mut S, value: u16) -> bool {
     let mut started = false;
     let mut nonzero = false;
     for &byte in four_digits(value).iter() {
@@ -263,21 +291,21 @@ fn push_unpadded(out: &mut String, value: u16) -> bool {
         if byte != b'0' {
             nonzero = true;
         }
-        out.push(byte as char);
+        out.push_char(byte as char);
     }
     if !started {
-        out.push('0');
+        out.push_char('0');
     }
     nonzero
 }
 
-fn push_digit_prefix(out: &mut String, value: u16, take: usize) -> bool {
+fn push_digit_prefix<S: CharSink>(out: &mut S, value: u16, take: usize) -> bool {
     let mut nonzero = false;
     for &byte in four_digits(value).iter().take(take) {
         if byte != b'0' {
             nonzero = true;
         }
-        out.push(byte as char);
+        out.push_char(byte as char);
     }
     nonzero
 }
