@@ -75,6 +75,16 @@ fn is_safe_shell_byte(b: u8) -> bool {
         || matches!(b, b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-')
 }
 
+pub(super) trait StrSink {
+    fn push_str(&mut self, s: &str);
+}
+
+impl StrSink for String {
+    fn push_str(&mut self, s: &str) {
+        String::push_str(self, s);
+    }
+}
+
 impl ScpHeader {
     /// Разбирает строку заголовка SCP `C<mode> <size> <name>`.
     ///
@@ -166,20 +176,36 @@ impl ScpWire {
         if path.is_empty() {
             return Ok("''".into());
         }
-        if path.bytes().all(is_safe_shell_byte) {
-            return Ok(path.to_string());
-        }
         let mut out = String::with_capacity(path.len() + quotes * 3 + 2);
-        out.push('\'');
-        for c in path.chars() {
-            if c == '\'' {
-                out.push_str("'\\''");
-            } else {
-                out.push(c);
-            }
-        }
-        out.push('\'');
+        Self::write_quoted(path, &mut out);
         Ok(out)
+    }
+
+    pub(super) fn write_quoted<S: StrSink>(path: &str, out: &mut S) {
+        if path.bytes().all(is_safe_shell_byte) {
+            out.push_str(path);
+            return;
+        }
+        out.push_str("'");
+        let bytes = path.as_bytes();
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(&b) = bytes.get(i) {
+                if b == b'\'' {
+                    if let Some(chunk) = path.get(start..i) {
+                        out.push_str(chunk);
+                    }
+                    out.push_str("'\\''");
+                    start = i + 1;
+                }
+            }
+            i += 1;
+        }
+        if let Some(tail) = path.get(start..) {
+            out.push_str(tail);
+        }
+        out.push_str("'");
     }
 
     fn command(remote: &str, flag: &str, preserve: bool) -> Result<String, ScpError> {

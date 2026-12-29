@@ -52,14 +52,37 @@ impl std::fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
-const RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
 fn reserved_name(seg: &str) -> bool {
-    let base = seg.split('.').next().unwrap_or(seg).to_ascii_uppercase();
-    RESERVED.contains(&base.as_str())
+    let bytes = seg.as_bytes();
+    let mut end = bytes.len();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(&b) = bytes.get(i) {
+            if b == b'.' {
+                end = i;
+                break;
+            }
+        }
+        i += 1;
+    }
+    match bytes.get(..end) {
+        Some([a, b, c]) => {
+            let (a, b, c) =
+                (a.to_ascii_uppercase(), b.to_ascii_uppercase(), c.to_ascii_uppercase());
+            (a == b'C' && b == b'O' && c == b'N')
+                || (a == b'P' && b == b'R' && c == b'N')
+                || (a == b'A' && b == b'U' && c == b'X')
+                || (a == b'N' && b == b'U' && c == b'L')
+        }
+        Some([a, b, c, d]) => {
+            let (a, b, c) =
+                (a.to_ascii_uppercase(), b.to_ascii_uppercase(), c.to_ascii_uppercase());
+            ((a == b'C' && b == b'O' && c == b'M') || (a == b'L' && b == b'P' && c == b'T'))
+                && *d >= b'1'
+                && *d <= b'9'
+        }
+        _ => false,
+    }
 }
 
 impl SafeRelPath {
