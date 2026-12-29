@@ -172,7 +172,6 @@ impl<'a> NumericView<'a> {
     /// - Errors: `OutputTooLarge { estimated }`, если оценка длины вывода
     ///   (`1 + целая часть + точка + dscale`) больше `MAX_OUTPUT_BYTES`.
     pub fn format(&self) -> Result<String, NumericError> {
-        use std::fmt::Write as _;
         match self.sign {
             Sign::NaN => return Ok("NaN".into()),
             Sign::Infinity => return Ok("Infinity".into()),
@@ -195,15 +194,16 @@ impl<'a> NumericView<'a> {
             return Err(NumericError::OutputTooLarge { estimated });
         }
         let mut body = String::with_capacity(estimated);
+        let mut has_nonzero = false;
         if self.weight < 0 || self.digits.is_empty() {
             body.push('0');
         } else {
             for i in 0..=self.weight as i32 {
                 let d = self.digit(i);
                 if i == 0 {
-                    let _ = write!(body, "{d}");
+                    has_nonzero |= push_unpadded(&mut body, d);
                 } else {
-                    let _ = write!(body, "{d:04}");
+                    has_nonzero |= push_four_digits(&mut body, d);
                 }
             }
         }
@@ -213,17 +213,13 @@ impl<'a> NumericView<'a> {
             let mut left = frac_len;
             while left > 0 {
                 let d = self.digit(i);
-                let group = format!("{d:04}");
                 let take = left.min(4);
-                if let Some(part) = group.get(..take) {
-                    body.push_str(part);
-                }
+                has_nonzero |= push_digit_prefix(&mut body, d, take);
                 left -= take;
                 i += 1;
             }
         }
-        let negative = self.sign == Sign::Neg
-            && body.chars().any(|c| c != '0' && c != '.');
+        let negative = self.sign == Sign::Neg && has_nonzero;
         let mut s = String::with_capacity(body.len() + usize::from(negative));
         if negative {
             s.push('-');
@@ -231,6 +227,59 @@ impl<'a> NumericView<'a> {
         s.push_str(&body);
         Ok(s)
     }
+}
+
+fn four_digits(value: u16) -> [u8; 4] {
+    let mut v = value;
+    let d3 = (v % 10) as u8;
+    v /= 10;
+    let d2 = (v % 10) as u8;
+    v /= 10;
+    let d1 = (v % 10) as u8;
+    v /= 10;
+    let d0 = (v % 10) as u8;
+    [b'0' + d0, b'0' + d1, b'0' + d2, b'0' + d3]
+}
+
+fn push_four_digits(out: &mut String, value: u16) -> bool {
+    let mut nonzero = false;
+    for &byte in four_digits(value).iter() {
+        if byte != b'0' {
+            nonzero = true;
+        }
+        out.push(byte as char);
+    }
+    nonzero
+}
+
+fn push_unpadded(out: &mut String, value: u16) -> bool {
+    let mut started = false;
+    let mut nonzero = false;
+    for &byte in four_digits(value).iter() {
+        if !started && byte == b'0' {
+            continue;
+        }
+        started = true;
+        if byte != b'0' {
+            nonzero = true;
+        }
+        out.push(byte as char);
+    }
+    if !started {
+        out.push('0');
+    }
+    nonzero
+}
+
+fn push_digit_prefix(out: &mut String, value: u16, take: usize) -> bool {
+    let mut nonzero = false;
+    for &byte in four_digits(value).iter().take(take) {
+        if byte != b'0' {
+            nonzero = true;
+        }
+        out.push(byte as char);
+    }
+    nonzero
 }
 
 /// Разбирает и форматирует PostgreSQL `numeric` за один вызов.
