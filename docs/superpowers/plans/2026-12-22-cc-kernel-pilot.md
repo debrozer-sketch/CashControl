@@ -1,6 +1,6 @@
 # cc-kernel Pilot Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Выделить чистое Sans-I/O ядро `cc-kernel`, покрыть пилотные модули `pg`, `update`, `scp`, `vnc` контрактами, свойствами proptest и точечными Kani-доказательствами, перевести адаптеры на ядро без изменения публичного поведения на валидных входах.
 
@@ -40,7 +40,7 @@
 **Interfaces:**
 - Produces: workspace-член `native/kernel`, пакет `cc-kernel`; crate-level линты; CI workflow `kernel`.
 
-- [ ] **Step 1: Добавить `kernel` в workspace**
+- [x] **Step 1: Добавить `kernel` в workspace**
 
 В `native/Cargo.toml` заменить строку `members = [...]`:
 
@@ -48,7 +48,7 @@
 members = ["core", "crypto", "ssh", "db", "kernel", "termui", "files", "publisher"]
 ```
 
-- [ ] **Step 2: Создать `native/kernel/Cargo.toml`**
+- [x] **Step 2: Создать `native/kernel/Cargo.toml`**
 
 ```toml
 [package]
@@ -62,7 +62,7 @@ edition.workspace = true
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 ```
 
-- [ ] **Step 3: Создать `native/kernel/src/lib.rs`**
+- [x] **Step 3: Создать `native/kernel/src/lib.rs`**
 
 ```rust
 #![forbid(unsafe_code)]
@@ -85,7 +85,7 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 //! Чистое Sans-I/O ядро CashControl4: алгоритмы без сети, ФС и Win32.
 ```
 
-- [ ] **Step 4: Создать `native/kernel/README.md`**
+- [x] **Step 4: Создать `native/kernel/README.md`**
 
 ```markdown
 # cc-kernel
@@ -116,7 +116,7 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
   подтверждения человека.
 ```
 
-- [ ] **Step 5: Создать `.github/workflows/kernel.yml`**
+- [x] **Step 5: Создать `.github/workflows/kernel.yml`**
 
 ```yaml
 name: kernel
@@ -162,7 +162,7 @@ jobs:
           working-directory: ./native
 ```
 
-- [ ] **Step 6: Дополнить `AGENTS.md`**
+- [x] **Step 6: Дополнить `AGENTS.md`**
 
 В конец файла добавить раздел:
 
@@ -184,7 +184,7 @@ jobs:
   Файлы `proptest-regressions/*.txt` коммитятся.
 ```
 
-- [ ] **Step 7: Скачать proptest и проверить офлайн-сборку**
+- [x] **Step 7: Скачать proptest и проверить офлайн-сборку**
 
 Run:
 ```powershell
@@ -195,7 +195,7 @@ cargo +stable-x86_64-pc-windows-gnu clippy -p cc-kernel --offline --manifest-pat
 ```
 Expected: обе команды завершаются успешно (0 тестов).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add native/Cargo.toml native/kernel .github/workflows/kernel.yml AGENTS.md
@@ -225,7 +225,7 @@ git commit -m "feat(kernel): каркас cc-kernel, линты, CI и прав�
   - `decode_numeric(&[u8]) -> Result<String, NumericError>`
 - Consumes: ничего из предыдущих задач, кроме `cc-kernel`.
 
-- [ ] **Step 1: Создать `native/kernel/src/pg/wire.rs`**
+- [x] **Step 1: Создать `native/kernel/src/pg/wire.rs`**
 
 ```rust
 use super::WireError;
@@ -289,7 +289,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: Создать `native/kernel/src/pg/mod.rs`**
+- [x] **Step 2: Создать `native/kernel/src/pg/mod.rs`**
 
 ```rust
 pub mod wire;
@@ -335,7 +335,7 @@ impl From<WireError> for NumericError {
 }
 ```
 
-- [ ] **Step 3: Создать `native/kernel/src/pg/numeric.rs` (с тестом-заглушкой)**
+- [x] **Step 3: Создать `native/kernel/src/pg/numeric.rs` (с тестом-заглушкой)**
 
 Сначала создать файл с публичными типами и одной проверкой, затем реализовать.
 
@@ -522,7 +522,7 @@ pub fn decode_numeric(b: &[u8]) -> Result<String, NumericError> {
 
 Примечание для исполнителя: в `format` знак `-` для отрицательного нуля не выводится (`sign_len` учитывает `is_zero`), а специальные значения проверяются до разбора цифр. Если тест из Step 4 покажет расхождение, исправлять реализацию, а не тест.
 
-- [ ] **Step 4: Создать `native/kernel/src/pg/numeric_model.rs`**
+- [x] **Step 4: Создать `native/kernel/src/pg/numeric_model.rs`**
 
 ```rust
 use super::numeric::{Sign, MAX_OUTPUT_BYTES};
@@ -620,7 +620,7 @@ pub fn valid_canonical(m: &ModelNumeric) -> bool {
 }
 ```
 
-- [ ] **Step 5: Создать `native/kernel/src/pg/numeric_props.rs`**
+- [x] **Step 5: Создать `native/kernel/src/pg/numeric_props.rs`**
 
 ```rust
 use proptest::prelude::*;
@@ -781,7 +781,7 @@ fn regress_trailing_bytes_rejected() {
 }
 ```
 
-- [ ] **Step 6: Создать `native/kernel/src/pg/numeric_kani.rs`**
+- [x] **Step 6: Создать `native/kernel/src/pg/numeric_kani.rs`**
 
 ```rust
 #![allow(clippy::indexing_slicing)]
@@ -798,7 +798,7 @@ fn proof_decode_numeric_no_panic() {
 }
 ```
 
-- [ ] **Step 7: Подключить `pub mod pg;` и запустить тесты**
+- [x] **Step 7: Подключить `pub mod pg;` и запустить тесты**
 
 В `native/kernel/src/lib.rs` добавить `pub mod pg;`.
 
@@ -809,7 +809,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-kernel --offline --manifest-path 
 ```
 Expected: PASS. Если proptest нашёл контрпример, сохранить `proptest-regressions` и поправить реализацию.
 
-- [ ] **Step 8: Перевести `cc-db` на ядро и убрать паники `decode_inner`**
+- [x] **Step 8: Перевести `cc-db` на ядро и убрать паники `decode_inner`**
 
 В `native/db/Cargo.toml` добавить:
 ```toml
@@ -1069,7 +1069,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-kernel -p cc-db --offline --manif
 ```
 Expected: PASS. Note: тесты `cc-db` с живой БД не запускать без `CC4_DB_PASS_FILE`.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add native/kernel/src/lib.rs native/kernel/src/pg native/db/Cargo.toml native/db/src/decode.rs native/Cargo.lock
@@ -1102,7 +1102,7 @@ git commit -m "feat(kernel): pg numeric, bounds-checked wire и чистка dec
   - `join_source(&str, &str) -> Result<String, UrlError>`, `resolve_item_url(&str, &str) -> Result<String, UrlError>`
 - Consumes: `cc-kernel` каркас; `WireError` не нужен.
 
-- [ ] **Step 1: Создать `native/kernel/src/update/version.rs`**
+- [x] **Step 1: Создать `native/kernel/src/update/version.rs`**
 
 ```rust
 use std::cmp::Ordering;
@@ -1276,7 +1276,7 @@ pub fn is_downgrade(cur: &Version, next: &Version) -> bool {
 }
 ```
 
-- [ ] **Step 2: Создать `native/kernel/src/update/version_props.rs`**
+- [x] **Step 2: Создать `native/kernel/src/update/version_props.rs`**
 
 ```rust
 use proptest::prelude::*;
@@ -1372,7 +1372,7 @@ fn regress_missing_components_are_zero() {
 }
 ```
 
-- [ ] **Step 3: Создать `native/kernel/src/update/path.rs`**
+- [x] **Step 3: Создать `native/kernel/src/update/path.rs`**
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1458,7 +1458,7 @@ impl SafeRelPath {
 }
 ```
 
-- [ ] **Step 4: Создать `native/kernel/src/update/path_props.rs`**
+- [x] **Step 4: Создать `native/kernel/src/update/path_props.rs`**
 
 ```rust
 use proptest::prelude::*;
@@ -1535,7 +1535,7 @@ fn regress_error_variants() {
 ```
 Примечание: `"dir /file"` даёт сегмент `"dir "` с хвостовым пробелом, поэтому отклоняется; `"C:foo"` — символ `:`; `"a<b"` — `<`. Все они проходят через один из вариантов ошибки, не требуя отдельной ветки.
 
-- [ ] **Step 5: Создать `native/kernel/src/update/url.rs`**
+- [x] **Step 5: Создать `native/kernel/src/update/url.rs`**
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1633,7 +1633,7 @@ pub fn resolve_item_url(base: &str, url: &str) -> Result<String, UrlError> {
 }
 ```
 
-- [ ] **Step 6: Создать `native/kernel/src/update/url_props.rs`**
+- [x] **Step 6: Создать `native/kernel/src/update/url_props.rs`**
 
 ```rust
 use super::url::{join_source, resolve_item_url, UrlError};
@@ -1671,7 +1671,7 @@ fn regress_url_policy() {
 }
 ```
 
-- [ ] **Step 7: Создать `native/kernel/src/update/path_kani.rs`**
+- [x] **Step 7: Создать `native/kernel/src/update/path_kani.rs`**
 
 ```rust
 #![allow(clippy::indexing_slicing)]
@@ -1697,7 +1697,7 @@ fn proof_safe_rel_path_invariants() {
 }
 ```
 
-- [ ] **Step 8: Создать `native/kernel/src/update/mod.rs` и подключить**
+- [x] **Step 8: Создать `native/kernel/src/update/mod.rs` и подключить**
 
 ```rust
 mod path;
@@ -1724,7 +1724,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-kernel --offline --manifest-path 
 ```
 Expected: PASS.
 
-- [ ] **Step 9: Перевести `updater.rs` на ядро**
+- [x] **Step 9: Перевести `updater.rs` на ядро**
 
 В `tauri-ui/src-tauri/Cargo.toml` добавить в `[dependencies]`:
 ```toml
@@ -1819,7 +1819,7 @@ cargo +stable-x86_64-pc-windows-gnu test --offline --manifest-path tauri-ui\src-
 ```
 Expected: PASS (если сборка tauri долгая, допускается `cargo check` + юнит-тесты `updater::tests`).
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add native/kernel/src/lib.rs native/kernel/src/update native/Cargo.lock tauri-ui/src-tauri/Cargo.toml tauri-ui/src-tauri/Cargo.lock tauri-ui/src-tauri/src/updater.rs
@@ -1845,7 +1845,7 @@ git commit -m "feat(kernel): Version/SafeRelPath/URL-политика и ада�
   - `ScpWire::quote(&str) -> Result<String, ScpError>`, `sink_command(&str, bool) -> Result<String, ScpError>`, `source_command(&str, bool) -> Result<String, ScpError>`, `put_command(u32, u64, &str) -> Result<String, ScpError>`, `times_command(i64, i64) -> String`, `ack_meaning(u8) -> Option<String>`
 - Consumes: `cc-kernel` каркас.
 
-- [ ] **Step 1: Создать `native/kernel/src/scp/mod.rs`**
+- [x] **Step 1: Создать `native/kernel/src/scp/mod.rs`**
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2006,7 +2006,7 @@ mod scp_props;
 mod scp_kani;
 ```
 
-- [ ] **Step 2: Создать `native/kernel/src/scp/scp_props.rs`**
+- [x] **Step 2: Создать `native/kernel/src/scp/scp_props.rs`**
 
 ```rust
 use proptest::prelude::*;
@@ -2113,7 +2113,7 @@ fn regress_put_command_validation() {
 }
 ```
 
-- [ ] **Step 3: Создать `native/kernel/src/scp/scp_kani.rs`**
+- [x] **Step 3: Создать `native/kernel/src/scp/scp_kani.rs`**
 
 ```rust
 #![allow(clippy::indexing_slicing)]
@@ -2151,7 +2151,7 @@ fn proof_quote_roundtrip_and_safe() {
 }
 ```
 
-- [ ] **Step 4: Подключить модуль и прогнать тесты**
+- [x] **Step 4: Подключить модуль и прогнать тесты**
 
 В `native/kernel/src/lib.rs` добавить `pub mod scp;`.
 Run:
@@ -2160,7 +2160,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-kernel --offline --manifest-path 
 ```
 Expected: PASS.
 
-- [ ] **Step 5: Перевести `cc-ssh::scp` на ядро**
+- [x] **Step 5: Перевести `cc-ssh::scp` на ядро**
 
 В `native/ssh/Cargo.toml` добавить `cc-kernel = { path = "../kernel" }`.
 В `native/ssh/src/scp.rs`:
@@ -2205,7 +2205,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-ssh --offline --manifest-path nat
 ```
 Expected: PASS (live-тесты SSH не запускать без `CC4_SSH_*`).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add native/kernel/src/lib.rs native/kernel/src/scp native/ssh/Cargo.toml native/ssh/src/scp.rs native/Cargo.lock
@@ -2231,7 +2231,7 @@ git commit -m "feat(kernel): SCP-заголовки, кавычки и кома�
   - `apply_patches(buf: &mut [u8], w: u16, h: u16, patches: &[RectPatch]) -> Result<(), PatchError>`
 - Consumes: `cc-kernel` каркас.
 
-- [ ] **Step 1: Создать `native/kernel/src/vnc/mod.rs`**
+- [x] **Step 1: Создать `native/kernel/src/vnc/mod.rs`**
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2340,7 +2340,7 @@ pub fn apply_patches(buf: &mut [u8], w: u16, h: u16, patches: &[RectPatch]) -> R
 mod vnc_props;
 ```
 
-- [ ] **Step 2: Создать `native/kernel/src/vnc/vnc_props.rs`**
+- [x] **Step 2: Создать `native/kernel/src/vnc/vnc_props.rs`**
 
 ```rust
 #[cfg(test)]
@@ -2457,7 +2457,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 3: Подключить модуль и прогнать тесты**
+- [x] **Step 3: Подключить модуль и прогнать тесты**
 
 В `native/kernel/src/lib.rs` добавить `pub mod vnc;`.
 Run:
@@ -2466,7 +2466,7 @@ cargo +stable-x86_64-pc-windows-gnu test -p cc-kernel --offline --manifest-path 
 ```
 Expected: PASS.
 
-- [ ] **Step 4: Перевести `cc-core::vnc` и `vnc_ops` на ядро**
+- [x] **Step 4: Перевести `cc-core::vnc` и `vnc_ops` на ядро**
 
 В `native/core/Cargo.toml` добавить `cc-kernel = { path = "../kernel" }`.
 В `native/core/src/vnc/mod.rs` удалить локальное определение `RectPatch` и добавить:
@@ -2507,7 +2507,7 @@ cargo +stable-x86_64-pc-windows-gnu check --offline --manifest-path tauri-ui\src
 ```
 Expected: PASS/CHECK OK. Если тесты `cc-core` включают live-тесты, гонять только `--lib` и unit-тесты без сети.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add native/kernel/src/lib.rs native/kernel/src/vnc native/core/Cargo.toml native/core/src/vnc/mod.rs native/Cargo.lock tauri-ui/src-tauri/Cargo.toml tauri-ui/src-tauri/Cargo.lock tauri-ui/src-tauri/src/vnc_ops.rs
@@ -2527,7 +2527,7 @@ git commit -m "feat(kernel): атомарное применение VNC-пат�
 - Consumes: все предыдущие задачи.
 - Produces: зелёные тесты, clippy, Kani CI-конфигурация, запись о результате.
 
-- [ ] **Step 1: Прогнать полный набор локально**
+- [x] **Step 1: Прогнать полный набор локально**
 
 Run:
 ```powershell
@@ -2541,15 +2541,15 @@ cargo +stable-x86_64-pc-windows-gnu test --offline --manifest-path tauri-ui\src-
 ```
 Expected: PASS. Живые тесты БД/SSH без переменных `CC4_DB_PASS_FILE`/`CC4_SSH_*` не запускать.
 
-- [ ] **Step 2: Проверить `proptest-regressions` и повторяемость**
+- [x] **Step 2: Проверить `proptest-regressions` и повторяемость**
 
 Если появились файлы `native/kernel/**/proptest-regressions/*.txt`, убедиться, что они добавлены в git. Повторный прогон тестов должен быть зелёным и детерминированным.
 
-- [ ] **Step 3: Проверить Kani локально или в CI**
+- [x] **Step 3: Проверить Kani локально или в CI**
 
 Если WSL недоступен, запушить ветку и дождаться job `kani` в GitHub Actions. Ожидаемый результат: `cargo-kani -p cc-kernel` проходит; harness'ы `proof_decode_numeric_no_panic`, `proof_safe_rel_path_invariants`, `proof_quote_roundtrip_and_safe` не отключают unwinding assertions и укладываются в 5 минут. Если Kani находит контрпример, исправить реализацию или сузить домен только через `kani::assume` с обоснованием и подтверждением человека.
 
-- [ ] **Step 4: (Опционально, одноразово) Мутационная проверка**
+- [x] **Step 4: (Опционально, одноразово) Мутационная проверка**
 
 Если `cargo-mutants` установлен, выполнить:
 ```powershell
@@ -2557,7 +2557,7 @@ cargo mutants -p cc-kernel --manifest-path native\Cargo.toml --in-place=false
 ```
 Ожидание: выжившие мутанты в проверяемой логике отсутствуют; иначе добавить свойства/регресс-тесты.
 
-- [ ] **Step 5: Запись в `docs/backlog.md` (если файл не имеет чужих незакоммиченных правок)**
+- [x] **Step 5: Запись в `docs/backlog.md` (если файл не имеет чужих незакоммиченных правок)**
 
 Если `docs/backlog.md` чистый (`git status --short docs/backlog.md` пуст), добавить в конец раздела об изменениях (в формате существующих записей) краткую строку:
 ```markdown
@@ -2567,7 +2567,7 @@ cargo mutants -p cc-kernel --manifest-path native\Cargo.toml --in-place=false
 ```
 Если файл уже изменён пользователем, запись не добавлять и коммитить только `native/kernel`; отметить в отчёте, что запись в backlog отложена.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add native/kernel
