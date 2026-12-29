@@ -58,3 +58,17 @@ fn empty_push_is_noop() {
     assert_eq!(dec.push(b""), "");
     assert_eq!(dec.flush(), None);
 }
+
+#[test]
+fn single_byte_cp1251_parity_with_encoding_rs() {
+    for byte in 0u8..=255 {
+        let mut dec = PtyDecoder::default();
+        let mut got = dec.push(&[byte]);
+        if let Some(tail) = dec.flush() {
+            got.push_str(&tail);
+        }
+        let raw = [byte];
+        let (expected, _, _) = encoding_rs::WINDOWS_1251.decode(&raw);
+        assert_eq!(got, expected, "byte 0x{byte:02X}");
+    }
+}
