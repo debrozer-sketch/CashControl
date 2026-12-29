@@ -85,6 +85,16 @@ impl StrSink for String {
     }
 }
 
+pub(super) trait ByteSink {
+    fn push_byte(&mut self, b: u8);
+}
+
+impl ByteSink for String {
+    fn push_byte(&mut self, b: u8) {
+        self.push(b as char);
+    }
+}
+
 impl ScpHeader {
     /// Разбирает строку заголовка SCP `C<mode> <size> <name>`.
     ///
@@ -177,8 +187,33 @@ impl ScpWire {
             return Ok("''".into());
         }
         let mut out = String::with_capacity(path.len() + quotes * 3 + 2);
-        Self::write_quoted(path, &mut out);
+        if path.is_ascii() {
+            Self::write_quoted_ascii(path.as_bytes(), &mut out);
+        } else {
+            Self::write_quoted(path, &mut out);
+        }
         Ok(out)
+    }
+
+    pub(super) fn write_quoted_ascii<S: ByteSink>(bytes: &[u8], out: &mut S) {
+        if bytes.iter().all(|&b| is_safe_shell_byte(b)) {
+            for &b in bytes {
+                out.push_byte(b);
+            }
+            return;
+        }
+        out.push_byte(b'\'');
+        for &b in bytes {
+            if b == b'\'' {
+                out.push_byte(b'\'');
+                out.push_byte(b'\\');
+                out.push_byte(b'\'');
+                out.push_byte(b'\'');
+            } else {
+                out.push_byte(b);
+            }
+        }
+        out.push_byte(b'\'');
     }
 
     pub(super) fn write_quoted<S: StrSink>(path: &str, out: &mut S) {
