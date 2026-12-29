@@ -64,7 +64,7 @@ pub(super) enum Violation {
 pub(super) enum VisitError<'a> {
     Empty,
     Absolute,
-    Segment(&'a str, Violation),
+    Segment(&'a [u8], Violation),
 }
 
 fn is_dot_or_dotdot(bytes: &[u8]) -> bool {
@@ -121,8 +121,7 @@ fn first_illegal_char(bytes: &[u8]) -> Option<char> {
     None
 }
 
-fn check_segment(seg: &str) -> Result<(), Violation> {
-    let bytes = seg.as_bytes();
+fn check_segment(bytes: &[u8]) -> Result<(), Violation> {
     if bytes.is_empty() {
         return Err(Violation::EmptySegment);
     }
@@ -141,14 +140,16 @@ fn check_segment(seg: &str) -> Result<(), Violation> {
     Ok(())
 }
 
-pub(super) fn visit_segments<'a, F>(rel: &'a str, mut visit: F) -> Result<(), VisitError<'a>>
+pub(super) fn visit_segment_ranges<'a, F>(
+    bytes: &'a [u8],
+    mut visit: F,
+) -> Result<(), VisitError<'a>>
 where
-    F: FnMut(&'a str),
+    F: FnMut(usize, usize),
 {
-    if rel.is_empty() {
+    if bytes.is_empty() {
         return Err(VisitError::Empty);
     }
-    let bytes = rel.as_bytes();
     if matches!(bytes.first(), Some(b'/') | Some(b'\\')) {
         return Err(VisitError::Absolute);
     }
@@ -158,12 +159,12 @@ where
     while i <= bytes.len() {
         let is_sep = matches!(bytes.get(i), Some(b'/') | Some(b'\\'));
         if i == bytes.len() || is_sep {
-            let seg = match rel.get(start..i) {
+            let seg = match bytes.get(start..i) {
                 Some(seg) => seg,
-                None => return Err(VisitError::Segment("", Violation::EmptySegment)),
+                None => return Err(VisitError::Segment(&[], Violation::EmptySegment)),
             };
             check_segment(seg).map_err(|v| VisitError::Segment(seg, v))?;
-            visit(seg);
+            visit(start, i);
             count = count.saturating_add(1);
             start = i.saturating_add(1);
         }
@@ -193,7 +194,11 @@ impl SafeRelPath {
     ///   `TrailingDotOrSpace`, `ReservedName(String)`, `IllegalChar(char)`.
     pub fn parse(rel: &str) -> Result<Self, PathError> {
         let mut segments = Vec::new();
-        let parsed = visit_segments(rel, |seg| segments.push(seg.to_string()));
+        let parsed = visit_segment_ranges(rel.as_bytes(), |start, end| {
+            if let Some(seg) = rel.get(start..end) {
+                segments.push(seg.to_string());
+            }
+        });
         match parsed {
             Ok(()) => {
                 if segments.is_empty() {
@@ -209,7 +214,8 @@ impl SafeRelPath {
                 Err(PathError::TrailingDotOrSpace)
             }
             Err(VisitError::Segment(seg, Violation::ReservedName)) => {
-                Err(PathError::ReservedName(seg.to_string()))
+                let name = core::str::from_utf8(seg).unwrap_or("").to_string();
+                Err(PathError::ReservedName(name))
             }
             Err(VisitError::Segment(_, Violation::IllegalChar(c))) => Err(PathError::IllegalChar(c)),
         }
