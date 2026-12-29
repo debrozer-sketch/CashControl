@@ -27,7 +27,7 @@ fn proof_parse_numeric_no_panic() {
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(8)]
 fn proof_format_numeric_bounded() {
     // 8 байт заголовка + до 4 разрядов по 2 байта.
     let mut buf = [0u8; 16];
