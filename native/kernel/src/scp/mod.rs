@@ -196,6 +196,11 @@ impl ScpWire {
     }
 
     pub(super) fn write_quoted_ascii<S: ByteSink>(bytes: &[u8], out: &mut S) {
+        if bytes.is_empty() {
+            out.push_byte(b'\'');
+            out.push_byte(b'\'');
+            return;
+        }
         if bytes.iter().all(|&b| is_safe_shell_byte(b)) {
             for &b in bytes {
                 out.push_byte(b);

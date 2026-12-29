@@ -52,6 +52,21 @@ impl std::fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
+#[derive(Clone, Copy)]
+pub(super) enum Violation {
+    EmptySegment,
+    Traversal,
+    TrailingDotOrSpace,
+    ReservedName,
+    IllegalChar(char),
+}
+
+pub(super) enum VisitError<'a> {
+    Empty,
+    Absolute,
+    Segment(&'a str, Violation),
+}
+
 fn is_dot_or_dotdot(bytes: &[u8]) -> bool {
     matches!(bytes, [b'.'] | [b'.', b'.'])
 }
@@ -106,6 +121,60 @@ fn first_illegal_char(bytes: &[u8]) -> Option<char> {
     None
 }
 
+fn check_segment(seg: &str) -> Result<(), Violation> {
+    let bytes = seg.as_bytes();
+    if bytes.is_empty() {
+        return Err(Violation::EmptySegment);
+    }
+    if is_dot_or_dotdot(bytes) {
+        return Err(Violation::Traversal);
+    }
+    if matches!(bytes.last(), Some(b'.') | Some(b' ')) {
+        return Err(Violation::TrailingDotOrSpace);
+    }
+    if reserved_name(bytes) {
+        return Err(Violation::ReservedName);
+    }
+    if let Some(c) = first_illegal_char(bytes) {
+        return Err(Violation::IllegalChar(c));
+    }
+    Ok(())
+}
+
+pub(super) fn visit_segments<'a, F>(rel: &'a str, mut visit: F) -> Result<(), VisitError<'a>>
+where
+    F: FnMut(&'a str),
+{
+    if rel.is_empty() {
+        return Err(VisitError::Empty);
+    }
+    let bytes = rel.as_bytes();
+    if matches!(bytes.first(), Some(b'/') | Some(b'\\')) {
+        return Err(VisitError::Absolute);
+    }
+    let mut count = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        let is_sep = matches!(bytes.get(i), Some(b'/') | Some(b'\\'));
+        if i == bytes.len() || is_sep {
+            let seg = match rel.get(start..i) {
+                Some(seg) => seg,
+                None => return Err(VisitError::Segment("", Violation::EmptySegment)),
+            };
+            check_segment(seg).map_err(|v| VisitError::Segment(seg, v))?;
+            visit(seg);
+            count = count.saturating_add(1);
+            start = i.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    if count == 0 {
+        return Err(VisitError::Empty);
+    }
+    Ok(())
+}
+
 impl SafeRelPath {
     /// Разбирает относительный путь по лексической политике Windows.
     ///
@@ -123,48 +192,27 @@ impl SafeRelPath {
     /// - Errors: `Empty`, `EmptySegment`, `Absolute`, `Traversal`,
     ///   `TrailingDotOrSpace`, `ReservedName(String)`, `IllegalChar(char)`.
     pub fn parse(rel: &str) -> Result<Self, PathError> {
-        if rel.is_empty() {
-            return Err(PathError::Empty);
-        }
-        let bytes = rel.as_bytes();
-        if matches!(bytes.first(), Some(b'/') | Some(b'\\')) {
-            return Err(PathError::Absolute);
-        }
         let mut segments = Vec::new();
-        let mut start = 0usize;
-        let mut i = 0usize;
-        while i <= bytes.len() {
-            let is_sep = matches!(bytes.get(i), Some(b'/') | Some(b'\\'));
-            if i == bytes.len() || is_sep {
-                let seg = match rel.get(start..i) {
-                    Some(seg) => seg,
-                    None => return Err(PathError::EmptySegment),
-                };
-                let seg_bytes = seg.as_bytes();
-                if seg_bytes.is_empty() {
-                    return Err(PathError::EmptySegment);
+        let parsed = visit_segments(rel, |seg| segments.push(seg.to_string()));
+        match parsed {
+            Ok(()) => {
+                if segments.is_empty() {
+                    return Err(PathError::Empty);
                 }
-                if is_dot_or_dotdot(seg_bytes) {
-                    return Err(PathError::Traversal);
-                }
-                if matches!(seg_bytes.last(), Some(b'.') | Some(b' ')) {
-                    return Err(PathError::TrailingDotOrSpace);
-                }
-                if reserved_name(seg_bytes) {
-                    return Err(PathError::ReservedName(seg.to_string()));
-                }
-                if let Some(c) = first_illegal_char(seg_bytes) {
-                    return Err(PathError::IllegalChar(c));
-                }
-                segments.push(seg.to_string());
-                start = i.saturating_add(1);
+                Ok(Self { segments })
             }
-            i = i.saturating_add(1);
+            Err(VisitError::Empty) => Err(PathError::Empty),
+            Err(VisitError::Absolute) => Err(PathError::Absolute),
+            Err(VisitError::Segment(_, Violation::EmptySegment)) => Err(PathError::EmptySegment),
+            Err(VisitError::Segment(_, Violation::Traversal)) => Err(PathError::Traversal),
+            Err(VisitError::Segment(_, Violation::TrailingDotOrSpace)) => {
+                Err(PathError::TrailingDotOrSpace)
+            }
+            Err(VisitError::Segment(seg, Violation::ReservedName)) => {
+                Err(PathError::ReservedName(seg.to_string()))
+            }
+            Err(VisitError::Segment(_, Violation::IllegalChar(c))) => Err(PathError::IllegalChar(c)),
         }
-        if segments.is_empty() {
-            return Err(PathError::Empty);
-        }
-        Ok(Self { segments })
     }
 
     /// Возвращает проверенные сегменты пути в исходном порядке.
