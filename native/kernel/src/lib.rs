@@ -17,7 +17,9 @@
 
 //! Чистое Sans-I/O ядро CashControl4: алгоритмы без сети, ФС и Win32.
 
+pub mod hosts;
 pub mod pg;
+pub mod pty;
 pub mod scp;
 pub mod update;
 pub mod vnc;

@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use cc_kernel::hosts::host_expr;
 use crate::known_hosts::{HostKeyDecision, KnownHosts};
 use crate::pty::{open_pty, PtyError, PtySession};
 use russh_sftp::client::rawsession::RawSftpSession;
@@ -228,7 +229,7 @@ pub(crate) struct TofuHandler {
 
 impl TofuHandler {
     fn expected_fingerprint(&self) -> Option<String> {
-        let expr = host_expr_of(&self.host, self.port);
+        let expr = host_expr(&self.host, self.port);
         self.known_hosts
             .lines()
             .into_iter()
@@ -303,14 +304,6 @@ impl client::Handler for TofuHandler {
             .send(SshEvent::Disconnected { reason: text })
             .await;
         Ok(())
-    }
-}
-
-fn host_expr_of(host: &str, port: u16) -> String {
-    if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
     }
 }
 

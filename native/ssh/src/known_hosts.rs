@@ -1,34 +1,21 @@
-
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cc_kernel::hosts::{self, HostKeyEntry};
 use fs2::FileExt;
+
+pub use cc_kernel::hosts::HostKeyDecision;
 
 const LOCK_DEADLINE: Duration = Duration::from_secs(2);
 const LOCK_POLL: Duration = Duration::from_millis(20);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostKeyDecision {
-        Trusted,
-        FirstUse,
-        Mismatch,
-}
 
 pub struct KnownHosts {
     path: PathBuf,
 }
 
 pub type Result<T> = std::io::Result<T>;
-
-fn host_expr(host: &str, port: u16) -> String {
-    if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
-    }
-}
 
 pub struct LockGuard {
     _file: fs::File,
@@ -43,28 +30,26 @@ impl KnownHosts {
         &self.path
     }
 
-                pub(crate) fn lines(&self) -> Vec<(String, String)> {
-        let Ok(text) = fs::read_to_string(&self.path) else {
-            return Vec::new();
-        };
-        text.lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('|') || line.starts_with('#') {
-                    return None;
-                }
-                let (expr, key) = line.split_once(' ')?;
-                Some((expr.to_string(), key.to_string()))
-            })
+    fn read_text(&self) -> String {
+        fs::read_to_string(&self.path).unwrap_or_default()
+    }
+
+    fn entries(&self) -> Vec<HostKeyEntry> {
+        hosts::parse_entries(&self.read_text())
+    }
+
+    pub(crate) fn lines(&self) -> Vec<(String, String)> {
+        self.entries()
+            .into_iter()
+            .map(|entry| (entry.host, entry.key))
             .collect()
     }
 
     pub fn has_entry(&self, host: &str, port: u16) -> bool {
-        let expr = host_expr(host, port);
-        self.lines().iter().any(|(e, _)| e == &expr)
+        hosts::has_entry(&self.entries(), host, port)
     }
 
-                pub fn acquire_lock(&self) -> Result<LockGuard> {
+    pub fn acquire_lock(&self) -> Result<LockGuard> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -91,99 +76,46 @@ impl KnownHosts {
     }
 
     pub fn decide(&self, host: &str, port: u16, key_openssh: &str) -> HostKeyDecision {
-        let expr = host_expr(host, port);
-        let mut has_record = false;
-        for (recorded_expr, recorded_key) in self.lines() {
-            if recorded_expr == expr {
-                has_record = true;
-                if recorded_key == key_openssh {
-                    return HostKeyDecision::Trusted;
-                }
+        hosts::decide(&self.entries(), host, port, key_openssh)
+    }
+
+    pub fn record(&self, host: &str, port: u16, key_openssh: &str) -> Result<()> {
+        let _lock = self.acquire_lock()?;
+        let text = self.read_text();
+        let entries = hosts::parse_entries(&text);
+        match hosts::merge_record(&entries, host, port, key_openssh) {
+            None => Ok(()),
+            Some(records) => {
+                let foreign = hosts::foreign_lines(&text);
+                self.write_all(&records, &foreign)
             }
-        }
-        if has_record {
-            HostKeyDecision::Mismatch
-        } else {
-            HostKeyDecision::FirstUse
         }
     }
 
-                pub fn record(&self, host: &str, port: u16, key_openssh: &str) -> Result<()> {
+    pub fn forget(&self, host: &str, port: u16) -> Result<usize> {
         let _lock = self.acquire_lock()?;
-        let expr = host_expr(host, port);
-        let mut records: Vec<(String, String)> = Vec::new();
-        let mut foreign: Vec<String> = Vec::new();
-        let mut replaced = false;
-        for (recorded_expr, recorded_key) in self.lines() {
-            if recorded_expr == expr {
-                if recorded_key == key_openssh {
-                    return Ok(());
-                }
-                if !replaced {
-                    records.push((expr.clone(), key_openssh.to_string()));
-                    replaced = true;
-                }
-                continue;
-            }
-            records.push((recorded_expr, recorded_key));
-        }
-        if !replaced {
-            records.push((expr.clone(), key_openssh.to_string()));
-        }
-                if let Ok(text) = fs::read_to_string(&self.path) {
-            for line in text.lines() {
-                let line = line.trim();
-                if !line.is_empty() && (line.starts_with('|') || line.starts_with('#')) {
-                    foreign.push(line.to_string());
-                }
-            }
-        }
-        self.write_all(&records, &foreign)
-    }
-
-            pub fn forget(&self, host: &str, port: u16) -> Result<usize> {
-        let _lock = self.acquire_lock()?;
-        let expr = host_expr(host, port);
-        let kept: Vec<(String, String)> = self
-            .lines()
-            .into_iter()
-            .filter(|(e, _)| *e != expr)
-            .collect();
-        let removed = self.lines().len() - kept.len();
-        let foreign: Vec<String> = fs::read_to_string(&self.path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let l = l.trim();
-                if !l.is_empty() && (l.starts_with('|') || l.starts_with('#')) {
-                    Some(l.to_string())
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let text = self.read_text();
+        let entries = hosts::parse_entries(&text);
+        let (kept, removed) = hosts::forget_entries(&entries, host, port);
+        let foreign = hosts::foreign_lines(&text);
         self.write_all(&kept, &foreign)?;
         Ok(removed)
     }
 
-    fn write_all(&self, records: &[(String, String)], foreign: &[String]) -> Result<()> {
+    fn write_all(&self, records: &[HostKeyEntry], foreign: &[String]) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
         let tmp = self.path.with_extension("tmp");
         {
             let mut file = fs::File::create(&tmp)?;
-            for (expr, key) in records {
-                writeln!(file, "{expr} {key}")?;
-            }
-            for line in foreign {
-                writeln!(file, "{line}")?;
-            }
+            let text = hosts::render_file(records, foreign);
+            file.write_all(text.as_bytes())?;
             file.flush()?;
             file.sync_all()?;
         }
         fs::rename(&tmp, &self.path)?;
-                #[cfg(unix)]
+        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
@@ -224,7 +156,7 @@ mod tests {
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
 
         assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
-                        assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
+        assert_eq!(kh.decide("10.0.0.5", 22, KEY_B), HostKeyDecision::Mismatch);
     }
 
     #[test]
@@ -242,7 +174,7 @@ mod tests {
 
     #[test]
     fn one_line_per_host_expr_on_rotation() {
-                        let dir = temp_dir("rotate");
+        let dir = temp_dir("rotate");
         let path = dir.join("known_hosts");
         let kh = KnownHosts::new(&path);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
@@ -264,7 +196,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("[10.0.0.5]:2222 "), "текст: {text}");
         assert_eq!(kh.decide("10.0.0.5", 2222, KEY_A), HostKeyDecision::Trusted);
-                assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
+        assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
     }
 
     #[test]
@@ -280,13 +212,13 @@ mod tests {
 
         assert_eq!(kh.decide("10.0.0.5", 22, KEY_A), HostKeyDecision::FirstUse);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
-                let text = fs::read_to_string(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 3);
     }
 
     #[test]
     fn record_is_atomic_no_tmp_left() {
-                let dir = temp_dir("atomic");
+        let dir = temp_dir("atomic");
         let path = dir.join("known_hosts");
         fs::write(&path, "10.0.0.9 ssh-rsa AAAAotherhost\n").unwrap();
         let kh = KnownHosts::new(&path);
@@ -321,7 +253,7 @@ mod tests {
 
     #[test]
     fn lock_rejects_concurrent_writer() {
-                        let dir = temp_dir("lock");
+        let dir = temp_dir("lock");
         let path = dir.join("known_hosts");
         let kh = KnownHosts::new(&path);
         kh.record("10.0.0.5", 22, KEY_A).unwrap();
