@@ -3,16 +3,16 @@
 use super::numeric::{CharSink, NumericView};
 
 struct FixedSink {
-    buf: [u8; 64],
     len: usize,
+    valid: bool,
 }
 
 impl CharSink for FixedSink {
     fn push_char(&mut self, c: char) {
-        if let Some(slot) = self.buf.get_mut(self.len) {
-            *slot = c as u8;
-            self.len += 1;
+        if !(c.is_ascii_digit() || c == '.') {
+            self.valid = false;
         }
+        self.len = self.len.saturating_add(1);
     }
 }
 
@@ -27,7 +27,7 @@ fn proof_parse_numeric_no_panic() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(10)]
 fn proof_format_numeric_bounded() {
     // 8 байт заголовка + до 4 разрядов по 2 байта.
     let mut buf = [0u8; 16];
@@ -61,10 +61,10 @@ fn proof_format_numeric_bounded() {
     let end = 8 + 2 * nd_usize;
     if let Some(input) = buf.get(..end) {
         if let Ok(view) = NumericView::parse(input) {
-            let mut sink = FixedSink { buf: [0u8; 64], len: 0 };
+            let mut sink = FixedSink { len: 0, valid: true };
             let _ = view.write_body(&mut sink);
-            assert!(sink.len <= sink.buf.len());
-            assert!(sink.buf.iter().all(|&b| b == 0 || b.is_ascii_digit() || b == b'.'));
+            assert!(sink.len <= 64);
+            assert!(sink.valid);
         }
     }
 }
