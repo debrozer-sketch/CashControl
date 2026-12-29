@@ -52,37 +52,58 @@ impl std::fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
-fn reserved_name(seg: &str) -> bool {
-    let bytes = seg.as_bytes();
-    let mut end = bytes.len();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if let Some(&b) = bytes.get(i) {
-            if b == b'.' {
-                end = i;
-                break;
+fn is_dot_or_dotdot(bytes: &[u8]) -> bool {
+    matches!(bytes, [b'.'] | [b'.', b'.'])
+}
+
+fn reserved_name(bytes: &[u8]) -> bool {
+    let (a, b, c) = match bytes {
+        [a, b, c, ..] => (a.to_ascii_uppercase(), b.to_ascii_uppercase(), c.to_ascii_uppercase()),
+        _ => return false,
+    };
+    let at_end_or_dot = matches!(bytes.get(3), None | Some(b'.'));
+    let starts_with = |x: u8, y: u8, z: u8| a == x && b == y && c == z;
+    if starts_with(b'C', b'O', b'N')
+        || starts_with(b'P', b'R', b'N')
+        || starts_with(b'A', b'U', b'X')
+        || starts_with(b'N', b'U', b'L')
+    {
+        return at_end_or_dot;
+    }
+    if starts_with(b'C', b'O', b'M') || starts_with(b'L', b'P', b'T') {
+        if let Some(&d) = bytes.get(3) {
+            if (b'1'..=b'9').contains(&d) {
+                return matches!(bytes.get(4), None | Some(b'.'));
             }
         }
-        i += 1;
     }
-    match bytes.get(..end) {
-        Some([a, b, c]) => {
-            let (a, b, c) =
-                (a.to_ascii_uppercase(), b.to_ascii_uppercase(), c.to_ascii_uppercase());
-            (a == b'C' && b == b'O' && c == b'N')
-                || (a == b'P' && b == b'R' && c == b'N')
-                || (a == b'A' && b == b'U' && c == b'X')
-                || (a == b'N' && b == b'U' && c == b'L')
+    false
+}
+
+fn first_illegal_char(bytes: &[u8]) -> Option<char> {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = match bytes.get(i) {
+            Some(&b) => b,
+            None => break,
+        };
+        if b < 0x20
+            || b == 0x7f
+            || matches!(b, b'<' | b'>' | b':' | b'"' | b'|' | b'?' | b'*')
+        {
+            return Some(b as char);
         }
-        Some([a, b, c, d]) => {
-            let (a, b, c) =
-                (a.to_ascii_uppercase(), b.to_ascii_uppercase(), c.to_ascii_uppercase());
-            ((a == b'C' && b == b'O' && c == b'M') || (a == b'L' && b == b'P' && c == b'T'))
-                && *d >= b'1'
-                && *d <= b'9'
+        if b == 0xc2 {
+            if let Some(&next) = bytes.get(i.saturating_add(1)) {
+                if (0x80..=0x9f).contains(&next) {
+                    let cp = 0x80u32 + u32::from(next.wrapping_sub(0x80));
+                    return Some(char::from_u32(cp).unwrap_or('\u{80}'));
+                }
+            }
         }
-        _ => false,
+        i = i.saturating_add(1);
     }
+    None
 }
 
 impl SafeRelPath {
@@ -105,29 +126,40 @@ impl SafeRelPath {
         if rel.is_empty() {
             return Err(PathError::Empty);
         }
-        if rel.starts_with('/') || rel.starts_with('\\') {
+        let bytes = rel.as_bytes();
+        if matches!(bytes.first(), Some(b'/') | Some(b'\\')) {
             return Err(PathError::Absolute);
         }
         let mut segments = Vec::new();
-        for seg in rel.split(['/', '\\']) {
-            if seg.is_empty() {
-                return Err(PathError::EmptySegment);
-            }
-            if seg == "." || seg == ".." {
-                return Err(PathError::Traversal);
-            }
-            if seg.ends_with('.') || seg.ends_with(' ') {
-                return Err(PathError::TrailingDotOrSpace);
-            }
-            if reserved_name(seg) {
-                return Err(PathError::ReservedName(seg.to_string()));
-            }
-            for c in seg.chars() {
-                if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i <= bytes.len() {
+            let is_sep = matches!(bytes.get(i), Some(b'/') | Some(b'\\'));
+            if i == bytes.len() || is_sep {
+                let seg = match rel.get(start..i) {
+                    Some(seg) => seg,
+                    None => return Err(PathError::EmptySegment),
+                };
+                let seg_bytes = seg.as_bytes();
+                if seg_bytes.is_empty() {
+                    return Err(PathError::EmptySegment);
+                }
+                if is_dot_or_dotdot(seg_bytes) {
+                    return Err(PathError::Traversal);
+                }
+                if matches!(seg_bytes.last(), Some(b'.') | Some(b' ')) {
+                    return Err(PathError::TrailingDotOrSpace);
+                }
+                if reserved_name(seg_bytes) {
+                    return Err(PathError::ReservedName(seg.to_string()));
+                }
+                if let Some(c) = first_illegal_char(seg_bytes) {
                     return Err(PathError::IllegalChar(c));
                 }
+                segments.push(seg.to_string());
+                start = i.saturating_add(1);
             }
-            segments.push(seg.to_string());
+            i = i.saturating_add(1);
         }
         if segments.is_empty() {
             return Err(PathError::Empty);

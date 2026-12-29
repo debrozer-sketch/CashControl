@@ -13,9 +13,10 @@ fn proof_safe_rel_path_invariants() {
         if let Ok(p) = SafeRelPath::parse(s) {
             assert!(!p.segments().is_empty());
             for seg in p.segments() {
-                assert!(!seg.is_empty());
-                assert!(seg != "." && seg != "..");
-                assert!(!seg.ends_with('.') && !seg.ends_with(' '));
+                let b = seg.as_bytes();
+                assert!(!b.is_empty());
+                assert!(!matches!(b, [b'.'] | [b'.', b'.']));
+                assert!(!matches!(b.last(), Some(b'.') | Some(b' ')));
             }
         }
     }
