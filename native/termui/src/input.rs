@@ -1,4 +1,111 @@
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MouseMode {
+    pub report_click: bool,
+    pub report_drag: bool,
+    pub report_motion: bool,
+    pub sgr: bool,
+    pub utf8: bool,
+}
+
+impl MouseMode {
+    pub fn enabled(&self) -> bool {
+        self.report_click || self.report_drag || self.report_motion
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+impl MouseButton {
+    fn code(self) -> u8 {
+        match self {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseEventKind {
+    Down,
+    Up,
+    Move,
+    WheelUp,
+    WheelDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MouseInput {
+    pub kind: MouseEventKind,
+    pub button: Option<MouseButton>,
+    pub col: usize,
+    pub row: usize,
+    pub shift: bool,
+    pub alt: bool,
+    pub control: bool,
+}
+
+fn mouse_coordinate(out: &mut Vec<u8>, value: u32, utf8: bool) {
+    if utf8 {
+        let ch = char::from_u32(value).unwrap_or('\u{fffd}');
+        let mut buf = [0u8; 4];
+        out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+    } else {
+        out.push(value as u8);
+    }
+}
+
+pub fn encode_mouse(mode: &MouseMode, input: &MouseInput) -> Option<Vec<u8>> {
+    if !mode.enabled() {
+        return None;
+    }
+    let is_release = matches!(input.kind, MouseEventKind::Up);
+    let base = match input.kind {
+        MouseEventKind::Down | MouseEventKind::Up => input.button?.code(),
+        MouseEventKind::Move => {
+            if !mode.report_motion && !(mode.report_drag && input.button.is_some()) {
+                return None;
+            }
+            input.button.map(MouseButton::code).unwrap_or(3).saturating_add(32)
+        }
+        MouseEventKind::WheelUp => 64,
+        MouseEventKind::WheelDown => 65,
+    };
+    let mut modifiers = 0u8;
+    if input.shift {
+        modifiers = modifiers.saturating_add(4);
+    }
+    if input.alt {
+        modifiers = modifiers.saturating_add(8);
+    }
+    if input.control {
+        modifiers = modifiers.saturating_add(16);
+    }
+    let code = base.saturating_add(modifiers);
+    let x = input.col.saturating_add(1);
+    let y = input.row.saturating_add(1);
+    if mode.sgr {
+        let final_byte = if is_release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{code};{x};{y}{final_byte}").into_bytes());
+    }
+    if x > 223 || y > 223 {
+        return None;
+    }
+    let legacy_base = if is_release { 3 } else { base };
+    let legacy_code = legacy_base.saturating_add(modifiers);
+    let mut out = vec![0x1b, b'[', b'M'];
+    mouse_coordinate(&mut out, u32::from(legacy_code.saturating_add(32)), mode.utf8);
+    mouse_coordinate(&mut out, x as u32 + 32, mode.utf8);
+    mouse_coordinate(&mut out, y as u32 + 32, mode.utf8);
+    Some(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInput {
     pub key: KeyCode,

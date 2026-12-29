@@ -1,5 +1,7 @@
 
-use super::input::{encode, KeyCode, KeyInput};
+use super::input::{
+    encode, encode_mouse, KeyCode, KeyInput, MouseButton, MouseEventKind, MouseInput, MouseMode,
+};
 use super::kernel::{KernelEvent, Size, TermKernel};
 
 fn input(key: KeyCode, text: &str) -> KeyInput {
@@ -288,6 +290,135 @@ fn selection_with_scrollback() {
     kernel.update_selection(4, 0);
     let text = kernel.selection_text().unwrap();
     assert!(text.starts_with("line6"), "text = {text:?}");
+}
+
+#[test]
+fn clipboard_store_via_osc52() {
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
+    kernel.feed(b"\x1b]52;c;SGVsbG8=\x07");
+    let events = kernel.take_events();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, KernelEvent::ClipboardStore(text) if text == "Hello")));
+}
+
+#[test]
+fn terminal_mouse_modes_are_exposed() {
+    let mut kernel = TermKernel::new(Size {
+        columns: 10,
+        screen_lines: 4,
+    });
+    assert!(!kernel.term_state().mouse.enabled());
+    kernel.feed(b"\x1b[?1000h");
+    let mouse = kernel.term_state().mouse;
+    assert!(mouse.enabled());
+    assert!(mouse.report_click);
+    assert!(!mouse.report_drag && !mouse.report_motion);
+    kernel.feed(b"\x1b[?1002h");
+    let mouse = kernel.term_state().mouse;
+    assert!(mouse.report_drag && !mouse.report_click);
+    kernel.feed(b"\x1b[?1003h");
+    let mouse = kernel.term_state().mouse;
+    assert!(mouse.report_motion && !mouse.report_click && !mouse.report_drag);
+    kernel.feed(b"\x1b[?1006h");
+    assert!(kernel.term_state().mouse.sgr);
+    kernel.feed(b"\x1b[?1006l\x1b[?1003l");
+    assert!(!kernel.term_state().mouse.enabled());
+}
+
+fn mouse(kind: MouseEventKind, button: Option<MouseButton>, col: usize, row: usize) -> MouseInput {
+    MouseInput {
+        kind,
+        button,
+        col,
+        row,
+        shift: false,
+        alt: false,
+        control: false,
+    }
+}
+
+#[test]
+fn mouse_encoding_legacy_and_sgr() {
+    let disabled = MouseMode::default();
+    assert!(encode_mouse(&disabled, &mouse(MouseEventKind::Down, Some(MouseButton::Left), 0, 0)).is_none());
+
+    let click = MouseMode {
+        report_click: true,
+        ..MouseMode::default()
+    };
+    assert_eq!(
+        encode_mouse(&click, &mouse(MouseEventKind::Down, Some(MouseButton::Left), 0, 0)).unwrap(),
+        vec![0x1b, b'[', b'M', 32, 33, 33]
+    );
+    assert_eq!(
+        encode_mouse(&click, &mouse(MouseEventKind::Up, Some(MouseButton::Left), 0, 0)).unwrap(),
+        vec![0x1b, b'[', b'M', 35, 33, 33]
+    );
+    assert_eq!(
+        encode_mouse(&click, &mouse(MouseEventKind::WheelUp, None, 0, 0)).unwrap(),
+        vec![0x1b, b'[', b'M', 96, 33, 33]
+    );
+
+    let sgr = MouseMode {
+        report_click: true,
+        sgr: true,
+        ..MouseMode::default()
+    };
+    assert_eq!(
+        encode_mouse(&sgr, &mouse(MouseEventKind::Down, Some(MouseButton::Left), 4, 2)).unwrap(),
+        b"\x1b[<0;5;3M"
+    );
+    assert_eq!(
+        encode_mouse(&sgr, &mouse(MouseEventKind::Up, Some(MouseButton::Left), 4, 2)).unwrap(),
+        b"\x1b[<0;5;3m"
+    );
+    assert_eq!(
+        encode_mouse(&sgr, &mouse(MouseEventKind::WheelDown, None, 4, 2)).unwrap(),
+        b"\x1b[<65;5;3M"
+    );
+    let mut modified = mouse(MouseEventKind::Down, Some(MouseButton::Right), 1, 1);
+    modified.shift = true;
+    modified.alt = true;
+    modified.control = true;
+    assert_eq!(encode_mouse(&sgr, &modified).unwrap(), b"\x1b[<30;2;2M");
+}
+
+#[test]
+fn mouse_encoding_drag_motion_and_utf8() {
+    let drag = MouseMode {
+        report_drag: true,
+        sgr: true,
+        ..MouseMode::default()
+    };
+    assert!(encode_mouse(&drag, &mouse(MouseEventKind::Move, None, 0, 0)).is_none());
+    assert_eq!(
+        encode_mouse(&drag, &mouse(MouseEventKind::Move, Some(MouseButton::Left), 0, 0)).unwrap(),
+        b"\x1b[<32;1;1M"
+    );
+
+    let motion = MouseMode {
+        report_motion: true,
+        sgr: true,
+        ..MouseMode::default()
+    };
+    assert_eq!(
+        encode_mouse(&motion, &mouse(MouseEventKind::Move, None, 0, 0)).unwrap(),
+        b"\x1b[<35;1;1M"
+    );
+
+    let utf8 = MouseMode {
+        report_click: true,
+        utf8: true,
+        ..MouseMode::default()
+    };
+    assert_eq!(
+        encode_mouse(&utf8, &mouse(MouseEventKind::Down, Some(MouseButton::Left), 99, 0)).unwrap(),
+        vec![0x1b, b'[', b'M', 32, 0xc2, 0x84, 33]
+    );
 }
 
 #[test]

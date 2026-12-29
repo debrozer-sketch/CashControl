@@ -80,6 +80,9 @@ export component TermWindow inherits Window {
     callback mouse-drag(float, float);
     callback mouse-release(float, float);
     callback mouse-paste();
+    callback mouse-report(float, float, int, int, bool, bool, bool);
+    callback mouse-wheel(float, float, int, bool, bool, bool);
+    in property <bool> mouse-tracking: false;
     callback connect-to(string);
     callback reconnect();
     callback zoom-font(int);
@@ -365,31 +368,77 @@ export component TermWindow inherits Window {
 
                     TouchArea {
                         pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                keys.focus();
-                                root.mouse-press(
-                                    (self.mouse-x / parent.cell-w),
-                                    (self.mouse-y / parent.cell-h),
-                                    e.modifiers.shift);
-                            }
-                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                                root.mouse-paste();
-                            }
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
-                                root.mouse-release(
-                                    (self.mouse-x / parent.cell-w),
-                                    (self.mouse-y / parent.cell-h));
+                            if (root.mouse-tracking) {
+                                if (e.kind == PointerEventKind.down) {
+                                    keys.focus();
+                                    root.mouse-report(
+                                        (self.mouse-x / parent.cell-w),
+                                        (self.mouse-y / parent.cell-h),
+                                        0,
+                                        e.button == PointerEventButton.left ? 0 :
+                                        e.button == PointerEventButton.middle ? 1 :
+                                        e.button == PointerEventButton.right ? 2 : 3,
+                                        e.modifiers.shift,
+                                        e.modifiers.control,
+                                        e.modifiers.alt);
+                                }
+                                if (e.kind == PointerEventKind.up) {
+                                    root.mouse-report(
+                                        (self.mouse-x / parent.cell-w),
+                                        (self.mouse-y / parent.cell-h),
+                                        1,
+                                        e.button == PointerEventButton.left ? 0 :
+                                        e.button == PointerEventButton.middle ? 1 :
+                                        e.button == PointerEventButton.right ? 2 : 3,
+                                        e.modifiers.shift,
+                                        e.modifiers.control,
+                                        e.modifiers.alt);
+                                }
+                                if (e.kind == PointerEventKind.move) {
+                                    root.mouse-report(
+                                        (self.mouse-x / parent.cell-w),
+                                        (self.mouse-y / parent.cell-h),
+                                        2,
+                                        3,
+                                        e.modifiers.shift,
+                                        e.modifiers.control,
+                                        e.modifiers.alt);
+                                }
+                            } else {
+                                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                    keys.focus();
+                                    root.mouse-press(
+                                        (self.mouse-x / parent.cell-w),
+                                        (self.mouse-y / parent.cell-h),
+                                        e.modifiers.shift);
+                                }
+                                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                    root.mouse-paste();
+                                }
+                                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                                    root.mouse-release(
+                                        (self.mouse-x / parent.cell-w),
+                                        (self.mouse-y / parent.cell-h));
+                                }
                             }
                         }
                         moved => {
-                            if (self.pressed) {
+                            if (!root.mouse-tracking && self.pressed) {
                                 root.mouse-drag(
                                     (self.mouse-x / parent.cell-w),
                                     (self.mouse-y / parent.cell-h));
                             }
                         }
                         scroll-event(e) => {
-                            if (e.modifiers.control) {
+                            if (root.mouse-tracking) {
+                                root.mouse-wheel(
+                                    (self.mouse-x / parent.cell-w),
+                                    (self.mouse-y / parent.cell-h),
+                                    e.delta-y > 0 ? 1 : -1,
+                                    e.modifiers.shift,
+                                    e.modifiers.control,
+                                    e.modifiers.alt);
+                            } else if (e.modifiers.control) {
                                 root.zoom-font(e.delta-y > 0 ? 1 : -1);
                             } else {
                                 root.scroll-lines(e.delta-y > 0 ? 3 : -3);

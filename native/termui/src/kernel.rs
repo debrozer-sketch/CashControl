@@ -11,6 +11,8 @@ use alacritty_terminal::term::{Config, RenderableContent, Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     Color, CursorShape as TermCursorShape, NamedColor, Processor, Rgb,
 };
+use crate::input::MouseMode;
+use crate::window::read_clipboard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -84,6 +86,7 @@ pub struct TermState {
     pub app_cursor: bool,
     pub app_keypad: bool,
     pub bracketed_paste: bool,
+    pub mouse: MouseMode,
 }
 
 pub struct TermKernel {
@@ -136,7 +139,8 @@ impl TermKernel {
                 Event::Bell => out.push(KernelEvent::Bell),
                 Event::ClipboardStore(_, text) => out.push(KernelEvent::ClipboardStore(text)),
                 Event::ClipboardLoad(_, format) => {
-                                        out.push(KernelEvent::PtyWrite(format("")));
+                    let text = read_clipboard().unwrap_or_default();
+                    out.push(KernelEvent::PtyWrite(format(&text)));
                 }
                 Event::ColorRequest(index, format) => {
                     let rgb = self.term.colors()[index].unwrap_or_else(|| indexed_rgb(index));
@@ -166,6 +170,13 @@ impl TermKernel {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             app_keypad: mode.contains(TermMode::APP_KEYPAD),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            mouse: MouseMode {
+                report_click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
+                report_drag: mode.contains(TermMode::MOUSE_DRAG),
+                report_motion: mode.contains(TermMode::MOUSE_MOTION),
+                sgr: mode.contains(TermMode::SGR_MOUSE),
+                utf8: mode.contains(TermMode::UTF8_MOUSE),
+            },
         }
     }
 

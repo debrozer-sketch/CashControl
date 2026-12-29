@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use slint::{ComponentHandle, SharedString};
 
 use crate::font::MonoFont;
-use crate::input::{encode, KeyCode, KeyInput};
+use crate::input::{
+    encode, encode_mouse, KeyCode, KeyInput, MouseButton, MouseEventKind, MouseInput,
+};
 use crate::kernel::{Size, TermKernel};
 use crate::screen::ScreenRenderCache;
 
@@ -161,7 +163,11 @@ fn render_cache() -> &'static Mutex<ScreenRenderCache> {
 
 fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex<TermKernel>) {
     let Some(ui) = weak.upgrade() else { return };
-    let (hist, off, _) = kernels.lock().unwrap().scroll_info();
+    let (hist, off, state) = {
+        let kernel = kernels.lock().unwrap();
+        let (hist, off, _) = kernel.scroll_info();
+        (hist, off, kernel.term_state())
+    };
     let model = kernels.lock().unwrap().render();
     let buf = {
         let mut font = fonts.lock().unwrap();
@@ -170,6 +176,39 @@ fn draw(weak: &slint::Weak<TermWindow>, fonts: &Mutex<MonoFont>, kernels: &Mutex
     ui.set_screen(slint::Image::from_rgb8(buf));
     ui.set_history_lines(hist);
     ui.set_scroll_offset(off);
+    ui.set_mouse_tracking(state.mouse.enabled());
+}
+
+fn send_mouse(
+    kernels: &Mutex<TermKernel>,
+    pty_slot: &Mutex<Option<Arc<PtySession>>>,
+    col: f32,
+    row: f32,
+    kind: MouseEventKind,
+    button: Option<MouseButton>,
+    shift: bool,
+    alt: bool,
+    control: bool,
+) {
+    let kernel = kernels.lock().unwrap();
+    let (cols, rows) = (kernel.size().columns, kernel.size().screen_lines);
+    let c = (col.max(0.0) as usize).min(cols.saturating_sub(1));
+    let r = (row.max(0.0) as usize).min(rows.saturating_sub(1));
+    let state = kernel.term_state();
+    let input = MouseInput {
+        kind,
+        button,
+        col: c,
+        row: r,
+        shift,
+        alt,
+        control,
+    };
+    if let Some(bytes) = encode_mouse(&state.mouse, &input) {
+        if let Some(pty) = pty_slot.lock().unwrap().clone() {
+            pty.write(&bytes);
+        }
+    }
 }
 
 /// Обработка накопленных событий PTY + событий ядра + отрисовка.
@@ -230,8 +269,9 @@ fn process_pty_events(
                     });
                 }
             }
-            KernelEvent::ClipboardStore(_text) => {
-                            }
+            KernelEvent::ClipboardStore(text) => {
+                copy_to_clipboard(&text);
+            }
             KernelEvent::Wakeup | KernelEvent::Bell => {}
         }
     }
@@ -955,6 +995,60 @@ fn wire(shared: &TerminalShared) {
         }
     }
 
+    {
+        let k = shared.kernels.clone();
+        let pty_slot = shared.pty_slot.clone();
+        let mouse_button: Arc<Mutex<Option<MouseButton>>> = Arc::new(Mutex::new(None));
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.on_mouse_report(move |col, row, kind, button, shift, control, alt| {
+                let event_button = match button {
+                    0 => Some(MouseButton::Left),
+                    1 => Some(MouseButton::Middle),
+                    2 => Some(MouseButton::Right),
+                    _ => None,
+                };
+                let (event_kind, pressed) = match kind {
+                    0 => {
+                        *mouse_button.lock().unwrap() = event_button;
+                        (MouseEventKind::Down, event_button)
+                    }
+                    1 => {
+                        let state = *mouse_button.lock().unwrap();
+                        *mouse_button.lock().unwrap() = None;
+                        (MouseEventKind::Up, event_button.or(state))
+                    }
+                    _ => (MouseEventKind::Move, *mouse_button.lock().unwrap()),
+                };
+                send_mouse(
+                    &k,
+                    &pty_slot,
+                    col,
+                    row,
+                    event_kind,
+                    pressed,
+                    shift,
+                    alt,
+                    control,
+                );
+            });
+        }
+    }
+
+    {
+        let k = shared.kernels.clone();
+        let pty_slot = shared.pty_slot.clone();
+        if let Some(ui) = shared.weak.upgrade() {
+            ui.on_mouse_wheel(move |col, row, delta, shift, control, alt| {
+                let kind = if delta > 0 {
+                    MouseEventKind::WheelUp
+                } else {
+                    MouseEventKind::WheelDown
+                };
+                send_mouse(&k, &pty_slot, col, row, kind, None, shift, alt, control);
+            });
+        }
+    }
+
         {
         let k = shared.kernels.clone();
         let f = shared.fonts.clone();
@@ -1233,7 +1327,7 @@ fn paste_from_clipboard(
     let _ = (fonts, weak);
 }
 
-fn read_clipboard() -> Option<String> {
+pub(crate) fn read_clipboard() -> Option<String> {
     #[cfg(windows)]
     {
         for _ in 0..10 {
@@ -1251,10 +1345,10 @@ fn read_clipboard() -> Option<String> {
 }
 
 #[cfg(windows)]
-fn copy_to_clipboard(text: &str) {
+pub(crate) fn copy_to_clipboard(text: &str) {
     use clipboard_win::formats;
     use clipboard_win::set_clipboard;
-        for _ in 0..10 {
+    for _ in 0..10 {
         if set_clipboard(formats::Unicode, text).is_ok() {
             return;
         }
@@ -1263,4 +1357,4 @@ fn copy_to_clipboard(text: &str) {
 }
 
 #[cfg(not(windows))]
-fn copy_to_clipboard(_text: &str) {}
+pub(crate) fn copy_to_clipboard(_text: &str) {}
