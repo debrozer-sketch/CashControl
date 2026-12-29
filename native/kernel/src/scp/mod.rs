@@ -70,9 +70,9 @@ fn valid_name(name: &str) -> Result<(), ScpError> {
     Ok(())
 }
 
-fn is_safe_shell_char(c: char) -> bool {
-    c.is_ascii_alphanumeric()
-        || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
+fn is_safe_shell_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(b, b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-')
 }
 
 impl ScpHeader {
@@ -166,7 +166,7 @@ impl ScpWire {
         if path.is_empty() {
             return Ok("''".into());
         }
-        if path.chars().all(is_safe_shell_char) {
+        if path.bytes().all(is_safe_shell_byte) {
             return Ok(path.to_string());
         }
         let mut out = String::with_capacity(path.len() + quotes * 3 + 2);

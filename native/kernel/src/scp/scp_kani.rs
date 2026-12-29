@@ -2,9 +2,25 @@
 
 use super::ScpWire;
 
+fn check_output_byte(b: u8, in_quote: &mut bool, escaped: &mut bool) {
+    assert!(b != 0 && b != b'\n' && b != b'\r' && b >= 0x20 && b != 0x7f);
+    if *escaped {
+        assert!(b == b'\'');
+        *escaped = false;
+    } else if *in_quote {
+        if b == b'\'' {
+            *in_quote = false;
+        }
+    } else if b == b'\'' {
+        *in_quote = true;
+    } else if b == b'\\' {
+        *escaped = true;
+    }
+}
+
 #[kani::proof]
-// 12-байтовый вход: разбор до ~50 символов выхода, запас на циклы.
-#[kani::unwind(64)]
+// 12-байтовый вход и проверка выхода блоками по 4 байта: максимум 13 итераций.
+#[kani::unwind(20)]
 fn proof_quote_roundtrip_and_safe() {
     const MAX: usize = 12;
     let buf: [u8; MAX] = kani::any();
@@ -33,29 +49,30 @@ fn proof_quote_roundtrip_and_safe() {
         if let Ok(q) = ScpWire::quote(&s) {
             assert!(!q.is_empty());
             let mut in_quote = false;
+            let mut escaped = false;
             let mut i = 0usize;
             let qb = q.as_bytes();
             while i < qb.len() {
-                let b = qb[i];
-                assert!(b != 0 && b != b'\n' && b != b'\r' && b >= 0x20 && b != 0x7f);
-                if in_quote {
-                    if b == b'\'' {
-                        in_quote = false;
+                check_output_byte(qb[i], &mut in_quote, &mut escaped);
+                if let Some(j) = i.checked_add(1) {
+                    if j < qb.len() {
+                        check_output_byte(qb[j], &mut in_quote, &mut escaped);
                     }
-                    i += 1;
-                } else if b == b'\'' {
-                    in_quote = true;
-                    i += 1;
-                } else if b == b'\\' {
-                    i += 1;
-                    assert!(i < qb.len());
-                    assert!(qb[i] == b'\'');
-                    i += 1;
-                } else {
-                    i += 1;
                 }
+                if let Some(j) = i.checked_add(2) {
+                    if j < qb.len() {
+                        check_output_byte(qb[j], &mut in_quote, &mut escaped);
+                    }
+                }
+                if let Some(j) = i.checked_add(3) {
+                    if j < qb.len() {
+                        check_output_byte(qb[j], &mut in_quote, &mut escaped);
+                    }
+                }
+                i = i.saturating_add(4);
             }
             assert!(!in_quote);
+            assert!(!escaped);
         }
     }
 }
