@@ -128,4 +128,48 @@ fn regress_put_command_validation() {
     assert!(ScpWire::put_command(0o644, 1, "").is_err());
     assert!(ScpWire::put_command(0, 1, "a").is_err());
     assert_eq!(ScpWire::put_command(0o644, 5, "a.bin").unwrap(), "C0644 5 a.bin");
+    assert_eq!(ScpWire::put_command(0o7777, 1, "file").unwrap(), "C7777 1 file");
+    assert_eq!(ScpWire::put_command(0o10000, 1, "file"), Err(ScpError::BadMode));
+}
+
+#[test]
+fn regress_error_display_texts() {
+    assert_eq!(ScpError::EmptyName.to_string(), "пустое имя файла");
+    assert_eq!(ScpError::Traversal.to_string(), "недопустимое имя (traversal)");
+    assert_eq!(ScpError::IllegalChar('\u{7}').to_string(), "недопустимый символ: '\\u{7}'");
+    assert_eq!(ScpError::BadMode.to_string(), "некорректный режим");
+    assert_eq!(ScpError::BadSize.to_string(), "некорректный размер");
+    assert_eq!(ScpError::Nul.to_string(), "NUL-байт запрещён");
+    assert_eq!(ScpError::Newline.to_string(), "перевод строки запрещён");
+    assert_eq!(ScpError::InvalidHeader.to_string(), "некорректный SCP-заголовок");
+}
+
+#[test]
+fn regress_header_exact_error_variants() {
+    assert_eq!(ScpHeader::parse("C0644 1 a\nb"), Err(ScpError::Newline));
+    assert_eq!(ScpHeader::parse("C0644 1 a\rb"), Err(ScpError::Newline));
+    assert_eq!(ScpHeader::parse("C0644 1\n2 file"), Err(ScpError::Newline));
+    assert_eq!(ScpHeader::parse("C0644 1\r2 file"), Err(ScpError::Newline));
+    assert_eq!(ScpHeader::parse("C0644 1 a\0b"), Err(ScpError::Nul));
+    assert_eq!(ScpWire::put_command(0o644, 1, "a\nb"), Err(ScpError::Newline));
+    assert_eq!(ScpWire::put_command(0o644, 1, "a\rb"), Err(ScpError::Newline));
+    assert_eq!(ScpWire::put_command(0o644, 1, "a\0b"), Err(ScpError::Nul));
+    assert_eq!(ScpHeader::parse("C+644 1 file"), Err(ScpError::BadMode));
+    assert_eq!(ScpHeader::parse("C 1 file"), Err(ScpError::BadMode));
+    assert_eq!(ScpHeader::parse("C7777 1 file").unwrap().mode, 0o7777);
+    assert_eq!(ScpHeader::parse("C10000 1 file"), Err(ScpError::BadMode));
+}
+
+#[test]
+fn regress_times_and_ack_meaning() {
+    assert_eq!(ScpWire::times_command(123, -456), "T123 0 -456 0");
+    assert_eq!(ScpWire::ack_meaning(0), None);
+    assert_eq!(ScpWire::ack_meaning(1), Some("warning".into()));
+    assert_eq!(ScpWire::ack_meaning(2), Some("fatal".into()));
+    assert_eq!(ScpWire::ack_meaning(255), Some("fatal".into()));
+}
+
+#[test]
+fn regress_non_ascii_quote_with_single_quote() {
+    assert_eq!(ScpWire::quote("имя'файл").unwrap(), "'имя'\\''файл'");
 }

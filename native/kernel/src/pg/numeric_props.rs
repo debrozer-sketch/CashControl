@@ -1,7 +1,19 @@
 use proptest::prelude::*;
 
-use super::numeric::{decode_numeric, NumericError, Sign};
+use super::numeric::{decode_numeric, NumericError, NumericView, Sign, MAX_OUTPUT_BYTES};
 use super::numeric_model::{valid_canonical, ModelNumeric};
+
+fn wire_numeric(nd: i16, weight: i16, sign: u16, dscale: i16, digits: &[u16]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(nd.to_be_bytes());
+    b.extend(weight.to_be_bytes());
+    b.extend(sign.to_be_bytes());
+    b.extend(dscale.to_be_bytes());
+    for d in digits {
+        b.extend(d.to_be_bytes());
+    }
+    b
+}
 
 fn legacy_decode_numeric(b: &[u8]) -> String {
     if b.len() < 8 {
@@ -258,4 +270,105 @@ fn regress_special_sign_codes_format() {
         b.extend(0i16.to_be_bytes());
         assert_eq!(decode_numeric(&b).unwrap(), expected);
     }
+}
+
+#[test]
+fn regress_digit_upper_boundary_is_accepted() {
+    assert_eq!(
+        decode_numeric(&wire_numeric(1, 0, 0x0000, 0, &[9999])).unwrap(),
+        "9999"
+    );
+    assert_eq!(
+        decode_numeric(&wire_numeric(1, 0, 0x0000, 0, &[10_000])),
+        Err(NumericError::InvalidDigit { index: 0, value: 10_000 })
+    );
+}
+
+#[test]
+fn regress_output_size_boundary() {
+    let max = wire_numeric(0, 16382, 0x0000, 2, &[]);
+    let view = NumericView::parse(&max).unwrap();
+    assert_eq!(view.format().unwrap(), "0.00");
+    let mut body = String::new();
+    assert_eq!(view.write_body(&mut body), Ok(false));
+
+    let over = wire_numeric(0, 16382, 0x0000, 3, &[]);
+    let view = NumericView::parse(&over).unwrap();
+    assert_eq!(
+        view.format(),
+        Err(NumericError::OutputTooLarge { estimated: MAX_OUTPUT_BYTES + 1 })
+    );
+    let mut body = String::new();
+    assert_eq!(
+        view.write_body(&mut body),
+        Err(NumericError::OutputTooLarge { estimated: MAX_OUTPUT_BYTES + 1 })
+    );
+
+    let over_groups = wire_numeric(0, 16382, 0x0000, 3, &[]);
+    assert!(decode_numeric(&over_groups).is_err());
+}
+
+#[test]
+fn regress_noncanonical_zero_trailing_group_has_no_minus() {
+    let b = wire_numeric(2, 1, 0x4000, 0, &[0, 0]);
+    assert_eq!(decode_numeric(&b).unwrap(), "00000");
+}
+
+#[test]
+fn regress_model_formats_special_signs() {
+    for (sign, expected) in [
+        (Sign::NaN, "NaN"),
+        (Sign::Infinity, "Infinity"),
+        (Sign::NegInfinity, "-Infinity"),
+    ] {
+        let m = ModelNumeric { sign, weight: 0, dscale: 0, digits: Vec::new() };
+        assert_eq!(m.format_model().unwrap(), expected);
+        assert_eq!(decode_numeric(&m.encode()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn regress_model_output_size_boundary() {
+    let ok = ModelNumeric { sign: Sign::Pos, weight: 16382, dscale: 6, digits: vec![1] };
+    let s = ok.format_model().unwrap();
+    assert_eq!(s.len(), MAX_OUTPUT_BYTES);
+    let too_big = ModelNumeric { sign: Sign::Pos, weight: 16382, dscale: 7, digits: vec![1] };
+    assert_eq!(too_big.format_model(), Err("too large"));
+}
+
+#[test]
+fn regress_model_valid_canonical_edges() {
+    let pos = |weight, dscale, digits| ModelNumeric {
+        sign: Sign::Pos,
+        weight,
+        dscale,
+        digits,
+    };
+    assert!(!valid_canonical(&pos(0, 32768, vec![1])));
+    assert!(valid_canonical(&pos(0, 32767, vec![1])));
+    assert!(!valid_canonical(&pos(0, 32769, vec![1])));
+    assert!(!valid_canonical(&pos(0, 0, vec![0])));
+    assert!(valid_canonical(&pos(0, 0, vec![9999])));
+    assert!(!valid_canonical(&pos(0, 4, vec![1, 10001])));
+    assert!(!valid_canonical(&pos(0, 0, vec![1, 1])));
+    assert!(valid_canonical(&pos(-2, 5, vec![1000])));
+    assert!(!valid_canonical(&pos(-2, 3, vec![10])));
+    assert!(valid_canonical(&pos(0, 0, vec![])));
+    assert!(!valid_canonical(&pos(1, 0, vec![])));
+    assert!(!valid_canonical(&ModelNumeric {
+        sign: Sign::Neg,
+        weight: 0,
+        dscale: 0,
+        digits: Vec::new(),
+    }));
+
+    let mut max_ok = vec![0u16; 32767];
+    max_ok[0] = 1;
+    assert!(valid_canonical(&pos(0, 0, max_ok)));
+    let mut too_long = vec![0u16; 32768];
+    too_long[0] = 1;
+    assert!(!valid_canonical(&pos(0, 0, too_long)));
+    let mut longer = vec![0u16; 32769];
+    longer[0] = 1;
+    assert!(!valid_canonical(&pos(0, 0, longer)));
 }

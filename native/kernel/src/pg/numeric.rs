@@ -194,7 +194,7 @@ impl<'a> NumericView<'a> {
     }
 
     fn estimated_len(&self) -> usize {
-        let int_groups = if self.weight < 0 { 1usize } else { self.weight as usize + 1 };
+        let int_groups = (self.weight.max(0) as usize) + 1;
         let int_len = if self.weight < 0 {
             1
         } else {
@@ -320,4 +320,24 @@ fn push_digit_prefix<S: CharSink>(out: &mut S, value: u16, take: usize) -> bool 
 ///   [`NumericView::format`].
 pub fn decode_numeric(b: &[u8]) -> Result<String, NumericError> {
     NumericView::parse(b)?.format()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NumericView, Sign};
+
+    #[test]
+    fn regress_estimated_len_branches() {
+        let view = |weight, dscale| NumericView {
+            sign: Sign::Pos,
+            weight,
+            dscale,
+            digits: &[],
+        };
+        assert_eq!(view(0, 0).estimated_len(), 5);
+        assert_eq!(view(-1, 0).estimated_len(), 2);
+        assert_eq!(view(-1, 2).estimated_len(), 5);
+        assert_eq!(view(1, 0).estimated_len(), 9);
+        assert_eq!(view(0, 2).estimated_len(), 8);
+    }
 }

@@ -105,3 +105,67 @@ fn regress_missing_components_are_zero() {
     assert_eq!(v, Version::parse("4.1.0").unwrap());
     assert_eq!(v.to_string(), "4.1.0");
 }
+
+#[test]
+fn regress_error_display_texts() {
+    assert_eq!(VersionError::Empty.to_string(), "пустая версия");
+    assert_eq!(
+        VersionError::TooManyComponents.to_string(),
+        "больше трёх числовых компонентов"
+    );
+    assert_eq!(
+        VersionError::BadNumber("x".into()).to_string(),
+        "некорректный номер: x"
+    );
+    assert_eq!(
+        VersionError::BadPrerelease("x".into()).to_string(),
+        "некорректный prerelease: x"
+    );
+    assert_eq!(
+        VersionError::BadBuild("x".into()).to_string(),
+        "некорректный build: x"
+    );
+}
+
+#[test]
+fn regress_ids_edge_cases() {
+    assert_eq!(Version::parse("1.0.0-"), Err(VersionError::BadPrerelease(String::new())));
+    assert_eq!(Version::parse("1.0.0+"), Err(VersionError::BadBuild(String::new())));
+    assert_eq!(
+        Version::parse("1.0.0-a_b"),
+        Err(VersionError::BadPrerelease("a_b".into()))
+    );
+    assert_eq!(
+        Version::parse("1.0.0+a_b"),
+        Err(VersionError::BadBuild("a_b".into()))
+    );
+    assert_eq!(
+        Version::parse("1.0.0-a..b"),
+        Err(VersionError::BadPrerelease(String::new()))
+    );
+    assert_eq!(
+        Version::parse("1.0.0-01"),
+        Err(VersionError::BadPrerelease("01".into()))
+    );
+    assert_eq!(
+        Version::parse("1.0.0-00"),
+        Err(VersionError::BadPrerelease("00".into()))
+    );
+    assert!(Version::parse("1.0.0-a-b").is_ok());
+    assert!(Version::parse("1.0.0-0a").is_ok());
+    assert!(Version::parse("1.0.0-0").is_ok());
+    assert!(Version::parse("1.0.0-10").is_ok());
+}
+
+#[test]
+fn regress_equality_and_order_edges() {
+    let a = Version::parse("1.0.0").unwrap();
+    let b = Version::parse("1.0.1").unwrap();
+    assert_ne!(a, b);
+    assert_ne!(
+        Version::parse("1.0.0-alpha").unwrap(),
+        Version::parse("1.0.0-beta").unwrap()
+    );
+    assert!(Version::parse("1.0.0-aaa").unwrap() < Version::parse("1.0.0-zz").unwrap());
+    assert!(!is_downgrade(&a, &a));
+}

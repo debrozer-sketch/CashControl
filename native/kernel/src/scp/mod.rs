@@ -168,7 +168,6 @@ impl ScpWire {
     ///   исходную строку; пустой вход даёт `''`.
     /// - Errors: `Nul`, `Newline`, `IllegalChar(c)` для управляющих символов.
     pub fn quote(path: &str) -> Result<String, ScpError> {
-        let mut quotes = 0usize;
         for c in path.chars() {
             if c == '\0' {
                 return Err(ScpError::Nul);
@@ -179,14 +178,11 @@ impl ScpWire {
             if c.is_control() {
                 return Err(ScpError::IllegalChar(c));
             }
-            if c == '\'' {
-                quotes += 1;
-            }
         }
         if path.is_empty() {
             return Ok("''".into());
         }
-        let mut out = String::with_capacity(path.len() + quotes * 3 + 2);
+        let mut out = String::with_capacity(path.len().saturating_mul(4).saturating_add(2));
         if path.is_ascii() {
             Self::write_quoted_ascii(path.as_bytes(), &mut out);
         } else {
@@ -229,18 +225,14 @@ impl ScpWire {
         out.push_str("'");
         let bytes = path.as_bytes();
         let mut start = 0usize;
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if let Some(&b) = bytes.get(i) {
-                if b == b'\'' {
-                    if let Some(chunk) = path.get(start..i) {
-                        out.push_str(chunk);
-                    }
-                    out.push_str("'\\''");
-                    start = i + 1;
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\'' {
+                if let Some(chunk) = path.get(start..i) {
+                    out.push_str(chunk);
                 }
+                out.push_str("'\\''");
+                start = i.saturating_add(1);
             }
-            i += 1;
         }
         if let Some(tail) = path.get(start..) {
             out.push_str(tail);

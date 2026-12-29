@@ -132,7 +132,7 @@ impl Version {
         }
         let (mut major, mut minor, mut patch) = (0u64, 0u64, 0u64);
         for (i, p) in parts.iter().enumerate() {
-            if p.is_empty() || !is_numeric_id(p) {
+            if !is_numeric_id(p) {
                 return Err(VersionError::BadNumber((*p).to_string()));
             }
             let n = p

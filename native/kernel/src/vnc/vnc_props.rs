@@ -188,6 +188,38 @@ mod tests {
     }
 
     #[test]
+    fn regress_error_display_texts() {
+        assert_eq!(
+            PatchError::InvalidFrameBuffer.to_string(),
+            "размер буфера кадра не равен w*h*4"
+        );
+        assert_eq!(
+            PatchError::OutOfBounds { patch: 1, x: 2, y: 3, width: 4, height: 5 }.to_string(),
+            "патч 1 (2,3,4x5) выходит за кадр"
+        );
+        assert_eq!(
+            PatchError::BadPayload { patch: 2, expected: 8, actual: 4 }.to_string(),
+            "патч 2: ожидалось 8 байт, пришло 4"
+        );
+        assert_eq!(
+            PatchError::ArithmeticOverflow.to_string(),
+            "переполнение при расчёте координат"
+        );
+    }
+
+    #[test]
+    fn regress_zero_dimension_patch_skipped() {
+        let mut buf = vec![0u8; 2 * 2 * 4];
+        let width_zero = RectPatch { x: 0, y: 0, width: 0, height: 1, rgba: vec![1] };
+        assert_eq!(apply_patches(&mut buf, 2, 2, &[width_zero]), Ok(()));
+        let height_zero = RectPatch { x: 0, y: 0, width: 1, height: 0, rgba: vec![1] };
+        assert_eq!(apply_patches(&mut buf, 2, 2, &[height_zero]), Ok(()));
+        let off_frame = RectPatch { x: 10, y: 0, width: 0, height: 1, rgba: vec![] };
+        assert_eq!(apply_patches(&mut buf, 2, 2, &[off_frame]), Ok(()));
+        assert_eq!(buf, vec![0u8; 2 * 2 * 4]);
+    }
+
+    #[test]
     fn regress_split_patch_metamorphic() {
         let w = 3u16;
         let h = 2u16;

@@ -99,6 +99,25 @@ fn regress_accepts_normal_paths() {
     assert_eq!(p.segments(), &["bin".to_string(), "cc-dbui.exe".to_string()]);
     let p2 = SafeRelPath::parse("extensions/папка/файл.txt").unwrap();
     assert_eq!(p2.segments().len(), 3);
+    let p3 = SafeRelPath::parse("a b/c d").unwrap();
+    assert_eq!(p3.segments(), &["a b".to_string(), "c d".to_string()]);
+}
+
+#[test]
+fn regress_error_display_texts() {
+    assert_eq!(PathError::Empty.to_string(), "пустой путь");
+    assert_eq!(PathError::EmptySegment.to_string(), "пустой сегмент пути");
+    assert_eq!(PathError::Absolute.to_string(), "абсолютный путь запрещён");
+    assert_eq!(PathError::Traversal.to_string(), "сегмент . или .. запрещён");
+    assert_eq!(PathError::IllegalChar(':').to_string(), "недопустимый символ пути: ':'");
+    assert_eq!(
+        PathError::ReservedName("CON".into()).to_string(),
+        "зарезервированное имя Windows: CON"
+    );
+    assert_eq!(
+        PathError::TrailingDotOrSpace.to_string(),
+        "сегмент оканчивается точкой или пробелом"
+    );
 }
 
 #[test]

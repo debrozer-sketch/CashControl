@@ -105,4 +105,39 @@ fn regress_url_policy() {
         join_source("C:\\CashControl", "app.exe").unwrap(),
         "C:\\CashControl\\app.exe"
     );
+    assert_eq!(join_source("dir", "file.txt").unwrap(), "dir/file.txt");
+    assert_eq!(
+        resolve_item_url("https://ex.com/dir", "foo+bar-baz.qux:rest"),
+        Err(UrlError::UnsupportedScheme)
+    );
+    assert_eq!(
+        resolve_item_url("https://ex.com/dir", "a1+b-c.d:x"),
+        Err(UrlError::UnsupportedScheme)
+    );
+    assert_eq!(
+        resolve_item_url("https://ex.com/dir", "1:rest").unwrap(),
+        "https://ex.com/dir/1:rest"
+    );
+    assert_eq!(
+        resolve_item_url("https://ex.com/dir", "foo_bar:rest").unwrap(),
+        "https://ex.com/dir/foo_bar:rest"
+    );
+}
+
+#[test]
+fn regress_error_display_texts() {
+    assert_eq!(UrlError::EmptyRel.to_string(), "пустая ссылка");
+    assert_eq!(
+        UrlError::AbsoluteRel.to_string(),
+        "абсолютный путь в относительной ссылке"
+    );
+    assert_eq!(
+        UrlError::UnsupportedScheme.to_string(),
+        "неподдерживаемая схема ссылки"
+    );
+    assert_eq!(UrlError::Unc.to_string(), "UNC-путь запрещён");
+    assert_eq!(
+        UrlError::HttpDowngrade.to_string(),
+        "запрещён переход https -> http"
+    );
 }

@@ -1,0 +1,10 @@
+# Kani-harness'ы компилируются только под `cfg(kani)` и не входят в обычный
+# `cargo test`; их проверяет job `kani`, а не мутационные тесты.
+exclude_globs = ["*_kani.rs"]
+
+exclude_re = [
+  # Эквивалентный мутант: лишняя итерация `while frac.len() <= dscale`
+  # дописывает 4 цифры, которые затем срезаются `frac.truncate(dscale)`.
+  # Результат format_model для всех входов совпадает с исходным.
+  "replace < with <= in ModelNumeric::format_model",
+]
