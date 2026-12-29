@@ -95,6 +95,13 @@ fn reserved_name(bytes: &[u8]) -> bool {
     false
 }
 
+const C1_CONTROLS: [char; 32] = [
+    '\u{80}', '\u{81}', '\u{82}', '\u{83}', '\u{84}', '\u{85}', '\u{86}', '\u{87}',
+    '\u{88}', '\u{89}', '\u{8a}', '\u{8b}', '\u{8c}', '\u{8d}', '\u{8e}', '\u{8f}',
+    '\u{90}', '\u{91}', '\u{92}', '\u{93}', '\u{94}', '\u{95}', '\u{96}', '\u{97}',
+    '\u{98}', '\u{99}', '\u{9a}', '\u{9b}', '\u{9c}', '\u{9d}', '\u{9e}', '\u{9f}',
+];
+
 fn first_illegal_char(bytes: &[u8]) -> Option<char> {
     let mut i = 0usize;
     while i < bytes.len() {
@@ -111,8 +118,8 @@ fn first_illegal_char(bytes: &[u8]) -> Option<char> {
         if b == 0xc2 {
             if let Some(&next) = bytes.get(i.saturating_add(1)) {
                 if (0x80..=0x9f).contains(&next) {
-                    let cp = 0x80u32 + u32::from(next.wrapping_sub(0x80));
-                    return Some(char::from_u32(cp).unwrap_or('\u{80}'));
+                    let idx = usize::from(next.wrapping_sub(0x80));
+                    return Some(C1_CONTROLS.get(idx).copied().unwrap_or('\u{80}'));
                 }
             }
         }
