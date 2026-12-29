@@ -70,6 +70,11 @@ fn valid_name(name: &str) -> Result<(), ScpError> {
     Ok(())
 }
 
+fn is_safe_shell_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
+}
+
 impl ScpHeader {
     /// Разбирает строку заголовка SCP `C<mode> <size> <name>`.
     ///
@@ -143,6 +148,7 @@ impl ScpWire {
     ///   исходную строку; пустой вход даёт `''`.
     /// - Errors: `Nul`, `Newline`, `IllegalChar(c)` для управляющих символов.
     pub fn quote(path: &str) -> Result<String, ScpError> {
+        let mut quotes = 0usize;
         for c in path.chars() {
             if c == '\0' {
                 return Err(ScpError::Nul);
@@ -153,17 +159,27 @@ impl ScpWire {
             if c.is_control() {
                 return Err(ScpError::IllegalChar(c));
             }
+            if c == '\'' {
+                quotes += 1;
+            }
         }
-        let safe = path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
         if path.is_empty() {
             return Ok("''".into());
         }
-        if safe {
+        if path.chars().all(is_safe_shell_char) {
             return Ok(path.to_string());
         }
-        Ok(format!("'{}'", path.replace('\'', r"'\''")))
+        let mut out = String::with_capacity(path.len() + quotes * 3 + 2);
+        out.push('\'');
+        for c in path.chars() {
+            if c == '\'' {
+                out.push_str("'\\''");
+            } else {
+                out.push(c);
+            }
+        }
+        out.push('\'');
+        Ok(out)
     }
 
     fn command(remote: &str, flag: &str, preserve: bool) -> Result<String, ScpError> {
