@@ -3240,3 +3240,27 @@ html[data-skin="win95"] .info-card-head::after { background: none; }
 html[data-skin="win95"] *::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
 html[data-skin="win95"] *::-webkit-scrollbar-track { background: var(--scrollbar-track); border: 1px solid #808080; }
 html[data-skin="win95"] *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border: 1px solid #000000; border-radius: 0; box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080; }
+
+html[data-skin="win95"] .ui-btn:hover:not(:disabled),
+html[data-skin="win95"] .rail-btn:hover,
+html[data-skin="win95"] .db-icon-btn:hover,
+html[data-skin="win95"] .kb-key:hover,
+html[data-skin="win95"] .depth-btn:hover {
+  background: var(--control-bg-hover);
+  color: var(--control-fg);
+}
+html[data-skin="win95"] .ui-btn.primary:hover {
+  background: var(--accent);
+  filter: none;
+}
+html[data-skin="win95"] .ui-btn.danger:hover:not(:disabled) {
+  background: var(--error);
+  color: #ffffff;
+}
+html[data-skin="win95"] .rail-btn.is-active,
+html[data-skin="win95"] .db-icon-btn.active,
+html[data-skin="win95"] .depth-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+html[data-skin="win95"] .tb-btn.tb-close:hover::before { background: var(--error); }
