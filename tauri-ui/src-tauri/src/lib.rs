@@ -173,12 +173,22 @@ fn load_theme_tokens() -> Result<serde_json::Value, String> {
     Err("Файл темы не найден".to_string())
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+pub struct ThemeFeaturesDto {
+    pub animations: Option<bool>,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct CustomThemeDto {
     pub id: String,
     pub name: String,
     pub base: String,
     pub is_light: bool,
+    #[serde(default)]
+    pub skin: Option<String>,
+    #[serde(default)]
+    pub features: Option<ThemeFeaturesDto>,
+    #[serde(default)]
     pub tokens: std::collections::HashMap<String, String>,
 }
 
@@ -190,7 +200,7 @@ fn ensure_default_themes(dir: &Path) {
         return;
     }
 
-    let defaults: [(&str, &str); 4] = [
+    let defaults: [(&str, &str); 5] = [
         (
             "light.json",
             r##"{
@@ -326,6 +336,18 @@ fn ensure_default_themes(dir: &Path) {
     "--vnc-bg": "#0C0914",
     "--depth-bg": "#29213D"
   }
+}"##,
+        ),
+        (
+            "win95.json",
+            r##"{
+  "id": "win95",
+  "name": "Windows 95",
+  "base": "win95",
+  "is_light": true,
+  "skin": "win95",
+  "features": { "animations": false },
+  "tokens": {}
 }"##,
         ),
     ];
@@ -1187,4 +1209,75 @@ fn editor_write_file(
     line_ending: String,
 ) -> Result<(), String> {
     editor_ops::write_file(&path, &text, &encoding, bom, &line_ending)
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    fn temp_themes_dir(tag: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "cc4_theme_test_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("themes")).unwrap();
+        root
+    }
+
+    #[test]
+    fn regress_old_theme_json_without_new_fields_parses() {
+        let raw = r##"{
+          "id": "legacy",
+          "name": "Legacy",
+          "base": "dark",
+          "is_light": false,
+          "tokens": { "--accent": "#ff0000" }
+        }"##;
+        let t: CustomThemeDto = serde_json::from_str(raw).unwrap();
+        assert_eq!(t.id, "legacy");
+        assert!(t.skin.is_none());
+        assert!(t.features.is_none());
+        assert_eq!(t.tokens.get("--accent").map(String::as_str), Some("#ff0000"));
+    }
+
+    #[test]
+    fn regress_v2_theme_json_parses() {
+        let raw = r##"{
+          "id": "win95-custom",
+          "name": "Win95 Custom",
+          "base": "win95",
+          "is_light": true,
+          "skin": "win95",
+          "features": { "animations": false },
+          "tokens": { "--accent": "#000080" }
+        }"##;
+        let t: CustomThemeDto = serde_json::from_str(raw).unwrap();
+        assert_eq!(t.skin.as_deref(), Some("win95"));
+        assert_eq!(t.features.and_then(|f| f.animations), Some(false));
+    }
+
+    #[test]
+    fn regress_empty_dir_gets_win95_and_existing_dir_is_untouched() {
+        let root = temp_themes_dir("defaults");
+        let themes = load_custom_themes_from(&root);
+        assert!(themes.iter().any(|t| t.id == "win95"));
+        assert!(root.join("themes").join("win95.json").is_file());
+
+        let existing = temp_themes_dir("existing");
+        let custom = existing.join("themes").join("legacy.json");
+        std::fs::write(
+            &custom,
+            r#"{"id":"legacy","name":"Legacy","base":"dark","is_light":false,"tokens":{}}"#,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&custom).unwrap();
+        let themes2 = load_custom_themes_from(&existing);
+        assert!(themes2.iter().any(|t| t.id == "legacy"));
+        assert_eq!(std::fs::read_to_string(&custom).unwrap(), before);
+        assert!(!existing.join("themes").join("light.json").exists());
+        assert!(!existing.join("themes").join("win95.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&existing);
+    }
 }
