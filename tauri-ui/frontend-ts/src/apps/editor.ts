@@ -12,6 +12,7 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { properties } from "@codemirror/legacy-modes/mode/properties";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { invokeCmd, listenEvent } from "../ipc/client";
+import { initThemeRuntime } from "../core/themes";
 import type { EditorReadDto } from "../ipc/types";
 
 const ENCODING_OPTIONS: { id: string; label: string }[] = [
@@ -91,7 +92,7 @@ function cmTheme(): Extension {
 }
 
 export function mountEditor(filePath: string, title: string, theme: string): void {
-  document.documentElement.setAttribute("data-theme", theme || "light");
+  void initThemeRuntime(theme || undefined);
   document.title = `${title} — Редактор`;
 
   document.body.innerHTML = `
@@ -172,11 +173,7 @@ export function mountEditor(filePath: string, title: string, theme: string): voi
   };
   new MutationObserver(applyCmTheme).observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
-  });
-  listenEvent("cc-theme-changed", (payload) => {
-    const next = (payload as { theme?: string } | undefined)?.theme;
-    if (next) document.documentElement.setAttribute("data-theme", next);
+    attributeFilter: ["data-theme", "data-skin", "style"],
   });
 
   const doSave = async (): Promise<void> => {

@@ -5,7 +5,7 @@ import { canInvoke, invokeCmd, listenEvent } from "../ipc/client";
 import type { CatalogEntry, FullSettings, UpdateOutcome, UserCommand } from "../ipc/types";
 import { runtime, state, normalizeIp, bindIpCommaFix, extractCashMeta } from "../core/state";
 import { setStatus, renderStatusLog, hasOpenModal, closeTopModal, bindRailActive, wireStatusInfrastructure, wireTitlebar, wireSmallControls, toggleStatusDrawer } from "../core/ui";
-import { loadAllThemes, applyTheme, updateAnimationsRowVisibility, wireThemeControls } from "../core/themes";
+import { getCurrentThemeId, initThemeRuntime, updateAnimationsRowVisibility, wireThemeControls } from "../core/themes";
 import { boostVncPoll, initVncBridge, getVncCanvas, getVncCtx, getBtnVncConnect, wireVncPanel, toggleVncConnect, mountStandaloneVnc } from "./vnc";
 import { mountStandaloneKeyboard, wireKeyboardModal, openVirtualKeyboard } from "./kb";
 import { mountStandaloneTerminal, wireTerminalModal, openSshTerminal } from "./term";
@@ -817,7 +817,8 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
       setStatus("Клавиатура доступна только для POS-касс");
       return;
     }
-    const theme = document.documentElement.getAttribute("data-theme") || "light";
+    const themeId = getCurrentThemeId();
+    const themeBase = document.documentElement.getAttribute("data-theme") || "light";
     if (action === "refresh") {
       await refreshCashInfo(ip);
       return;
@@ -825,7 +826,7 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
     if (action === "vnc") {
       if (canInvoke()) {
         setStatus(`${ip}: запуск VNC...`);
-        invokeCmd("launch_vnc", { ip, theme })
+        invokeCmd("launch_vnc", { ip, theme: themeId })
           .then((msg) => setStatus(msg))
           .catch((e) => setStatus(`VNC: ${e}`));
       }
@@ -833,7 +834,7 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
     }
     if (action === "ssh") {
       if (canInvoke()) {
-        invokeCmd("launch_terminal", { ip, theme })
+        invokeCmd("launch_terminal", { ip, theme: themeBase })
           .then((msg) => setStatus(msg))
           .catch((e) => setStatus(`Терминал: ${e}`));
       }
@@ -841,7 +842,7 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
     }
     if (action === "files") {
       if (canInvoke()) {
-        invokeCmd("launch_file_manager", { ip, theme })
+        invokeCmd("launch_file_manager", { ip, theme: themeBase })
           .then((msg) => setStatus(msg))
           .catch((e) => setStatus(`Файлы: ${e}`));
       }
@@ -850,7 +851,7 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
     if (action === "keyboard") {
       const meta = extractCashMeta({ sections: state.tabSections[ip] || [] });
       if (canInvoke()) {
-        invokeCmd("open_keyboard_window", { ip, theme, modelHint: meta.kbModel || null })
+        invokeCmd("open_keyboard_window", { ip, theme: themeId, modelHint: meta.kbModel || null })
           .catch((e) => setStatus(`Клавиатура: ${e}`));
       }
       return;
@@ -870,7 +871,7 @@ document.querySelectorAll(".tile-btn").forEach((btn) => {
       return;
     }
     if (action === "db") {
-      if (canInvoke()) invokeCmd("open_db_window", { ip, theme }).catch((e) => setStatus(`БД: ${e}`));
+      if (canInvoke()) invokeCmd("open_db_window", { ip, theme: themeId }).catch((e) => setStatus(`БД: ${e}`));
       return;
     }
     if (action === "commands") {
@@ -1847,8 +1848,7 @@ export { openVirtualKeyboard, openSshTerminal, mountStandaloneTerminal, mountSta
 export { renderTabs, renderWorkspace };
 
 export async function bootstrap(): Promise<void> {
-  await loadAllThemes();
-  applyTheme(localStorage.getItem("cc_theme") || "light");
+  await initThemeRuntime();
   updateAnimationsRowVisibility();
 
   if (canInvoke()) {

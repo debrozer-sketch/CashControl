@@ -2,6 +2,7 @@
 // Две формы: встроенная панель главного окна и standalone-окно.
 
 import { canInvoke, invokeCmd } from "../ipc/client";
+import { initThemeRuntime } from "../core/themes";
 import { state } from "../core/state";
 import { setStatus } from "../core/ui";
 
@@ -309,17 +310,7 @@ export function getBtnVncConnect(): HTMLButtonElement | null {
 // ── Standalone VNC-окно ───────────────────────────────────────────
 
 export function mountStandaloneVnc(ip: string, theme: string, defaultDepth: number): void {
-  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
-  document.documentElement.setAttribute("data-theme", activeTheme);
-  try {
-    (window as unknown as { __TAURI__?: { event?: { listen?: (e: string, h: (ev: { payload?: unknown }) => void) => void } } })
-      .__TAURI__?.event?.listen?.("cc-theme-changed", (ev) => {
-        const next = (ev?.payload as { theme?: string } | undefined)?.theme;
-        if (next) document.documentElement.setAttribute("data-theme", next);
-      });
-  } catch {
-    // события недоступны
-  }
+  void initThemeRuntime(theme || undefined);
   let depth = Number(defaultDepth) || 8;
   let connected = false;
   let pointerMaskLocal = 0;

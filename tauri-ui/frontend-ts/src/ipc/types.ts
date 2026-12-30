@@ -55,6 +55,8 @@ export interface ThemeDef {
   label?: string;
   base?: string;
   is_light?: boolean;
+  skin?: string;
+  features?: { animations?: boolean };
   tokens?: Record<string, string>;
 }
 

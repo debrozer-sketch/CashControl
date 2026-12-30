@@ -1,6 +1,7 @@
 // Standalone-окно БД (cc-dbui): вкладки серверов, SQL-консоль, таблицы, Safe Mode, sessionId.
 
-import { canInvoke, invokeCmd, listenEvent } from "../ipc/client";
+import { canInvoke, invokeCmd } from "../ipc/client";
+import { initThemeRuntime } from "../core/themes";
 import { runtime } from "../core/state";
 import { setStatus } from "../core/ui";
 
@@ -88,28 +89,7 @@ interface EditCtx {
 
 export async function mountStandaloneDb(initialIp: string, theme: string): Promise<void> {
   let currentIp = initialIp;
-  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
-  document.documentElement.setAttribute("data-theme", activeTheme);
-  if (canInvoke()) {
-    try {
-      const custom = await invokeCmd("list_custom_themes");
-      const ct = (custom || []).find((t) => t.id === activeTheme);
-      if (ct) {
-        const base = ct.base || (ct.is_light ? "light" : "dark");
-        document.documentElement.setAttribute("data-theme", base);
-        const rootStyle = document.documentElement.style;
-        for (const [k, v] of Object.entries(ct.tokens || {})) {
-          if (k.startsWith("--") && typeof v === "string") rootStyle.setProperty(k, v);
-        }
-      }
-    } catch {
-      // кастомные темы недоступны
-    }
-  }
-  listenEvent("cc-theme-changed", (payload) => {
-    const next = (payload as { theme?: string } | undefined)?.theme;
-    if (next) document.documentElement.setAttribute("data-theme", next);
-  });
+  await initThemeRuntime(theme || undefined);
 
   document.body.innerHTML = `
     <div class="db-shell">

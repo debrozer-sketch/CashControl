@@ -1,6 +1,7 @@
 // Экранная клавиатура кассы (keyboard_layouts): standalone-окно и модалка главного окна.
 
 import { canInvoke, invokeCmd, listenEvent } from "../ipc/client";
+import { initThemeRuntime } from "../core/themes";
 import { state, extractCashMeta } from "../core/state";
 import { setStatus } from "../core/ui";
 
@@ -23,17 +24,7 @@ interface KbState {
 // ── Standalone окно клавиатуры ────────────────────────────────────
 
 export function mountStandaloneKeyboard(ip: string, theme: string, modelHint: string | null): void {
-  const activeTheme = theme || localStorage.getItem("cc_theme") || "light";
-  document.documentElement.setAttribute("data-theme", activeTheme);
-  try {
-    (window as unknown as { __TAURI__?: { event?: { listen?: (e: string, h: (ev: { payload?: unknown }) => void) => void } } })
-      .__TAURI__?.event?.listen?.("cc-theme-changed", (ev) => {
-        const next = (ev?.payload as { theme?: string } | undefined)?.theme;
-        if (next) document.documentElement.setAttribute("data-theme", next);
-      });
-  } catch {
-    // события недоступны
-  }
+  void initThemeRuntime(theme || undefined);
 
   document.body.innerHTML = `
     <div class="kb-shell">

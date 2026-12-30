@@ -647,7 +647,7 @@ async fn open_keyboard_window(
     if let Some(win) = app.get_webview_window(&label) {
         let t = theme.unwrap_or_else(|| "light".into());
         let _ = win.eval(&format!(
-            "document.documentElement.setAttribute('data-theme', {});",
+            "if (typeof window.__CC_APPLY_THEME__ === 'function') {{ window.__CC_APPLY_THEME__({}); }}",
             serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
         ));
         let _ = win.set_focus();
@@ -701,7 +701,7 @@ async fn launch_vnc(app: AppHandle, ip: String, theme: Option<String>) -> Result
     if let Some(win) = app.get_webview_window(&label) {
         let t = theme.unwrap_or_else(|| "light".into());
         let _ = win.eval(&format!(
-            "document.documentElement.setAttribute('data-theme', {});",
+            "if (typeof window.__CC_APPLY_THEME__ === 'function') {{ window.__CC_APPLY_THEME__({}); }}",
             serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
         ));
         let _ = win.set_focus();
@@ -783,7 +783,7 @@ async fn open_db_window(app: AppHandle, ip: String, theme: Option<String>) -> Re
     if let Some(win) = app.get_webview_window(&label) {
         let t = theme.unwrap_or_else(|| "light".into());
         let _ = win.eval(&format!(
-            "document.documentElement.setAttribute('data-theme', {});",
+            "if (typeof window.__CC_APPLY_THEME__ === 'function') {{ window.__CC_APPLY_THEME__({}); }}",
             serde_json::to_string(&t).unwrap_or_else(|_| "\"light\"".into())
         ));
         let _ = win.set_focus();
