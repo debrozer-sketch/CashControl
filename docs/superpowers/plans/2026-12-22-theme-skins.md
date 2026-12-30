@@ -1,6 +1,6 @@
 # План реализации: скины и расширяемые темы
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans. Steps use checkbox (`- [x]`) syntax.
 
 **Goal:** Добавить в `CashControl4` слой скинов (`modern`, `win95`), встроенную тему `win95`, расширенные токены оформления и единый рантайм применения темы в главном и standalone-окнах, сохранив обратную совместимость старых тем и JSON.
 
@@ -31,7 +31,7 @@
 **Interfaces:**
 - Produces: `CustomThemeDto` с полями `skin: Option<String>`, `features: Option<ThemeFeaturesDto>`, `tokens` с `#[serde(default)]`; `ThemeFeaturesDto { animations: Option<bool> }`; `ensure_default_themes` создаёт `win95.json` только в пустой папке.
 
-- [ ] **Step 1: Расширить DTO**
+- [x] **Step 1: Расширить DTO**
 
 В `tauri-ui/src-tauri/src/lib.rs` заменить `CustomThemeDto` на:
 
@@ -56,7 +56,7 @@ pub struct CustomThemeDto {
 }
 ```
 
-- [ ] **Step 2: Добавить `win95.json` в дефолтный набор**
+- [x] **Step 2: Добавить `win95.json` в дефолтный набор**
 
 В `ensure_default_themes` изменить тип массива `[(&str, &str); 4]` на `[(&str, &str); 5]` и добавить элемент (формат существующих записей, кириллица в UTF-8):
 
@@ -74,7 +74,7 @@ pub struct CustomThemeDto {
 
 Существующие файлы в непустой папке не перезаписываются: функция по-прежнему выходит при `!is_empty`.
 
-- [ ] **Step 3: Добавить тесты в конец `lib.rs`**
+- [x] **Step 3: Добавить тесты в конец `lib.rs`**
 
 ```rust
 #[cfg(test)]
@@ -146,7 +146,7 @@ mod theme_tests {
 }
 ```
 
-- [ ] **Step 4: Проверить сборку и тесты**
+- [x] **Step 4: Проверить сборку и тесты**
 
 Run (GNU PATH как в `AGENTS.md`):
 
@@ -157,7 +157,7 @@ cargo +stable-x86_64-pc-windows-gnu test --offline --manifest-path tauri-ui\src-
 
 Если тестовый бинарник Tauri падает с `0xc0000139` до запуска тестов, использовать RUSTFLAGS manifest-resource workaround из `task-2-report.md`; не менять исходники ради обхода линкера. Если `lib.rs` содержит чужие незакоммиченные правки, коммитить только свои hunks через временный индекс.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tauri-ui/src-tauri/src/lib.rs
@@ -177,7 +177,7 @@ git commit -m "feat(themes): DTO v2 и дефолтная тема win95"
   `applyTheme(id, options?)`, `applyThemePayload(payload, options?)`,
   `initThemeRuntime(initialId?)`, `getCurrentThemeId()`, `window.__CC_APPLY_THEME__`.
 
-- [ ] **Step 1: Обновить `ThemeDef` в `ipc/types.ts`**
+- [x] **Step 1: Обновить `ThemeDef` в `ipc/types.ts`**
 
 ```ts
 export interface ThemeDef {
@@ -192,7 +192,7 @@ export interface ThemeDef {
 }
 ```
 
-- [ ] **Step 2: Переписать `core/themes.ts`**
+- [x] **Step 2: Переписать `core/themes.ts`**
 
 ```ts
 // Темы: палитра (data-theme), скин (data-skin), кастомные темы из themes/.
@@ -447,12 +447,12 @@ export function wireThemeControls(): void {
 }
 ```
 
-- [ ] **Step 3: Проверить typecheck**
+- [x] **Step 3: Проверить typecheck**
 
 Run: `npm --prefix tauri-ui/frontend-ts run typecheck`
 Expected: ошибок нет (ошибки по несвязанным незакоммиченным файлам зафиксировать отдельно).
 
-- [ ] **Step 4: Commit только после Task 2-3**
+- [x] **Step 4: Commit только после Task 2-3**
 
 Коммит рантайма объединяется с CSS и standalone-интеграцией в один коммит темы, чтобы `app.js` не оказался в промежуточном нерабочем состоянии. Промежуточно можно не коммитить.
 
@@ -466,7 +466,7 @@ Expected: ошибок нет (ошибки по несвязанным неза
 **Interfaces:**
 - Produces: семантические CSS-токены в `:root`; палитра `html[data-theme="win95"]`; блок `html[data-skin="win95"]`.
 
-- [ ] **Step 1: Добавить токены в `:root`**
+- [x] **Step 1: Добавить токены в `:root`**
 
 Сохранить существующие переменные и добавить рядом:
 
@@ -502,11 +502,11 @@ Expected: ошибок нет (ошибки по несвязанным неза
 --scrollbar-size: 10px;
 ```
 
-- [ ] **Step 2: Токенизировать ключевые компоненты**
+- [x] **Step 2: Токенизировать ключевые компоненты**
 
 Для перечисленных селекторов заменить прямые значения на новые токены с fallback на прежнее значение (чтобы старые темы выглядели одинаково): `.ui-btn` и его состояния (`:hover`, `:active`, `.primary`, `.danger`, `.is-active`), `.rail-btn`, `.tb-btn`/`.tb-btn::before`, `.db-icon-btn`, `.depth-btn`, `.cat-btn-*`, `input`/`select`/`textarea` в `.modal-box`, `.db-search`, `.db-grid-bar input`, `.db-bottom-bar input`, `.db-where-bar input`, `.db-select-strip select`, `.db-sql-panel textarea`, `.modal-box`, `.modal-settings`, `.modal-help`, `.modal-kb`, `.modal-wizard`, `.info-card`, `.settings-card`, `.custom-titlebar`, `.titlebar-title`, `.tb-btn`, `.tabs`, `.tab`, `.db-grid-card`, `.db-table th`, `.db-table td`, `.kb-key`, `*::-webkit-scrollbar`, `*::-webkit-scrollbar-thumb`, `*::-webkit-scrollbar-track`. Для `font-family` заменить объявления `"Segoe UI"...` на `var(--font-ui, "Segoe UI", system-ui, -apple-system, sans-serif)` и моно-шрифты на `var(--font-mono, Consolas, "Cascadia Mono", monospace)`. Вне ключевых компонентов остаточные хардкоды допускаются.
 
-- [ ] **Step 3: Добавить палитру `win95`**
+- [x] **Step 3: Добавить палитру `win95`**
 
 ```css
 html[data-theme="win95"] {
@@ -537,7 +537,7 @@ html[data-theme="win95"] {
 }
 ```
 
-- [ ] **Step 4: Добавить скин `win95`**
+- [x] **Step 4: Добавить скин `win95`**
 
 Блок `html[data-skin="win95"]` без изменения сетки/размеров:
 
@@ -650,7 +650,7 @@ html[data-skin="win95"] *::-webkit-scrollbar-thumb { background: var(--scrollbar
 
 Дополнить точечно по скриншоту: квадратные кнопки титлбара (`.tb-btn::before { border-radius: 0 }`), плоские вкладки, заголовки `.info-card h3`/`.settings-card h4` без градиентов, отключение `transition` у контролов.
 
-- [ ] **Step 5: Проверить сборку**
+- [x] **Step 5: Проверить сборку**
 
 Run: `npm --prefix tauri-ui/frontend-ts run build`
 Expected: `tsc --noEmit` и esbuild завершаются без ошибок.
@@ -667,7 +667,7 @@ Expected: `tsc --noEmit` и esbuild завершаются без ошибок.
 - Modify: `tauri-ui/frontend-ts/src/apps/editor.ts`
 - Modify: `tauri-ui/src-tauri/src/lib.rs`
 
-- [ ] **Step 1: Главное окно**
+- [x] **Step 1: Главное окно**
 
 В `main.ts` заменить импорт темы на:
 
@@ -692,7 +692,7 @@ const themeBase = document.documentElement.getAttribute("data-theme") || "light"
 
 и передавать: `launch_vnc`, `open_keyboard_window`, `open_db_window` — `theme: themeId`; `launch_terminal`, `launch_file_manager` — `theme: themeBase`.
 
-- [ ] **Step 2: Standalone-окна**
+- [x] **Step 2: Standalone-окна**
 
 - `db.ts`: в начале `mountStandaloneDb` заменить блок чтения `activeTheme`/`list_custom_themes` и `listenEvent("cc-theme-changed", ...)` на `await initThemeRuntime(theme || undefined);`. Удалить ставший ненужным импорт темы не требуется, `invokeCmd`/`listenEvent` используются дальше.
 - `kb.ts`: в начале `mountStandaloneKeyboard` заменить установку `data-theme` и `window.__TAURI__.event.listen` на `void initThemeRuntime(theme || undefined);`.
@@ -700,7 +700,7 @@ const themeBase = document.documentElement.getAttribute("data-theme") || "light"
 - `editor.ts`: в `mountEditor` заменить `document.documentElement.setAttribute("data-theme", theme || "light")` на `void initThemeRuntime(theme || undefined);`. Удалить `listenEvent("cc-theme-changed", ...)` внутри `mountEditor`, оставить `MutationObserver` для CodeMirror и расширить его: `attributeFilter: ["data-theme", "data-skin", "style"]`.
 - В `entry.ts` вызовы не менять, кроме при необходимости передачи `init.theme` в `mountStandaloneTerminal` (не требуется для обратной совместимости).
 
-- [ ] **Step 3: Rust-команды для уже открытых окон**
+- [x] **Step 3: Rust-команды для уже открытых окон**
 
 В `lib.rs` в трёх местах (`open_keyboard_window`, `launch_vnc`, `open_db_window`) заменить eval:
 
@@ -716,12 +716,12 @@ const themeBase = document.documentElement.getAttribute("data-theme") || "light"
 
 Аргумент `serde_json::to_string(&t)` оставить тем же. Новые окна получают id темы в `window.__CC_INIT__` (уже передаётся `theme`), `initThemeRuntime` применит её после загрузки.
 
-- [ ] **Step 4: Проверить typecheck и сборку**
+- [x] **Step 4: Проверить typecheck и сборку**
 
 Run: `npm --prefix tauri-ui/frontend-ts run build`
 Expected: без ошибок; `tauri-ui/frontend/app.js` обновлён.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Коммит после Tasks 1-3 (только свои файлы; `app.js` входит; чужие правки не трогать):
 
@@ -737,7 +737,7 @@ git commit -m "feat(themes): скины modern/win95, токены и едины
 **Files:**
 - Modify: `docs/backlog.md` (только если файл чистый; иначе не трогать)
 
-- [ ] **Step 1: Автоматические проверки**
+- [x] **Step 1: Автоматические проверки**
 
 ```powershell
 npm --prefix tauri-ui/frontend-ts run typecheck
